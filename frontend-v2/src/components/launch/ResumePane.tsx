@@ -42,12 +42,12 @@ export function ResumePane({ resume, catalog, targetLabel, busy, onOpenSession }
   const { toast } = useToast();
   // The thread the dialog asks about and, once the server has kept it, why.
   const [deleting, setDeleting] = useState<{ thread: AgentThread; kept?: KeptThread } | null>(null);
-  // The same thread, for a delete that ends after the person has left its dialog.
-  const asking = useRef<AgentThread | null>(null);
+  // The same thread's key, for a delete that ends after the person has left its dialog.
+  const asking = useRef<string | null>(null);
   useEffect(() => () => void (asking.current = null), []);
 
   function ask(thread: AgentThread | null) {
-    asking.current = thread;
+    asking.current = thread && threadKey(thread);
     setDeleting(thread && { thread });
   }
 
@@ -64,12 +64,12 @@ export function ResumePane({ resume, catalog, targetLabel, busy, onOpenSession }
         return true;
       }
       const kept = keptThread(error);
-      if (asking.current === thread) setDeleting({ thread, kept });
+      if (asking.current === threadKey(thread)) setDeleting({ thread, kept });
       else toast({ message: `${KEPT_TITLE}. ${kept.detail}`, action: openAction(kept.sessionId), duration: null, stacked: true });
       return false;
     }
     // A dialog that is up by now may ask about another thread.
-    return asking.current === thread;
+    return asking.current === threadKey(thread);
   }
 
   const label = (agent: string) => humaniseBackend(agent, catalog);

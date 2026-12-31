@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 
 import { deleteThread, importBackendThread } from "@waypoint/web-core/api";
 import { agentTransports, type BackendCatalog } from "@waypoint/web-core/backends";
@@ -149,16 +149,27 @@ export function useResume({
   const selected = threads.find((thread) => threadKey(thread) === selectedKey) ?? null;
   const loading = filter === "all" ? backends.some((id) => loadingByBackend[id]) : Boolean(loadingByBackend[filter]);
 
-  async function remove(thread: AgentThread) {
-    await deleteThread(
-      host,
-      token,
-      thread.backend,
-      thread.id,
-      launchTargetId || null,
-      threadProfileScope(thread.backend, formBackend, scopeProfile),
-    );
-    removeThread(thread.backend, thread.id);
+  // The deletes in flight, by thread.
+  const removing = useRef(new Map<string, Promise<void>>());
+
+  // Asking again for a thread whose delete is in flight waits for that one.
+  function remove(thread: AgentThread) {
+    const key = threadKey(thread);
+    let running = removing.current.get(key);
+    if (!running) {
+      running = deleteThread(
+        host,
+        token,
+        thread.backend,
+        thread.id,
+        launchTargetId || null,
+        threadProfileScope(thread.backend, formBackend, scopeProfile),
+      )
+        .then(() => removeThread(thread.backend, thread.id))
+        .finally(() => removing.current.delete(key));
+      removing.current.set(key, running);
+    }
+    return running;
   }
 
   async function resume(): Promise<SessionRecord | null> {

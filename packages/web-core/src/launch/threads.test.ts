@@ -125,6 +125,8 @@ describe("deleting a thread", () => {
     expect(deleteThreadDetail(thread("a", at, { title: "Fix the total" }))).toBe("“Fix the total” and its transcript are removed for good.");
     const long = deleteThreadDetail(thread("a", at, { title: "Add a checkout page to the shop,\n" + "and test it ".repeat(10) }));
     expect(long).toBe("“Add a checkout page to the shop, and test it and test it an…” and its transcript are removed for good.");
+    const emoji = deleteThreadDetail(thread("a", at, { title: `${"a".repeat(58)}🛒 and more` }));
+    expect(emoji).toBe(`“${"a".repeat(58)}🛒…” and its transcript are removed for good.`);
   });
 
   it("offers the session the server names, and none for any other failure", () => {

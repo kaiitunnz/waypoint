@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 
 import { Button } from "./Button";
 import { Dialog } from "./Dialog";
+import { VisuallyHidden } from "./VisuallyHidden";
 import styles from "./ConfirmDialog.module.css";
 
 // What a confirmation shows once its action has been refused.
@@ -102,8 +103,8 @@ export function ConfirmDialog({
     >
       <p className={styles.sentence}>{refusal?.detail ?? detail}</p>
       {/* There before a refusal, so assistive tech is watching when one arrives. */}
-      <span className={styles.announce} aria-live="assertive">
-        {refusal ? `${refusal.title}. ${refusal.detail}` : ""}
+      <span aria-live="assertive">
+        <VisuallyHidden>{refusal ? `${refusal.title}. ${refusal.detail}` : ""}</VisuallyHidden>
       </span>
     </Dialog>
   );

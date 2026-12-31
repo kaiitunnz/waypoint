@@ -166,8 +166,10 @@ const QUOTED_TITLE_LIMIT = 60;
 
 export function deleteThreadDetail(thread: ThreadSummary): string {
   const title = thread.title.replace(/\s+/g, " ").trim();
+  // By code point, so the cut never splits an emoji.
+  const points = Array.from(title);
   const quoted =
-    title.length > QUOTED_TITLE_LIMIT ? `${title.slice(0, QUOTED_TITLE_LIMIT - 1).trimEnd()}…` : title;
+    points.length > QUOTED_TITLE_LIMIT ? `${points.slice(0, QUOTED_TITLE_LIMIT - 1).join("").trimEnd()}…` : title;
   return `“${quoted}” and its transcript are removed for good.`;
 }
 

@@ -10,16 +10,18 @@ implements every operation, so there is one remote command surface to reason
 about instead of a bespoke ``ssh`` invocation per op.
 
 Fail-before-destroy: read-only queries (``exists``/``is_dir``/``is_symlink``/
-``listdir``/``glob``/``glob_artifacts``/``find_clear_successors``/
+``listdir``/``glob``/``find_clear_successors``/
 ``find_copy_successors``) degrade to a "not found" answer when the round-trip
 itself fails (timeout, dropped connection, bad output) rather than raising —
 the worst outcome is a wrong turn that itself degrades to a clean,
 non-destructive
 :class:`~waypoint.backends.transcripts.TranscriptUnavailableError` further down
 the policy (a stale symlink target compares unequal, a copy finds no source, a
-final re-check reports the thread still unavailable). ``copy_boundary`` raises
-that error instead: its caller waits for a copy that is not written yet, and
-must not wait for a host that could not be asked. Mutating ops
+final re-check reports the thread still unavailable). ``glob_artifacts`` and
+``size`` raise that error instead: a switch that took "cannot tell" for "not
+there" would use or copy over an older thread. ``copy_boundary`` raises it too:
+its caller waits for a copy that is not written yet, and must not wait for a
+host that could not be asked. Mutating ops
 (``mkdir``/``chmod``/``rmdir``/``symlink``/``copy_file``/``readlink``/
 ``remove_files``/``replace_tree``/``remove_tree``) instead raise immediately on
 any failure — remote or transport — since there is no safe default for "did the
@@ -181,7 +183,12 @@ class RemoteTranscriptFilesystem:
         pattern = plugin.native_thread_artifact_glob(session)
         if pattern is None:
             return []
-        return self.glob(config_dir, pattern)
+        result = self._run("glob", config_dir, pattern)
+        if not isinstance(paths := result.get("paths"), list):
+            raise TranscriptUnavailableError(
+                f"cannot look for the transcript: {result.get('error', 'no answer')}"
+            )
+        return paths
 
     def find_clear_successors(
         self, root: str, pattern: str, parent_id: str, max_age_seconds: float
@@ -284,6 +291,16 @@ class RemoteTranscriptFilesystem:
         )
 
     # -- mutating ops: raise on any failure, transport or remote
+
+    def starts_with(self, path: str, start: str) -> bool:
+        # Compared on the host: the files can be large.
+        result = self._run("starts_with", path, start)
+        if not isinstance(starts := result.get("starts"), bool):
+            raise TranscriptUnavailableError(
+                f"cannot compare {path} with {start}: "
+                f"{result.get('error', 'no answer')}"
+            )
+        return starts
 
     def size(self, path: str) -> int | None:
         result = self._run("size", path)

@@ -103,10 +103,12 @@ policy decides how:
 
 A forked Codex thread can continue its source's file (Codex 0.177 or newer), and
 then needs that file too, and so on back to the first. Every policy asks for the
-whole chain: `copy_thread_on_switch` copies it, and replaces an earlier file the
-target already holds only when the source's starts with all of it. A switch is
-refused where an earlier file is missing or cannot be read, or where the target
-holds a different copy of one.
+whole chain.
+
+A target of `copy_thread_on_switch` can already hold a copy of a file, left by an
+earlier switch. A shorter one is brought up to date and a longer one is kept.
+The switch is refused, with nothing copied, where the two copies went different
+ways, or where a file is missing or cannot be read.
 
 #### How `symlink_shared` resolves transcripts
 

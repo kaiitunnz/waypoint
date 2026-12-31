@@ -19,6 +19,9 @@ from waypoint.schemas import SessionRecord
 if TYPE_CHECKING:
     from waypoint.backends.base import BackendPlugin
 
+# How much of two files is compared at a time.
+_COMPARE_BYTES = 1024 * 1024
+
 
 class TranscriptFilesystem(Protocol):
     """Filesystem primitives the transcript policies need, local or remote."""
@@ -89,6 +92,11 @@ class TranscriptFilesystem(Protocol):
     def size(self, path: str) -> int | None:
         """The length in bytes of the file at ``path``, or ``None`` where there is
         none. Raises when that cannot be told."""
+        ...
+
+    def starts_with(self, path: str, start: str) -> bool:
+        """Whether the file at ``path`` starts with all of the one at ``start``.
+        Raises when that cannot be told."""
         ...
 
     def read_bytes(self, path: str, offset: int, limit: int) -> bytes:
@@ -165,6 +173,13 @@ class LocalTranscriptFilesystem:
             return Path(path).stat().st_size
         except FileNotFoundError:
             return None
+
+    def starts_with(self, path: str, start: str) -> bool:
+        with Path(start).open("rb") as shorter, Path(path).open("rb") as longer:
+            while chunk := shorter.read(_COMPARE_BYTES):
+                if longer.read(len(chunk)) != chunk:
+                    return False
+        return True
 
     def read_bytes(self, path: str, offset: int, limit: int) -> bytes:
         with Path(path).open("rb") as handle:

@@ -18,6 +18,8 @@ Output schema (always one line, ``SENTINEL`` immediately followed by JSON,
     {"target": str} | {"error": str}            # readlink
     {"entries": [str, ...]} | {"error": str}    # listdir
     {"paths": [str, ...]}                       # glob
+    {"size": int | null} | {"error": str}       # size
+    {"starts": bool} | {"error": str}           # starts_with
     {"files": [[str, int, int], ...]}           # glob_stat: path, size, mtime_ns
       | {"error": str}
     {"ids": [str, ...]} | {"error": str}        # find_clear_successors
@@ -114,6 +116,22 @@ def op_size(path):
         emit({"size": None})
     except OSError as exc:
         emit({"error": str(exc)})
+
+
+def op_starts_with(path, start):
+    try:
+        with open(_u(start), "rb") as shorter, open(_u(path), "rb") as longer:
+            while True:
+                chunk = shorter.read(1 << 20)
+                if not chunk:
+                    break
+                if longer.read(len(chunk)) != chunk:
+                    emit({"starts": False})
+                    return
+    except OSError as exc:
+        emit({"error": str(exc)})
+        return
+    emit({"starts": True})
 
 
 def op_listdir(path):
@@ -897,6 +915,7 @@ OPS: dict[str, Callable[..., None]] = {
     "readlink": op_readlink,
     "listdir": op_listdir,
     "size": op_size,
+    "starts_with": op_starts_with,
     "mkdir": op_mkdir,
     "chmod": op_chmod,
     "rmdir": op_rmdir,

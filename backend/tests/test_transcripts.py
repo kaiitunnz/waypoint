@@ -1080,3 +1080,103 @@ def test_symlink_shared_refuses_a_thread_whose_earlier_one_is_gone(
             shared_transcript_dir=str(shared),
             native_thread_store="sessions",
         )
+
+
+# ── the thread's own file ────────────────────────────────────────────────
+
+AGENTS = ["claude_code", "codex"]
+
+
+def _own_thread(config_dir: Path, agent: str, *said: str) -> Path:
+    """The session's thread file under ``config_dir``, holding ``said``."""
+    if agent == "codex":
+        day = config_dir / "sessions" / "2026" / "07" / "08"
+        return _rollout(day / f"rollout-2026-07-08T00-00-00-{TID}.jsonl", None, *said)
+    path = config_dir / "projects" / "-repo-app" / f"{TID}.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(json.dumps({"said": s}) + "\n" for s in said))
+    return path
+
+
+def _move(agent: str, current: Path, target: Path) -> ThreadAvailability:
+    return ensure_thread_available(
+        _plugin(agent),
+        _session(agent),
+        current_config_dir=str(current),
+        target_config_dir=str(target),
+        policy="copy_thread_on_switch",
+        shared_transcript_dir=None,
+        native_thread_store=None,
+    )
+
+
+def _say(path: Path, said: str) -> None:
+    with path.open("a") as handle:
+        handle.write(json.dumps({"said": said}) + "\n")
+
+
+@pytest.mark.parametrize("agent", AGENTS)
+def test_a_switch_there_and_back_takes_what_was_said_meanwhile(
+    tmp_path: Path, agent: str
+) -> None:
+    a, b = tmp_path / "a", tmp_path / "b"
+    first = _own_thread(a, agent, "one")
+    second = b / first.relative_to(a)
+    _move(agent, a, b)
+
+    _say(second, "said in b")
+    assert _move(agent, b, a) == ThreadAvailability.PERSISTED
+    assert first.read_bytes() == second.read_bytes()
+
+    _say(first, "said back in a")
+    assert _move(agent, a, b) == ThreadAvailability.PERSISTED
+    assert second.read_bytes() == first.read_bytes()
+
+
+@pytest.mark.parametrize("agent", AGENTS)
+def test_a_switch_keeps_a_longer_copy_of_the_same_thread(
+    tmp_path: Path, agent: str
+) -> None:
+    a, b = tmp_path / "a", tmp_path / "b"
+    behind = _own_thread(a, agent, "one")
+    ahead = _own_thread(b, agent, "one", "two")
+    held = ahead.read_bytes()
+
+    assert _move(agent, a, b) == ThreadAvailability.PERSISTED
+
+    assert ahead.read_bytes() == held
+    assert behind.read_bytes() != held
+
+
+@pytest.mark.parametrize("agent", AGENTS)
+@pytest.mark.parametrize(
+    "there",
+    [("elsewhere",), ("one", "elsewhere, at length"), ("one", "owt")],
+    ids=["shorter", "longer", "as long"],
+)
+def test_a_switch_refuses_copies_that_went_different_ways(
+    tmp_path: Path, agent: str, there: tuple[str, ...]
+) -> None:
+    a, b = tmp_path / "a", tmp_path / "b"
+    here = _own_thread(a, agent, "one", "two")
+    other = _own_thread(b, agent, *there)
+    before = here.read_bytes(), other.read_bytes()
+
+    with pytest.raises(TranscriptUnavailableError, match="another copy"):
+        _move(agent, a, b)
+
+    assert (here.read_bytes(), other.read_bytes()) == before
+
+
+@pytest.mark.parametrize("agent", AGENTS)
+def test_a_switch_between_profiles_that_share_the_file_copies_nothing(
+    tmp_path: Path, agent: str
+) -> None:
+    a, b = tmp_path / "a", tmp_path / "b"
+    thread = _own_thread(a, agent, "one")
+    store = thread.relative_to(a).parts[0]
+    b.mkdir()
+    (b / store).symlink_to(a / store)
+
+    assert _move(agent, a, b) == ThreadAvailability.PERSISTED
+    assert (b / store).is_symlink()

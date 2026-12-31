@@ -369,6 +369,118 @@ def test_remote_first_line_is_read_without_the_rest_and_the_rest_in_one(
     assert len(reads()) == 3
 
 
+def _own_thread(config_dir: Path, agent: str, *said: str) -> Path:
+    store = (
+        "sessions/2026/07/08/rollout-2026-07-08T00-00-00-"
+        if agent == "codex"
+        else "projects/-repo-app/"
+    )
+    path = config_dir / f"{store}{TID}.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(json.dumps({"said": s}) + "\n" for s in said))
+    return path
+
+
+def _remote_move(agent: str, current: Path, target: Path) -> ThreadAvailability:
+    return ensure_thread_available(
+        _plugin(agent),
+        _session(agent),
+        current_config_dir=str(current),
+        target_config_dir=str(target),
+        policy="copy_thread_on_switch",
+        shared_transcript_dir=None,
+        native_thread_store=None,
+        fs=RemoteTranscriptFilesystem(_launch_target()),
+    )
+
+
+@pytest.mark.parametrize("agent", ["claude_code", "codex"])
+def test_remote_switch_there_and_back_takes_what_was_said_meanwhile(
+    tmp_path: Path, fake_remote: _FakeRemote, agent: str
+) -> None:
+    a, b = tmp_path / "a", tmp_path / "b"
+    first = _own_thread(a, agent, "one", "x" * 20_000)
+    second = b / first.relative_to(a)
+    _remote_move(agent, a, b)
+
+    fake_remote.calls.clear()
+    assert _remote_move(agent, a, b) == ThreadAvailability.PERSISTED
+    # Copies of one length are told apart by their ends, not by reading them.
+    reads = [args for op, args in fake_remote.calls if op == "read_range"]
+    assert all(int(args[-1]) <= 64 * 1024 for args in reads)
+    assert "copy_file" not in [op for op, _ in fake_remote.calls]
+
+    with second.open("a") as handle:
+        handle.write('{"said": "said in b"}\n')
+    assert _remote_move(agent, b, a) == ThreadAvailability.PERSISTED
+    assert first.read_bytes() == second.read_bytes()
+
+
+@pytest.mark.parametrize("agent", ["claude_code", "codex"])
+def test_remote_switch_never_overwrites_after_a_call_that_failed(
+    tmp_path: Path,
+    fake_remote: _FakeRemote,
+    monkeypatch: pytest.MonkeyPatch,
+    agent: str,
+) -> None:
+    a, b = tmp_path / "a", tmp_path / "b"
+    _own_thread(a, agent, "one", "two")
+    other = _own_thread(b, agent, "elsewhere")
+    before = other.read_bytes()
+    run = RemoteTranscriptFilesystem._run
+    calls = failing = 0
+
+    def flaky(fs: RemoteTranscriptFilesystem, op: str, *args: str) -> dict[str, Any]:
+        nonlocal calls
+        calls += 1
+        return {"error": "gone"} if calls == failing else run(fs, op, *args)
+
+    monkeypatch.setattr(RemoteTranscriptFilesystem, "_run", flaky)
+    # Each call of the switch fails in turn, until none is left to fail.
+    while calls >= failing:
+        calls, failing = 0, failing + 1
+        with pytest.raises(TranscriptUnavailableError):
+            _remote_move(agent, a, b)
+        assert other.read_bytes() == before
+    assert failing > 2
+
+
+@pytest.mark.parametrize("agent", ["claude_code", "codex"])
+def test_remote_switch_refuses_when_no_read_answers(
+    tmp_path: Path,
+    fake_remote: _FakeRemote,
+    monkeypatch: pytest.MonkeyPatch,
+    agent: str,
+) -> None:
+    # A longer copy is told apart by reading: two failed reads are not alike.
+    a, b = tmp_path / "a", tmp_path / "b"
+    _own_thread(a, agent, "one", "two")
+    other = _own_thread(b, agent, "one", "owt", "three")
+    before = other.read_bytes()
+    monkeypatch.setattr(RemoteTranscriptFilesystem, "read_range", lambda *_: None)
+
+    with pytest.raises(TranscriptUnavailableError, match="cannot read"):
+        _remote_move(agent, a, b)
+
+    assert other.read_bytes() == before
+
+
+@pytest.mark.parametrize("agent", ["claude_code", "codex"])
+def test_remote_switch_refuses_when_the_thread_cannot_be_looked_for(
+    tmp_path: Path, fake_remote: _FakeRemote, agent: str
+) -> None:
+    a, b = tmp_path / "a", tmp_path / "b"
+    _own_thread(a, agent, "one", "two")
+    stale = _own_thread(b, agent, "one")
+    before = stale.read_bytes()
+    fake_remote.force_error("glob", "ssh: connection reset")
+
+    with pytest.raises(TranscriptUnavailableError, match="connection reset"):
+        _remote_move(agent, a, b)
+
+    assert stale.read_bytes() == before
+
+
 def test_remote_copy_thread_on_switch_reports_unpersisted_source(
     tmp_path: Path, fake_remote: _FakeRemote
 ) -> None:

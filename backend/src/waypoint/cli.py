@@ -2,6 +2,7 @@ import asyncio
 import fnmatch
 import importlib.metadata
 import json
+import math
 import os
 import posixpath
 import re
@@ -7041,6 +7042,11 @@ def _sqlite_temp_dir() -> Path:
     return Path(".")
 
 
+def _gigabytes(size: float) -> str:
+    """``size`` bytes in GB, rounded up to a tenth, as free space needed."""
+    return f"{math.ceil(size / 1e8) / 10:.1f}"
+
+
 def _vacuum_advice(database: Path, kept_bytes: int) -> str:
     """The next step after a clean-up, with the free space it needs and where."""
     temp = _sqlite_temp_dir()
@@ -7049,12 +7055,12 @@ def _vacuum_advice(database: Path, kept_bytes: int) -> str:
     need = kept_bytes * 1.1
     if temp.stat().st_dev == database.parent.stat().st_dev:
         where = (
-            f"about {2 * need / 1e9:.1f} GB free on the disk that holds "
+            f"about {_gigabytes(2 * need)} GB free on the disk that holds "
             f"{database.parent} and {temp}"
         )
     else:
         where = (
-            f"about {need / 1e9:.1f} GB free beside the database in "
+            f"about {_gigabytes(need)} GB free beside the database in "
             f"{database.parent}, and as much in {temp} for a temporary file "
             "(SQLITE_TMPDIR chooses another folder)"
         )

@@ -834,10 +834,9 @@ message also takes no compaction between them, and no `compaction` end. A fork o
 `nothing` is a clone with a fork's title and origin note; it needs no
 `ForkPoints`.
 
-A fork's agent knows what the fork's page shows, so some messages cannot start
-or end one: those the agent's conversation does not hold, such as one from
-before a `/clear`, and, in a session whose page starts at a compaction, those
-up to the compaction.
+Some messages cannot start or end a fork: those the agent's conversation does
+not hold, such as one from before a `/clear`, and, in a session whose page starts
+at a compaction, those up to the compaction.
 
 `GET /api/sessions/{id}/fork-options` says what the session offers: `messages`
 (a message can start and end the fork, from `from_sequence` on), `compaction`
@@ -864,18 +863,21 @@ For `plan_fork`:
 1. Read the agent's record into `AgentTurn`s: the ids its events carry, the
    prompts, and which turns are compactions; and its last compaction into a
    `CompactionPoint`.
-2. Place the session's events with `map_events`. Pass
-   `runtime.storage.conversation_from(session.id)` as `conversation_from`, and
+2. Place the session's events with `map_events`. Pass the agent's compaction
+   command and note as `compaction=CompactionCommand(command, note)`, which
+   places those two events in the compaction's turn;
+   `runtime.storage.conversation_from(session.id)` as `conversation_from`; and
    `carried=True` where the agent was given what stands before it.
-3. Get the kept events and turns from `plan_turns`, which refuses a point that
-   cannot be honoured.
+3. Get the kept events and turns from `plan_turns`, with the last compaction as
+   `compaction`, the turns any ran in as `compacted`, and
+   `running=turn_running(session)`. It refuses a point that cannot be honoured.
 4. Set the plan's `cut` from the `TurnPlan`'s `first` and `last` turns, in the
    form `fork_session` reads. Cut at the end of the record as read where nothing
    else ends the fork, since more may be written before the copy.
 
 In `fork_session`, make the agent's conversation, create the session, then call
-`runtime.clone_transcript(source, new, plan)` and
-`runtime.record_fork_note(new, source, default_note, plan)`. Call
+`runtime.clone_transcript(source.id, new_session_id, plan)` and
+`runtime.record_fork_note(new_session_id, source, default_note, plan)`. Call
 `runtime.storage.set_conversation_from` where what was copied in belongs to no
 turn of the new conversation, and where a session moves to another conversation.
 

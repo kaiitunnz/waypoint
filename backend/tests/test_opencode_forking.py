@@ -553,8 +553,9 @@ async def test_a_compaction_says_whether_it_kept_messages(
     assert made == CompactionSummary("The summary.", keeps)
 
 
-def _shell(message_id: str, shell_id: str) -> dict[str, Any]:
-    return {"id": message_id, "type": "shell", "command": "ls", "shellID": shell_id}
+def _shell(message_id: str, shell_id: str, background: bool = True) -> dict[str, Any]:
+    message = {"id": message_id, "type": "shell", "command": "ls", "shellID": shell_id}
+    return {**message, "metadata": {"background": True}} if background else message
 
 
 def _result_of(message_id: str, shell_id: str) -> dict[str, Any]:
@@ -599,6 +600,8 @@ def _command_events(*commands: str) -> list[EventRecord]:
 
 _MID_TURN = [*_COMMANDS[:3], _reply("m4", "p4")]
 
+_IN_PLACE = [*_COMMANDS[:2], _shell("m3", "sh_1", background=False)]
+
 _COMPACTED_COMMAND = [
     _user("m1", "first"),
     _reply("m2", "p1"),
@@ -627,6 +630,9 @@ _COMPACTED_COMMAND = [
             None,
             [],
         ),
+        # A command OpenCode sends in place is told of at once.
+        (_IN_PLACE, ("sh_1",), _starting_at(1), None, [1, 2, 3, 4]),
+        (_IN_PLACE, ("sh_1",), None, 3, [1, 2, 3, 4]),
     ],
 )
 async def test_a_cut_leaves_out_a_command_the_agent_was_not_told_of(
@@ -644,3 +650,32 @@ async def test_a_cut_leaves_out_a_command_the_agent_was_not_told_of(
     )
 
     assert sorted(plan.sequences) == kept
+
+
+@pytest.mark.asyncio
+async def test_a_command_whose_result_a_compaction_kept_stands_on_the_page() -> None:
+    said, reply = EventKind.USER_INPUT, EventKind.AGENT_OUTPUT
+    plan = await _plan(
+        [
+            _user("m1", "first"),
+            _reply("m2", "p1"),
+            _shell("m3", "sh_1"),
+            _result_of("m4", "sh_1"),
+            _compaction("m6", "m4"),
+            _user("m7", "after"),
+            _reply("m8", "p9"),
+        ],
+        ForkFromCompaction(kind="compaction"),
+        None,
+        events=_events(
+            (said, "first", {}),
+            (reply, "ok", {"item_id": "p1"}),
+            (said, "!ls", {"user_shell": True}),
+            (EventKind.TOOL_CALL, "ls", {"tool_use_id": "sh_1"}),
+            (EventKind.SYSTEM_NOTE, "Context compacted", {}),
+            (said, "after", {}),
+            (reply, "ok", {"item_id": "p9"}),
+        ),
+    )
+
+    assert sorted(plan.sequences) == [3, 4, 6, 7]

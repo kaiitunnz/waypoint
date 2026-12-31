@@ -73,6 +73,8 @@ class _Seen(NamedTuple):
     ids: set[str]
     prompt: str | None
     kind: Any
+    # The command whose result it passes on.
+    command: str | None
 
 
 def read_turns(messages: Sequence[Any]) -> OpenCodeTurns:
@@ -107,7 +109,8 @@ def read_turns(messages: Sequence[Any]) -> OpenCodeTurns:
             prompts.append([])
             replies.append(set())
             marks.append((kind == "compaction", item_timestamp(message, "created")))
-        if kind == "shell":
+        # Without the flag, OpenCode sends the command and its output in place.
+        if kind == "shell" and (message.get("metadata") or {}).get("background"):
             commands[len(openers) - 1] = _shell_id(message)
         elif (command := _command_told_of(message)) is not None:
             told[command] = len(openers) - 1
@@ -118,7 +121,7 @@ def read_turns(messages: Sequence[Any]) -> OpenCodeTurns:
             compaction = (len(openers) - 1, message)
         if first_said is None and kind in _MESSAGES | {"compaction"}:
             first_said = len(openers) - 1
-        seen.append(_Seen(message_id, ids, prompt, kind))
+        seen.append(_Seen(message_id, ids, prompt, kind, _command_told_of(message)))
         if kind == "assistant":
             replies[-1].add(message_id)
     turns = tuple(
@@ -164,6 +167,14 @@ def _compaction(
         for read in seen[ids.index(keep_id) :]:
             if read.message_id == message.get("id"):
                 break
+            if read.command is not None:
+                # A kept note carries its command's result past the compaction.
+                kept.add(read.command)
+                kept_prompts.extend(
+                    other.prompt
+                    for other in seen
+                    if other.prompt and read.command in other.ids
+                )
             if read.kind not in _MESSAGES:
                 continue
             kept.update(read.ids)

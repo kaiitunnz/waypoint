@@ -74,6 +74,7 @@ def test_a_dry_run_says_what_it_would_free_and_the_next_step(tmp_path: Path) -> 
     assert "Pictures in old events: " in result.output
     assert "1 of the last notes would keep their whole diff" in result.output
     assert "codex-live: 1 notes to remove, 1 to rewrite" in result.output
+    assert "events to lose their pictures" in result.output
     # Free space rounds up, so a small database is never said to need none.
     assert "0.0 GB" not in result.output
     assert "Dry run: nothing was changed. Run with --yes to clean." in result.output

@@ -944,3 +944,22 @@ def test_a_start_while_a_turn_runs_says_why_it_is_refused(
         )
 
     assert why in excinfo.value.detail
+
+
+def test_a_turn_that_is_noted_as_ended_twice_pushes_no_later_message_on() -> None:
+    """A hook that sends a turn on has it noted as ended each time it rests."""
+    events = [
+        said(1, "first"),
+        reply(2, "m1"),
+        done(3),
+        reply(4, "m1b"),
+        done(5),
+        said(6, "second"),
+        done(7),
+        said(8, "third"),
+        reply(9, "m3"),
+        done(10),
+    ]
+    turns = [turn("first", "m1", "m1b"), turn("second"), turn("third", "m3")]
+
+    assert placed(map_events(events, turns)) == [0, 0, 0, 0, 0, 1, 1, 2, 2, 2]

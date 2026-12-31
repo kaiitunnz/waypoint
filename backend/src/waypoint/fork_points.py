@@ -788,7 +788,7 @@ def _place_messages(
         floors.append(floor)
         if turn is not None:
             floor = max(floor, turn)
-            latest = floor
+            latest = turn if latest is None else max(latest, turn)
         # A message sent after a turn ended is not in it.
         if latest is not None and _ends_turn(event):
             floor = max(floor, latest + 1)

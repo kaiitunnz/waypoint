@@ -891,10 +891,13 @@ def _write_codex_fork_of_fork(config_dir: Path) -> list[Path]:
 
 
 def _switch(
-    current: Path, target: Path, policy: TranscriptPolicy = "copy_thread_on_switch"
+    current: Path,
+    target: Path,
+    policy: TranscriptPolicy = "copy_thread_on_switch",
+    driver: str = "codex",
 ) -> ThreadAvailability:
     return ensure_thread_available(
-        _plugin("codex"),
+        _plugin(driver),
         _session("codex"),
         current_config_dir=str(current),
         target_config_dir=str(target),
@@ -904,11 +907,15 @@ def _switch(
     )
 
 
-def test_copy_takes_every_thread_the_thread_continues(tmp_path: Path) -> None:
+# A Codex session on tmux is switched by the tmux plugin.
+@pytest.mark.parametrize("driver", ["codex", "tmux"])
+def test_copy_takes_every_thread_the_thread_continues(
+    tmp_path: Path, driver: str
+) -> None:
     current, target = tmp_path / "current", tmp_path / "target"
     sources = _write_codex_fork_of_fork(current)
 
-    assert _switch(current, target) == ThreadAvailability.PERSISTED
+    assert _switch(current, target, driver=driver) == ThreadAvailability.PERSISTED
 
     for source in sources:
         copy = target / source.relative_to(current)

@@ -647,7 +647,11 @@ class CodexPlugin(DefaultLaunchContract):
         return f"sessions/*/*/*/rollout-*-{thread_id}.jsonl"
 
     def earlier_transcripts(
-        self, path: str, config_dir: str, fs: TranscriptFilesystem
+        self,
+        session: SessionRecord,
+        path: str,
+        config_dir: str,
+        fs: TranscriptFilesystem,
     ) -> list[EarlierTranscript]:
         """A thread's own fork writes a rollout that continues its source's."""
         earlier: list[EarlierTranscript] = []

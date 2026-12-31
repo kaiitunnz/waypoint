@@ -353,7 +353,11 @@ class ContinuedTranscripts(Protocol):
     """An agent whose thread's history can go on from other threads' files."""
 
     def earlier_transcripts(
-        self, path: str, config_dir: str, fs: TranscriptFilesystem
+        self,
+        session: SessionRecord,
+        path: str,
+        config_dir: str,
+        fs: TranscriptFilesystem,
     ) -> list[EarlierTranscript]:
         """The files under ``config_dir`` that the history in ``path`` continues,
         the oldest first. Raises ``TranscriptUnavailableError`` when one is not
@@ -363,6 +367,7 @@ class ContinuedTranscripts(Protocol):
 
 def _earlier(
     plugin: "BackendPlugin",
+    session: SessionRecord,
     artifacts: list[str],
     config_dir: str,
     fs: TranscriptFilesystem,
@@ -372,7 +377,7 @@ def _earlier(
     return [
         earlier
         for artifact in artifacts
-        for earlier in plugin.earlier_transcripts(artifact, config_dir, fs)
+        for earlier in plugin.earlier_transcripts(session, artifact, config_dir, fs)
     ]
 
 
@@ -404,7 +409,7 @@ def _holds_thread(
     try:
         return all(
             _reaches(fs, earlier.path, earlier.end)
-            for earlier in _earlier(plugin, artifacts, config_dir, fs)
+            for earlier in _earlier(plugin, session, artifacts, config_dir, fs)
         )
     except (OSError, TranscriptUnavailableError):
         return False
@@ -421,7 +426,7 @@ def _to_copy(
     """The source files the target lacks: the thread's own, and those they
     continue. A target file is replaced only by one that starts with all of it."""
     wanted = []
-    for earlier in _earlier(plugin, source_artifacts, current, fs):
+    for earlier in _earlier(plugin, session, source_artifacts, current, fs):
         relative = PurePosixPath(earlier.path).relative_to(current)
         held = str(PurePosixPath(target) / relative)
         if not fs.exists(held):

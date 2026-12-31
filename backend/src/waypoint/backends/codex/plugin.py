@@ -94,7 +94,12 @@ from waypoint.backends.plugin_config import (
     PluginLaunchTargetConfig,
 )
 from waypoint.backends.tmux.plugin import TmuxPlugin
-from waypoint.backends.transcripts import TranscriptUnavailableError
+from waypoint.backends.transcript_fs import TranscriptFilesystem
+from waypoint.backends.transcript_fs_remote import transcript_lines
+from waypoint.backends.transcripts import (
+    EarlierTranscript,
+    TranscriptUnavailableError,
+)
 from waypoint.fork_points import (
     BEFORE,
     CompactionCommand,
@@ -614,6 +619,40 @@ class CodexPlugin(DefaultLaunchContract):
         if thread_id is None or not _UUID_RE.match(thread_id):
             return None
         return f"sessions/*/*/*/rollout-*-{thread_id}.jsonl"
+
+    def earlier_transcripts(
+        self, path: str, config_dir: str, fs: TranscriptFilesystem
+    ) -> list[EarlierTranscript]:
+        """A thread's own fork writes a rollout that continues its source's."""
+        earlier: list[EarlierTranscript] = []
+        seen: set[str] = set()
+        while True:
+            try:
+                base = forking.history_base(fs.lines(path))
+            except RolloutFormatError:
+                # A first record in another form names no thread.
+                return earlier
+            except OSError as exc:
+                raise TranscriptUnavailableError(
+                    f"cannot read a rollout: {exc}"
+                ) from exc
+            if base is None:
+                return earlier
+            thread_id, end = base
+            if thread_id in seen or not _UUID_RE.match(thread_id):
+                return earlier
+            seen.add(thread_id)
+            name = f"rollout-*-{thread_id}.jsonl"
+            found = fs.glob(config_dir, f"sessions/*/*/*/{name}") or fs.glob(
+                config_dir, f"archived_sessions/{name}"
+            )
+            if not found:
+                raise TranscriptUnavailableError(
+                    f"the rollout of thread {thread_id}, which this thread "
+                    f"continues, is not in {config_dir}"
+                )
+            path = found[0]
+            earlier.insert(0, EarlierTranscript(path, end))
 
     def on_session_deleted(
         self, runtime: "SessionRuntime", session: SessionRecord
@@ -1329,7 +1368,7 @@ class CodexPlugin(DefaultLaunchContract):
         parts = [forking.RolloutPart(str(thread.path))]
         seen: set[str] = set()
         while base := await asyncio.to_thread(
-            forking.history_base, parts[0].path, launch_target
+            forking.history_base, transcript_lines(parts[0].path, launch_target)
         ):
             thread_id, end = base
             if thread_id in seen:

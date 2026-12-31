@@ -14,6 +14,7 @@ from waypoint.backends.base import CompactionSummary, ForkPlan
 from waypoint.backends.codex import forking
 from waypoint.backends.codex.forking import CodexCut, CodexStart
 from waypoint.backends.codex.plugin import CodexPlugin
+from waypoint.backends.transcript_fs_remote import transcript_lines
 from waypoint.launch_targets import SshLaunchTargetConfig
 from waypoint.schemas import (
     EventKind,
@@ -527,7 +528,7 @@ def _native_fork() -> list[forking.RolloutPart]:
     """A real native fork of a thread that was given items, and that thread: the
     fork's file writes only what follows, and names the rest."""
     fork = _FIXTURES / "codex_fork_rollout_native_0177.jsonl"
-    base = forking.history_base(str(fork), None)
+    base = forking.history_base(transcript_lines(str(fork), None))
     assert base is not None
     given = _FIXTURES / "codex_fork_rollout_base_0177.jsonl"
     return [

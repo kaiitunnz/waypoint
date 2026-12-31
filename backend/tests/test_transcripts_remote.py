@@ -300,6 +300,37 @@ def test_remote_copy_thread_on_switch_copies_codex_rollout(
     assert "glob" in op_names
 
 
+def test_remote_copy_thread_on_switch_takes_the_thread_a_fork_continues(
+    tmp_path: Path, fake_remote: _FakeRemote
+) -> None:
+    current = tmp_path / "current"
+    target = tmp_path / "target"
+    parent_id = "22222222-2222-2222-2222-222222222222"
+    day = current / "sessions" / "2026" / "07" / "08"
+    day.mkdir(parents=True)
+    parent = day / f"rollout-2026-07-08T00-00-00-{parent_id}.jsonl"
+    parent.write_text('{"type": "session_meta", "payload": {}}\n')
+    base = {"thread_id": parent_id, "end_byte_offset": parent.stat().st_size}
+    fork = day / f"rollout-2026-07-08T00-00-01-{TID}.jsonl"
+    fork.write_text(json.dumps({"payload": {"history_base": base}}) + "\n")
+
+    ensure_thread_available(
+        _plugin("codex"),
+        _session("codex"),
+        current_config_dir=str(current),
+        target_config_dir=str(target),
+        policy="copy_thread_on_switch",
+        shared_transcript_dir=None,
+        native_thread_store="sessions",
+        fs=RemoteTranscriptFilesystem(_launch_target()),
+    )
+
+    for source in (parent, fork):
+        copy = target / source.relative_to(current)
+        assert copy.read_bytes() == source.read_bytes()
+    assert "read_range" in [name for name, _ in fake_remote.calls]
+
+
 def test_remote_copy_thread_on_switch_reports_unpersisted_source(
     tmp_path: Path, fake_remote: _FakeRemote
 ) -> None:

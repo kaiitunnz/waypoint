@@ -243,13 +243,11 @@ def last_compaction(turns: Sequence[Turn]) -> CompactionPoint | None:
     return None
 
 
-def history_base(
-    rollout: str, launch_target: SshLaunchTargetConfig | None
-) -> tuple[str, int] | None:
-    """The thread a rollout continues, and how many bytes of that thread's file it
-    continues from. From 0.177 a thread's own fork writes only what follows, and
-    names the rest in its first record. Blocking."""
-    first = next(transcript_lines(rollout, launch_target), b"")
+def history_base(lines: Iterable[bytes]) -> tuple[str, int] | None:
+    """The thread the rollout with these ``lines`` continues, and how many bytes of
+    that thread's file it continues from. From 0.177 a thread's own fork writes
+    only what follows, and names the rest in its first record. Blocking."""
+    first = next(iter(lines), b"")
     try:
         base = json.loads(first)["payload"].get("history_base")
         if base is None:

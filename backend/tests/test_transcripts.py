@@ -6,6 +6,7 @@ plugins with temporary config dirs, through the TranscriptFilesystem seam
 (local by default; a recording fake proves the policy code is IO-agnostic).
 """
 
+import json
 import os
 from datetime import UTC, datetime
 from pathlib import Path
@@ -15,6 +16,7 @@ import pytest
 
 from waypoint.backends.base import BackendPlugin
 from waypoint.backends.bootstrap import build_default_registry
+from waypoint.backends.plugin_config import TranscriptPolicy
 from waypoint.backends.registry import reset_registry_for_tests
 from waypoint.backends.transcript_fs import LocalTranscriptFilesystem
 from waypoint.backends.transcripts import (
@@ -855,3 +857,135 @@ def test_symlink_shared_through_custom_fs_matches_default(tmp_path: Path) -> Non
     op_names = [name for name, _ in fs.calls]
     assert "symlink" in op_names
     assert "is_symlink" in op_names
+
+
+# ── a thread that continues other threads ───────────────────────────────────
+
+ROOT_TID = "22222222-2222-2222-2222-222222222222"
+MID_TID = "33333333-3333-3333-3333-333333333333"
+
+
+def _rollout(path: Path, base: tuple[str, Path] | None, *said: str) -> Path:
+    """A rollout that continues ``base``'s file from its present end."""
+    meta: dict[str, Any] = {}
+    if base is not None:
+        thread_id, earlier = base
+        meta["history_base"] = {
+            "thread_id": thread_id,
+            "end_byte_offset": earlier.stat().st_size,
+        }
+    path.parent.mkdir(parents=True, exist_ok=True)
+    records = [{"type": "session_meta", "payload": meta}, *({"said": s} for s in said)]
+    path.write_text("".join(json.dumps(record) + "\n" for record in records))
+    return path
+
+
+def _write_codex_fork_of_fork(config_dir: Path) -> list[Path]:
+    """The session's thread, forked from a fork; the oldest first."""
+    day = config_dir / "sessions" / "2026" / "07" / "08"
+    name = "rollout-2026-07-08T00-00-00-{}.jsonl"
+    root = _rollout(day / name.format(ROOT_TID), None, "root")
+    mid = _rollout(day / name.format(MID_TID), (ROOT_TID, root), "mid")
+    own = _rollout(day / name.format(TID), (MID_TID, mid), "own")
+    return [root, mid, own]
+
+
+def _switch(
+    current: Path, target: Path, policy: TranscriptPolicy = "copy_thread_on_switch"
+) -> ThreadAvailability:
+    return ensure_thread_available(
+        _plugin("codex"),
+        _session("codex"),
+        current_config_dir=str(current),
+        target_config_dir=str(target),
+        policy=policy,
+        shared_transcript_dir=None,
+        native_thread_store="sessions",
+    )
+
+
+def test_copy_takes_every_thread_the_thread_continues(tmp_path: Path) -> None:
+    current, target = tmp_path / "current", tmp_path / "target"
+    sources = _write_codex_fork_of_fork(current)
+
+    assert _switch(current, target) == ThreadAvailability.PERSISTED
+
+    for source in sources:
+        copy = target / source.relative_to(current)
+        assert copy.read_bytes() == source.read_bytes()
+
+
+def test_copy_completes_a_target_that_holds_only_the_thread(tmp_path: Path) -> None:
+    current, target = tmp_path / "current", tmp_path / "target"
+    root, mid, own = _write_codex_fork_of_fork(current)
+    held = target / own.relative_to(current)
+    held.parent.mkdir(parents=True)
+    held.write_bytes(own.read_bytes() + b'{"said": "since"}\n')
+
+    _switch(current, target)
+
+    assert (target / root.relative_to(current)).is_file()
+    assert (target / mid.relative_to(current)).is_file()
+    assert held.read_bytes().endswith(b'{"said": "since"}\n')
+
+
+def test_copy_replaces_a_shorter_start_of_an_earlier_thread(tmp_path: Path) -> None:
+    current, target = tmp_path / "current", tmp_path / "target"
+    root, mid, _ = _write_codex_fork_of_fork(current)
+    shorter = target / root.relative_to(current)
+    shorter.parent.mkdir(parents=True)
+    shorter.write_bytes(root.read_bytes().splitlines(keepends=True)[0])
+
+    _switch(current, target)
+
+    assert shorter.read_bytes() == root.read_bytes()
+
+
+def test_copy_keeps_an_earlier_thread_that_went_another_way(tmp_path: Path) -> None:
+    current, target = tmp_path / "current", tmp_path / "target"
+    root, _, own = _write_codex_fork_of_fork(current)
+    other = target / root.relative_to(current)
+    other.parent.mkdir(parents=True)
+    other.write_bytes(b'{"said": "elsewhere"}\n')
+
+    with pytest.raises(TranscriptUnavailableError, match="another copy"):
+        _switch(current, target)
+
+    assert other.read_bytes() == b'{"said": "elsewhere"}\n'
+    assert not (target / own.relative_to(current)).exists()
+
+
+def test_copy_refuses_a_thread_whose_earlier_one_is_gone(tmp_path: Path) -> None:
+    current, target = tmp_path / "current", tmp_path / "target"
+    root, _, own = _write_codex_fork_of_fork(current)
+    root.unlink()
+
+    with pytest.raises(TranscriptUnavailableError, match=ROOT_TID):
+        _switch(current, target)
+
+    assert not (target / own.relative_to(current)).exists()
+
+
+def test_copy_takes_an_archived_earlier_thread(tmp_path: Path) -> None:
+    current, target = tmp_path / "current", tmp_path / "target"
+    root, _, _ = _write_codex_fork_of_fork(current)
+    archived = current / "archived_sessions" / root.name
+    archived.parent.mkdir()
+    root.rename(archived)
+
+    _switch(current, target)
+
+    assert (target / "archived_sessions" / root.name).is_file()
+
+
+def test_require_existing_rejects_a_thread_without_its_earlier_one(
+    tmp_path: Path,
+) -> None:
+    current, target = tmp_path / "current", tmp_path / "target"
+    _, _, own = _write_codex_fork_of_fork(current)
+    held = target / own.relative_to(current)
+    held.parent.mkdir(parents=True)
+    held.write_bytes(own.read_bytes())
+
+    with pytest.raises(TranscriptUnavailableError, match="require_existing"):
+        _switch(current, target, "require_existing")

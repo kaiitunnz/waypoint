@@ -10,6 +10,7 @@ policy branching.
 
 import os
 import shutil
+from collections.abc import Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
@@ -77,6 +78,14 @@ class TranscriptFilesystem(Protocol):
         """
         ...
 
+    def glob(self, root: str, pattern: str) -> list[str]:
+        """The full paths ``pattern`` matches under ``root``, ``[]`` for none."""
+        ...
+
+    def lines(self, path: str) -> Iterator[bytes]:
+        """The lines of the file at ``path``, each with its newline."""
+        ...
+
     def glob_artifacts(
         self, session: SessionRecord, plugin: "BackendPlugin", config_dir: str
     ) -> list[str]:
@@ -131,13 +140,20 @@ class LocalTranscriptFilesystem:
     def expanduser(self, path: str) -> str:
         return os.path.expanduser(path)
 
+    def glob(self, root: str, pattern: str) -> list[str]:
+        base = Path(root).expanduser()
+        if not base.is_dir():
+            return []
+        return sorted(str(match) for match in base.glob(pattern))
+
+    def lines(self, path: str) -> Iterator[bytes]:
+        with Path(path).open("rb") as handle:
+            yield from handle
+
     def glob_artifacts(
         self, session: SessionRecord, plugin: "BackendPlugin", config_dir: str
     ) -> list[str]:
         pattern = plugin.native_thread_artifact_glob(session)
         if pattern is None:
             return []
-        root = Path(config_dir).expanduser()
-        if not root.is_dir():
-            return []
-        return sorted(str(match) for match in root.glob(pattern))
+        return self.glob(config_dir, pattern)

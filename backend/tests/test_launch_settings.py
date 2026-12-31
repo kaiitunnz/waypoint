@@ -6,6 +6,7 @@ and is exercised end-to-end in the app). ``probe_account`` composition and the
 GET projection are covered directly.
 """
 
+import asyncio
 import json
 import time
 from datetime import UTC, datetime
@@ -13,16 +14,19 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from fastapi import HTTPException
 
 from waypoint.backends import transcript_fs
 from waypoint.backends.account_profiles import probe_account
 from waypoint.backends.transcripts import ThreadAvailability
+from waypoint.restores import RESTORING_DETAIL
 from waypoint.runtime import SessionRuntime
 from waypoint.schemas import (
     AccountProbeResult,
     EventKind,
     EventRecord,
     LaunchSettingsUpdateRequest,
+    SessionInputRequest,
     SessionRateLimitUsage,
     SessionRecord,
     SessionSource,
@@ -1240,9 +1244,10 @@ async def test_a_setting_change_keeps_the_read_state(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("transport", ["claude_cli", "claude_tty"])
 @pytest.mark.parametrize("second_copy", ["works", "fails", "is slow"])
 async def test_a_profile_switch_takes_what_the_agent_wrote_as_it_ended(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, second_copy: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, second_copy: str, transport: str
 ) -> None:
     current, target = tmp_path / "current", tmp_path / "target"
     thread = _write_claude_thread(current)
@@ -1257,7 +1262,7 @@ async def test_a_profile_switch_takes_what_the_agent_wrote_as_it_ended(
     _session(
         runtime,
         backend="claude_code",
-        transport="claude_cli",
+        transport=transport,
         cwd="/repo/app",
         launch_env={"CLAUDE_CONFIG_DIR": str(current)},
     )
@@ -1272,11 +1277,22 @@ async def test_a_profile_switch_takes_what_the_agent_wrote_as_it_ended(
         monkeypatch.setattr(transcript_fs.shutil, "copy2", copy_after_teardown)
 
     copy2 = transcript_fs.shutil.copy2
-    seen: list[SessionStatus] = []
+    loop = asyncio.get_running_loop()
+    refused: list[str] = []
+    seen: list[tuple[SessionStatus, bool]] = []
+    restored: list[str] = []
 
     def copy_after_teardown(src: str, dst: str) -> None:
-        # A send made now has to wait: the process is gone.
-        seen.append(runtime.get_session("s1").status)
+        # The process is gone: a send is refused, queued ones wait, and the
+        # record keeps the status a restarted backend would restore it from.
+        send = runtime.handle_input("s1", SessionInputRequest(text="hi"))
+        try:
+            asyncio.run_coroutine_threadsafe(send, loop).result(5)
+        except HTTPException as exc:
+            refused.append(exc.detail)
+        seen.append(
+            (runtime.get_session("s1").status, runtime.restores.holds_sends("s1"))
+        )
         if second_copy == "fails":
             Path(dst).write_bytes(b"ha")
             raise OSError("no space left")
@@ -1285,6 +1301,7 @@ async def test_a_profile_switch_takes_what_the_agent_wrote_as_it_ended(
         copy2(src, dst)
 
     async def restore(_self_rt: Any, session: SessionRecord) -> None:
+        restored.append(session.id)
         runtime.storage.update_session(session.id, status=SessionStatus.IDLE)
 
     async def probe(*_: Any, **__: Any) -> AccountProbeResult:
@@ -1292,6 +1309,7 @@ async def test_a_profile_switch_takes_what_the_agent_wrote_as_it_ended(
 
     monkeypatch.setattr(plugin, "terminate_session", terminate)
     monkeypatch.setattr(plugin, "restore_session", restore)
+    monkeypatch.setattr(runtime, "_start_context_usage_source", lambda *_: None)
     monkeypatch.setattr("waypoint.runtime.probe_account", probe)
     monkeypatch.setattr("waypoint.runtime._AGENT_EXIT_SECONDS", 0)
     # A copy outlasting the restart's deadline must not strand the session.
@@ -1304,7 +1322,10 @@ async def test_a_profile_switch_takes_what_the_agent_wrote_as_it_ended(
     # A second copy that fails leaves the first, and the session starts on it.
     assert updated.account_profile_id == "work"
     assert updated.status == SessionStatus.IDLE
-    assert seen == [SessionStatus.EXITED]
+    assert refused == [RESTORING_DETAIL]
+    assert seen == [(SessionStatus.IDLE, True)]
+    assert restored == ["s1"]
+    assert not runtime.restores.holds_sends("s1")
     assert copy.read_bytes() == (
         first if second_copy == "fails" else thread.read_bytes()
     )

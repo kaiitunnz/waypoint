@@ -386,6 +386,20 @@ async def test_delete_exited_sweep_spares_revived_and_assistant(
     assert remaining == {"revived", "helper"}
 
 
+async def test_delete_exited_sweep_spares_a_session_being_restarted(
+    tmp_path: Path,
+) -> None:
+    _, context, _ = _build(tmp_path)
+    runtime = context.runtime
+    _seed(runtime.storage, _record("back", minutes=1))
+
+    # A restart holds the session's lock, and can read exited while it does.
+    async with runtime._session_lock("back"):
+        assert await runtime._delete_exited_sweep(["back"]) == 0
+    assert runtime.storage.get_session("back") is not None
+    assert await runtime._delete_exited_sweep(["back"]) == 1
+
+
 def test_storage_rejects_unknown_columns_in_search_projection(tmp_path: Path) -> None:
     storage = Storage(tmp_path / "waypoint.db")
     _seed(storage, _record("s0"))

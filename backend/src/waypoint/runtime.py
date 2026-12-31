@@ -4623,19 +4623,16 @@ class SessionRuntime:
         await self._cancel_context_usage_source(session.id)
         if copy_again is not None:
             # The agent wrote on until it ended, an interrupted reply included.
-            # Each step of a copy has its own bound, and the pane is gone, so a
-            # send has to wait for the restore.
-            self.restores.disarm(session.id)
-            self.storage.update_session(session.id, status=SessionStatus.EXITED)
-            await asyncio.sleep(_AGENT_EXIT_SECONDS)
-            try:
-                await asyncio.to_thread(copy_again)
-            except Exception:  # the session starts on the first copy
-                log.warning(
-                    "cannot bring the copy of %s's transcript up to date",
-                    session.id,
-                    exc_info=True,
-                )
+            with self.restores.replacing(session.id):
+                await asyncio.sleep(_AGENT_EXIT_SECONDS)
+                try:
+                    await asyncio.to_thread(copy_again)
+                except Exception:  # the session starts on the first copy
+                    log.warning(
+                        "cannot bring the copy of %s's transcript up to date",
+                        session.id,
+                        exc_info=True,
+                    )
         # Read again: a source change takes no session lock, so one may have
         # landed since the switch began.
         current_usage = UsageSelection.of(self.get_session(session.id))
@@ -4758,6 +4755,9 @@ class SessionRuntime:
             # is no longer exited, and one revived mid-sweep must survive.
             session = self.storage.get_session(session_id)
             if session is None or session.status != SessionStatus.EXITED:
+                continue
+            # A restart reads exited for a while, and holds this lock.
+            if self._session_lock(session_id).locked():
                 continue
             try:
                 await self.delete(session_id)

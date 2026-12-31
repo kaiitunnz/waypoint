@@ -6,8 +6,8 @@ pane relaunch midway orphans its agent."""
 import asyncio
 import logging
 from collections import Counter, defaultdict
-from collections.abc import AsyncIterator, Callable, Coroutine
-from contextlib import asynccontextmanager, suppress
+from collections.abc import AsyncIterator, Callable, Coroutine, Iterator
+from contextlib import asynccontextmanager, contextmanager, suppress
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -61,6 +61,8 @@ class RestoreCoordinator:
         # Sessions whose process is being replaced, from before the old one
         # goes, each with the deadline on tearing it down.
         self._restarting: dict[str, asyncio.Timeout] = {}
+        # Sessions whose restart has work to do between teardown and restore.
+        self._replacing: set[str] = set()
         # Sessions being closed, which take no new restore.
         self._closing: Counter[str] = Counter()
         # Teardowns in flight, which can outlive the request that began them.
@@ -82,7 +84,7 @@ class RestoreCoordinator:
         return self._boot_tasks.get(session_id)
 
     def is_restoring(self, session_id: str) -> bool:
-        return session_id in self._restoring
+        return session_id in self._restoring or session_id in self._replacing
 
     def holds_sends(self, session_id: str) -> bool:
         """Whether sends queue for the session: it is restoring or about to."""
@@ -151,8 +153,19 @@ class RestoreCoordinator:
                 # Any entry left is a restore this close stopped.
                 self._restoring.pop(session_id, None)
 
-    def disarm(self, session_id: str) -> None:
-        """Lift a restart's deadline: what follows bounds itself."""
+    @contextmanager
+    def replacing(self, session_id: str) -> Iterator[None]:
+        """Hold the session as being restored while a restart, its old process
+        gone, does what comes before the restore. That work bounds itself, so the
+        restart's deadline is lifted."""
+        self._disarm(session_id)
+        self._replacing.add(session_id)
+        try:
+            yield
+        finally:
+            self._replacing.discard(session_id)
+
+    def _disarm(self, session_id: str) -> None:
         if deadline := self._restarting.get(session_id):
             deadline.reschedule(None)
 
@@ -229,7 +242,7 @@ class RestoreCoordinator:
                 status_code=status.HTTP_404_NOT_FOUND, detail="session not found"
             )
         # The restore has its own bound.
-        self.disarm(session.id)
+        self._disarm(session.id)
         if self._is_bounded(session):
             return await self._run_bounded(session, restore, lane)
         try:

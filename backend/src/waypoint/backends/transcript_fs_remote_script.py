@@ -7,7 +7,8 @@ script's own source), since stdin is already spent on the script body. Prints
 one sentinel-framed JSON line to stdout describing the result.
 
 Stdlib-only; targets Python 3.8+ so it runs on most pre-installed remote
-interpreters without a virtualenv.
+interpreters without a virtualenv. The local filesystem calls ``file_size``,
+``starts_with`` and ``copy_file`` too.
 
 Output schema (always one line, ``SENTINEL`` immediately followed by JSON,
 ``\\n``-terminated) — query ops:

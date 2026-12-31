@@ -599,13 +599,9 @@ def test_remote_copy_thread_on_switch_stops_before_copy_when_mkdir_fails(
 # ── transport-failure degradation ───────────────────────────────────────────
 
 
-def test_remote_glob_artifacts_degrades_to_empty_on_transport_failure(
+def test_remote_transport_failure_refuses_with_a_transcript_error(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # A read-only query op failing at the transport layer (not the remote
-    # logic) must degrade to "not found", not raise — fail-before-destroy
-    # relies on this feeding into the policy's own TranscriptUnavailableError
-    # rather than crashing with an unrelated exception.
     monkeypatch.setattr(
         SshLaunchTargetConfig,
         "build_remote_exec_args",

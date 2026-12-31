@@ -16,8 +16,7 @@ itself fails (timeout, dropped connection, bad output) rather than raising —
 the worst outcome is a wrong turn that itself degrades to a clean,
 non-destructive
 :class:`~waypoint.backends.transcripts.TranscriptUnavailableError` further down
-the policy (a stale symlink target compares unequal, a final re-check reports
-the thread still unavailable). ``matches``,
+the policy (a final re-check reports the thread still unavailable). ``matches``,
 ``glob_artifacts``, ``size``, ``starts_with``, ``read_bytes`` and ``lines``
 raise that error instead: a switch that took "cannot tell" for "not there"
 would use or copy over an older thread. ``copy_boundary`` raises it too: its
@@ -297,7 +296,7 @@ class RemoteTranscriptFilesystem:
             mtime_ns=mtime_ns,
         )
 
-    # -- ops that raise on any failure, transport or remote
+    # -- queries that raise rather than answer "not found"
 
     def starts_with(self, path: str, start: str) -> bool:
         # Compared on the host: the files can be large.
@@ -318,6 +317,8 @@ class RemoteTranscriptFilesystem:
                 f"{result.get('error', 'unknown error')}"
             )
         return size
+
+    # -- mutating ops: raise on any failure, transport or remote
 
     def readlink(self, path: str) -> str:
         result = self._run("readlink", path)

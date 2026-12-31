@@ -1209,3 +1209,15 @@ def test_a_copy_that_cannot_be_written_refuses_the_switch(
 
     with pytest.raises(TranscriptUnavailableError, match="no space left"):
         _switch(tmp_path / "current", tmp_path / "target")
+
+
+def test_a_switch_refuses_a_target_that_holds_a_thread_it_cannot_complete(
+    tmp_path: Path,
+) -> None:
+    current, target = tmp_path / "current", tmp_path / "target"
+    current.mkdir()
+    root, _, _ = _write_codex_fork_of_fork(target)
+    root.unlink()
+
+    with pytest.raises(TranscriptUnavailableError, match=ROOT_TID):
+        _switch(current, target)

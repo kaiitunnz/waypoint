@@ -108,8 +108,8 @@ whole chain.
 A target of `copy_thread_on_switch` can already hold a copy of a file, from an
 earlier switch. A shorter one is brought up to date and a longer one is kept.
 The switch is refused, with nothing copied, where the two copies went different
-ways, or where a file the thread needs is missing from the current profile or
-cannot be read. Copies can also go different ways where a switch could not copy
+ways, or where a file the thread continues is missing from the current profile
+or cannot be read. Copies can also go different ways where a switch could not copy
 what the agent wrote as it stopped. A refusal over two copies names the
 target's file: move it away and switch again to take the current profile's.
 

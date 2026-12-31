@@ -25,7 +25,7 @@ from test_runtime import (
 from waypoint import fork_summaries
 from waypoint.api import create_app
 from waypoint.backends.base import CompactionSummary, ForkPlan
-from waypoint.backends.claude_code import plugin as claude_plugin
+from waypoint.backends.claude_code.adapter import ClaudeSessionState
 from waypoint.backends.claude_tty.byte_source import transcript_path
 from waypoint.backends.codex.forking import CodexCut, CodexStart
 from waypoint.backends.codex.plugin import CodexPlugin
@@ -49,6 +49,7 @@ from waypoint.schemas import (
     ForkOptions,
     ForkSummaryOption,
     HeldMessageOrigin,
+    SessionContextUsage,
     SessionForkRequest,
     SessionInputRequest,
     SessionStatus,
@@ -1053,18 +1054,47 @@ async def test_no_message_is_offered_from_before_the_compaction_a_page_starts_at
 
 
 @pytest.mark.asyncio
-async def test_a_cleared_session_moves_to_its_new_thread(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+async def test_a_clear_moves_a_print_mode_session_to_its_new_thread(
+    tmp_path: Path,
 ) -> None:
-    runtime, _, _ = _claude_setup(tmp_path, monkeypatch, _basic())
+    """Through the adapter the plugin itself builds."""
+    runtime, storage, settings = make_runtime(tmp_path)
+    storage.create_session(
+        make_session(
+            settings,
+            backend="claude_code",
+            transport="claude_cli",
+            thread_id="source-thread",
+        )
+    )
+    usage = SessionContextUsage(
+        used_tokens=900, updated_at=datetime.now(UTC), source="claude_code"
+    )
+    storage.update_session("sess", context_usage=usage)
+    adapter = _claude_plugin(runtime).adapter
+    assert adapter is not None
+    state = ClaudeSessionState(
+        session_id="sess",
+        cwd=str(tmp_path),
+        process=cast(Any, SimpleNamespace()),
+        claude_session_id="source-thread",
+        stdout_task=asyncio.create_task(asyncio.sleep(0)),
+        stderr_task=asyncio.create_task(asyncio.sleep(0)),
+        wait_task=asyncio.create_task(asyncio.sleep(0)),
+        context_usage_snapshot=usage,
+    )
+    adapter._sessions["sess"] = state
     before = await _say(runtime, "/clear")
 
-    await claude_plugin._follow_new_thread(runtime, "sess", "new-thread")
+    await adapter._dispatch(state, {"type": "conversation_reset"})
+    await adapter._dispatch(
+        state, {"type": "system", "subtype": "init", "session_id": "new-thread"}
+    )
 
     session = runtime.get_session("sess")
     assert session.transport_state["thread_id"] == "new-thread"
-    assert runtime.storage.conversation_from("sess") == before + 1
-    assert session.context_usage is None
+    assert storage.conversation_from("sess") == before + 1
+    assert session.context_usage is None and state.context_usage_snapshot is None
 
 
 @pytest.mark.asyncio

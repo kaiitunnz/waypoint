@@ -8,7 +8,7 @@ stored, so a restart in the middle leaves the page without that note.
 
 import asyncio
 import logging
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 from fastapi import HTTPException
 
@@ -43,6 +43,14 @@ _READ_RETRY_SECONDS = (0.5, 1.0, 2.0, 4.0)
 _GONE = frozenset({SessionStatus.ERROR, SessionStatus.EXITED})
 _ENDED = _GONE | {SessionStatus.IDLE, SessionStatus.INTERRUPTED}
 _UNREAD = "The summary was made, but Waypoint could not read it."
+
+
+class _Outcome(NamedTuple):
+    # ``None`` once the compaction ran, else why it did not, ``""`` where nothing
+    # says.
+    why: str | None
+    # The sequence the command was taken at, ``None`` where it was not seen.
+    sent_at: int | None
 
 
 class ForkSummaries:
@@ -115,9 +123,8 @@ class ForkSummaries:
 
     async def _outcome(
         self, session_id: str, command: str, events: asyncio.Queue[EventRecord]
-    ) -> tuple[str | None, int | None]:
-        """``None`` once the compaction ran, else why it did not (``""`` where
-        nothing says), with the sequence the command was taken at."""
+    ) -> _Outcome:
+        """Wait for the compaction ``command`` asks for."""
         session = self._runtime.get_session(session_id)
         compaction = resolve_compaction(self._runtime, session)
         assert compaction is not None
@@ -137,12 +144,12 @@ class ForkSummaries:
                         continue
                     if event.kind == EventKind.SYSTEM_NOTE:
                         if event.text.startswith(compaction.note):
-                            return None, sent_at
+                            return _Outcome(None, sent_at)
                         if NOT_DELIVERED_KEY in event.metadata:
-                            return event.text.partition(": ")[2], sent_at
+                            return _Outcome(event.text.partition(": ")[2], sent_at)
                         why = _reason(event.text) or why
                     if status in _GONE:
-                        return why or "the session ended", sent_at
+                        return _Outcome(why or "the session ended", sent_at)
                     # A pane can report itself idle before it takes the command,
                     # or between taking it and starting the compaction.
                     if sent_at is not None and not ending and status in _ENDED:
@@ -154,7 +161,7 @@ class ForkSummaries:
                         ending = False
                         bound.reschedule(deadline)
         except TimeoutError:
-            return why if ending else "it took too long", sent_at
+            return _Outcome(why if ending else "it took too long", sent_at)
 
     async def _note_summary(
         self, session_id: str, earlier: CompactionSummary | None, sent_at: int | None

@@ -9,7 +9,7 @@ import secrets
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
+from typing import Any, NamedTuple
 
 from waypoint.backends.opencode.normalize import item_timestamp
 from waypoint.fork_points import AgentTurn, CompactionPoint, event_keys
@@ -66,13 +66,22 @@ class OpenCodeTurns:
         return turn <= self.first_said
 
 
+class _Seen(NamedTuple):
+    """A message of the session, as it was read."""
+
+    message_id: str
+    ids: set[str]
+    prompt: str | None
+    kind: Any
+
+
 def read_turns(messages: Sequence[Any]) -> OpenCodeTurns:
     """A turn opens at a prompt, a shell command or a compaction."""
     keys: list[set[str]] = []
     prompts: list[list[str]] = []
     openers: list[str] = []
     marks: list[tuple[bool, datetime | None]] = []
-    seen: list[tuple[str, set[str], str | None, Any]] = []
+    seen: list[_Seen] = []
     replies: set[str] = set()
     compaction: tuple[int, dict[str, Any]] | None = None
     first_said: int | None = None
@@ -101,7 +110,7 @@ def read_turns(messages: Sequence[Any]) -> OpenCodeTurns:
             compaction = (len(openers) - 1, message)
         if first_said is None and kind in _MESSAGES | {"compaction"}:
             first_said = len(openers) - 1
-        seen.append((message_id, ids, prompt, kind))
+        seen.append(_Seen(message_id, ids, prompt, kind))
         if kind == "assistant":
             replies.add(message_id)
     turns = tuple(
@@ -120,7 +129,7 @@ def _compaction(
     found: tuple[int, dict[str, Any]] | None,
     turns: Sequence[AgentTurn],
     openers: Sequence[str],
-    seen: Sequence[tuple[str, set[str], str | None, Any]],
+    seen: Sequence["_Seen"],
     replies: set[str],
 ) -> CompactionPoint | None:
     if found is None:
@@ -128,26 +137,26 @@ def _compaction(
     turn, message = found
     metadata = message.get("metadata")
     keep_id = metadata.get("keepID") if isinstance(metadata, dict) else None
-    ids = [message_id for message_id, _, _, _ in seen]
+    ids = [read.message_id for read in seen]
     kept: set[str] = set()
     kept_prompts: list[str] = []
     if keep_id in ids:
-        for message_id, found_ids, prompt, kind in seen[ids.index(keep_id) :]:
-            if message_id == message.get("id"):
+        for read in seen[ids.index(keep_id) :]:
+            if read.message_id == message.get("id"):
                 break
-            if kind not in _MESSAGES:
+            if read.kind not in _MESSAGES:
                 continue
-            kept.update(found_ids)
-            if prompt is not None:
-                kept_prompts.append(prompt)
+            kept.update(read.ids)
+            if read.prompt is not None:
+                kept_prompts.append(read.prompt)
     after: set[str] = set()
-    for later_id, later_ids, _, _ in seen[ids.index(message["id"]) + 1 :]:
-        if later_id in openers:
+    for later in seen[ids.index(message["id"]) + 1 :]:
+        if later.message_id in openers:
             break
         # Only a reply shows that the turn went on; a switch or a system message
         # does not.
-        if later_id in replies:
-            after.update(later_ids)
+        if later.message_id in replies:
+            after.update(later.ids)
     summary = message.get("summary")
     return CompactionPoint(
         turn,

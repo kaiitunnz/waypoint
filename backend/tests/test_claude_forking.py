@@ -355,13 +355,14 @@ def _planner(
     monkeypatch: pytest.MonkeyPatch,
     transcript: Transcript,
     events: list[EventRecord],
+    conversation_from: int | None = None,
 ) -> Callable[..., ForkPlan]:
     scanned = transcript.scan()
     monkeypatch.setattr(forking, "_scan", lambda *args: scanned)
     runtime: Any = SimpleNamespace(
         storage=SimpleNamespace(
             list_events=lambda session_id: events,
-            conversation_from=lambda session_id: None,
+            conversation_from=lambda session_id: conversation_from,
         )
     )
     session: Any = SimpleNamespace(
@@ -742,3 +743,22 @@ async def test_a_cancelled_copy_is_removed(monkeypatch: pytest.MonkeyPatch) -> N
     with pytest.raises(asyncio.CancelledError):
         await writing
     assert removed == ["new"]
+
+
+def test_a_fork_takes_nothing_from_before_the_conversation_began(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    said, reply = EventKind.USER_INPUT, EventKind.AGENT_OUTPUT
+    events = _events(
+        (said, "before /clear", {}),
+        (reply, "ok", {"item_id": "old"}),
+        (said, "one", {}),
+        (reply, "done", {"item_id": "m2"}),
+        (said, "two", {}),
+        (reply, "ok", {"item_id": "m3"}),
+    )
+    plan = _planner(monkeypatch, _basic(), events, conversation_from=3)
+
+    kept = plan(None, ForkThrough(kind="through", sequence=3))
+
+    assert sorted(kept.sequences) == [3, 4]

@@ -445,7 +445,7 @@ class ClaudeCodePlugin(DefaultLaunchContract):
         self.adapter = ClaudeCliAdapter(
             runtime._emit_adapter_event,
             on_init=runtime.handle_completion_source_init,
-            on_new_thread=partial(_follow_new_thread, runtime),
+            on_new_thread=partial(adopt_new_conversation, runtime),
             on_session_update=runtime.session_update_callback(),
             on_token_usage=runtime.token_usage_callback(),
             on_model_switch=partial(record_model_switch, runtime),
@@ -1985,11 +1985,12 @@ class ClaudeCodePlugin(DefaultLaunchContract):
         return runtime.get_session(session.id)
 
 
-async def _follow_new_thread(
+async def adopt_new_conversation(
     runtime: "SessionRuntime", session_id: str, thread_id: str
 ) -> None:
-    """Move the session to the thread its ``/clear`` started, so that a restart
-    resumes it and a fork places the events that follow among its turns."""
+    """Move the session to the thread ``thread_id``, a new conversation that holds
+    none of the old one, so that a restart resumes it and a fork places the events
+    that follow among its turns."""
     session = runtime.storage.get_session(session_id)
     if session is None:
         return

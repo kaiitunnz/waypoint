@@ -8,7 +8,12 @@ import pytest
 from fastapi import HTTPException
 
 from waypoint.backends.opencode.forking import opencode_keys
-from waypoint.events import NOT_DELIVERED_KEY, USER_SHELL_REFUSED_KEY
+from waypoint.events import (
+    FORK_FAILED_METHOD,
+    FORK_SUMMARY_METHOD,
+    NOT_DELIVERED_KEY,
+    USER_SHELL_REFUSED_KEY,
+)
 from waypoint.fork_points import (
     BEFORE,
     AgentTurn,
@@ -664,7 +669,7 @@ def test_a_fork_takes_nothing_the_conversation_does_not_hold() -> None:
     ).plan
     assert sorted(plan.sequences) == [2, 3, 4]
     with pytest.raises(HTTPException) as excinfo:
-        turn_map.turn_from(6, end_turn=0, compacted=[])
+        turn_map.turn_from(6, end_turn=0, compacted=[], running=False)
     assert "does not hold" in excinfo.value.detail
 
 
@@ -767,7 +772,7 @@ def test_a_fork_can_be_cut_after_the_compaction_its_page_starts_at() -> None:
     assert made(before(6)) == [1, 2, 3, 4, 5]
     assert made(through(6)) == [1, 2, 3, 4, 5, 6, 7]
     with pytest.raises(HTTPException) as excinfo:
-        turn_map.turn_from(3, end_turn=3, compacted=[2])
+        turn_map.turn_from(3, end_turn=3, compacted=[2], running=False)
     assert "from before the compaction" in excinfo.value.detail
 
 
@@ -829,3 +834,113 @@ def test_a_fork_from_a_compaction_says_what_it_kept_that_the_page_lacks(
     ).plan
 
     assert (plan.kept_through, plan.keeps_more) == (kept_through, keeps_more)
+
+
+@pytest.mark.parametrize(
+    ("method", "meanwhile"),
+    [
+        (FORK_SUMMARY_METHOD, False),
+        (FORK_SUMMARY_METHOD, True),
+        (FORK_FAILED_METHOD, False),
+    ],
+)
+def test_what_a_new_summary_came_to_stays_with_a_cut_at_its_compaction(
+    method: str, meanwhile: bool
+) -> None:
+    """It is noted once it is read: after the compaction's turn has ended, and at
+    times after a message sent meanwhile."""
+    events = [
+        note(1, "Forked from “A”"),
+        said(2, "/compact"),
+        note(3, "Context compacted", status="idle"),
+        done(4),
+        *([said(5, "meanwhile")] if meanwhile else []),
+        note(6, "What it came to", method=method),
+        *([] if meanwhile else [said(7, "after")]),
+        reply(8, "m1"),
+    ]
+    turns = [
+        turn("first"),
+        AgentTurn(keys=frozenset({"c1"}), compaction=True, at=_START),
+        turn("meanwhile" if meanwhile else "after", "m1"),
+    ]
+    turn_map = map_events(events, turns, compaction=_COMPACTION)
+
+    sent = 5 if meanwhile else 7
+    cut = turn_map.turns_through(before(sent), running=False)
+
+    assert sorted(turn_map.sequences(turn_map.through(cut))) == [1, 2, 3, 4, 6]
+
+
+def test_a_message_sent_again_and_never_recorded_is_not_the_recorded_one() -> None:
+    events = [said(1, "go on"), reply(2, "m1"), done(3), said(4, "go on")]
+    turn_map = map_events(events, [turn("go on", "m1")])
+
+    assert kept(turn_map, 1) == [1, 2, 3]
+    with pytest.raises(HTTPException) as excinfo:
+        turn_map.turns_through(through(4), running=False)
+    assert "does not hold" in excinfo.value.detail
+
+
+@pytest.mark.parametrize(
+    "card",
+    [
+        _event(3, EventKind.TOOL_RESULT, "todos", item_id="own", item_type="todo_list"),
+        _event(
+            3,
+            EventKind.TOOL_CALL,
+            "Need your input",
+            item_id="form",
+            interaction={"kind": "question"},
+        ),
+    ],
+)
+def test_a_card_with_an_id_of_its_own_stays_with_its_turn(card: EventRecord) -> None:
+    events = [said(1, "ask me"), reply(2, "m1"), card, done(4)]
+    turn_map = map_events(events, [turn("ask me", "m1")])
+
+    assert kept(turn_map, 1) == [1, 2, 3, 4]
+
+
+def test_a_message_sent_before_a_new_conversation_was_followed_is_in_it() -> None:
+    events = [
+        said(1, "old"),
+        reply(2, "g1"),
+        done(3),
+        said(4, "/clear"),
+        said(5, "new task"),
+        reply(6, "m1"),
+        done(7),
+    ]
+
+    turn_map = map_events(events, [turn("new task", "m1")], conversation_from=6)
+
+    assert kept(turn_map, 6) == [5, 6, 7]
+
+
+@pytest.mark.parametrize(
+    ("sequence", "why"), [(6, "still running"), (2, "does not hold")]
+)
+def test_a_start_while_a_turn_runs_says_why_it_is_refused(
+    sequence: int, why: str
+) -> None:
+    events = [
+        said(2, "old"),
+        said(3, "held"),
+        reply(4, "m1"),
+        done(5),
+        said(6, "unwritten"),
+    ]
+    turn_map = map_events(events, [turn("held", "m1")], conversation_from=3)
+
+    with pytest.raises(HTTPException) as excinfo:
+        plan_turns(
+            turn_map,
+            ForkFromMessage(kind="message", sequence=sequence),
+            None,
+            compaction=None,
+            compacted=[],
+            running=True,
+        )
+
+    assert why in excinfo.value.detail

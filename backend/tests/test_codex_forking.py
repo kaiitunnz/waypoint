@@ -214,7 +214,7 @@ async def _plan(
     ]
 
     async def summary(*args: Any) -> CompactionSummary:
-        return CompactionSummary("The summary.")
+        return CompactionSummary("The summary.", keeps_messages=True)
 
     async def takes(*args: Any) -> bool:
         return takes_a_cut
@@ -260,6 +260,7 @@ async def test_the_points_of_a_fork_become_turns_of_the_thread(
         None,
         "The summary.",
     )
+    assert to_now.keeps_more
     assert sorted(to_now.sequences) == [4, 5]
 
     summary_only = await _plan(monkeypatch, _TURNS, _FROM, _AT)

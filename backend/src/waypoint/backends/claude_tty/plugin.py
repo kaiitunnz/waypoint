@@ -71,6 +71,7 @@ from waypoint.backends.claude_code.normalize import split_result_pictures
 from waypoint.backends.claude_code.plugin import (
     ClaudeCodePlugin,
     ClaudeCodePluginConfig,
+    adopt_new_conversation,
     log_extra_model_overrides,
     offered_claude_models,
     raise_for_unsupported_selection,
@@ -1004,16 +1005,14 @@ class ClaudeTtyPlugin:
             after=old.task,
             copy=copy,
         )
-        fields: dict[str, Any] = {
-            "transport_state": {**session.transport_state, "thread_id": tip}
-        }
         if copy is None:
+            await adopt_new_conversation(runtime, seen.id, tip)
+        else:
             # A copy carries the conversation, and so its context.
-            fields["context_usage"] = None
-            runtime.storage.set_conversation_from(
-                seen.id, runtime.storage.next_sequence(seen.id)
+            await runtime.update_session_fields(
+                seen.id,
+                transport_state={**session.transport_state, "thread_id": tip},
             )
-        await runtime.update_session_fields(seen.id, **fields)
         await runtime.questions.close_open(seen.id, closed)
         if copy is not None:
             await _note_copy(runtime, seen.id, tip)

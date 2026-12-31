@@ -9,7 +9,7 @@ from typing import Any, cast
 import pytest
 from fastapi import HTTPException
 
-from waypoint.backends.base import ForkPlan
+from waypoint.backends.base import CompactionSummary, ForkPlan
 from waypoint.backends.opencode import forking
 from waypoint.backends.opencode.plugin import OpenCodePlugin
 from waypoint.schemas import (
@@ -520,3 +520,34 @@ def test_only_what_opencode_told_the_model_for_a_message_goes_with_it() -> None:
         "after",
     ]
     assert list(start.renamed) == ["msg_4", "msg_6"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("kept_from", "keeps"),
+    [
+        ("m2", True),
+        # Nothing but what OpenCode told the model, or nothing at all.
+        ("m3", False),
+        ("gone", False),
+    ],
+)
+async def test_a_compaction_says_whether_it_kept_messages(
+    kept_from: str, keeps: bool
+) -> None:
+    messages = [
+        _user("m1", "first"),
+        _reply("m2", "p1"),
+        {"id": "m3", "type": "synthetic", "text": "a note"},
+        _compaction("m6", kept_from),
+    ]
+
+    async def read_turns(*args: Any) -> forking.OpenCodeTurns:
+        return forking.read_turns(messages)
+
+    plugin: Any = SimpleNamespace(_read_turns=read_turns)
+    nothing: Any = None
+
+    made = await OpenCodePlugin.compaction_summary(plugin, nothing, nothing)
+
+    assert made == CompactionSummary("The summary.", keeps)

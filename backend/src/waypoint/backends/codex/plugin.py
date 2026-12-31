@@ -1267,7 +1267,6 @@ class CodexPlugin(DefaultLaunchContract):
             conversation_from=given,
             carried=True,
         )
-        carries_over = given is not None
         planned = plan_turns(
             turn_map,
             start,
@@ -1275,14 +1274,13 @@ class CodexPlugin(DefaultLaunchContract):
             compaction=point,
             compacted=forking.compacted_turns(turns),
             running=forking.is_running(turns),
-            carries_over=carries_over,
         )
         plan = planned.plan
         if plan.kind == "nothing":
             return plan
         cut: CodexCut | CodexStart | None = None
         # The thread's own fork also takes what stands before its first turn.
-        if plan.kind == "message" and (planned.first or carries_over):
+        if plan.kind == "message" and (planned.first or turn_map.carries_over):
             until = len(turns) - 1 if planned.last is None else planned.last
             kept = turns[planned.first : until + 1]
             cut = CodexStart(

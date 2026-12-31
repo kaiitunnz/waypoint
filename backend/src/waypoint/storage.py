@@ -316,18 +316,6 @@ _ANCHOR_KINDS: frozenset[EventKind] = frozenset(
 _MAX_EVENTS_PER_PAGE: int = 2000
 
 
-def _shifted(metadata: dict[str, Any], shift: int) -> dict[str, Any]:
-    """``metadata`` with the sequences it names moved by ``shift``."""
-    return {
-        key: (
-            value + shift
-            if key in SEQUENCE_REFERENCE_KEYS and isinstance(value, int)
-            else value
-        )
-        for key, value in metadata.items()
-    }
-
-
 def _is_message_anchor(event: EventRecord) -> bool:
     return event.kind in _ANCHOR_KINDS
 
@@ -2618,6 +2606,17 @@ class Storage:
                 """,
                 [target_session_id, shift, *params],
             )
+            start = 1 if first is None else first + shift - len(preamble)
+            for offset, event in enumerate(preamble):
+                self._insert_event(
+                    event.model_copy(
+                        update={
+                            "session_id": target_session_id,
+                            "sequence": start + offset,
+                        }
+                    )
+                )
+            # The notes name the source's sequences, as the copied events do.
             if shift:
                 for key in SEQUENCE_REFERENCE_KEYS:
                     path = f"$.{key}"
@@ -2627,17 +2626,6 @@ class Storage:
                         "WHERE session_id = ? AND json_type(metadata, ?) = 'integer'",
                         (path, path, shift, target_session_id, path),
                     )
-            start = 1 if first is None else first + shift - len(preamble)
-            for offset, event in enumerate(preamble):
-                self._insert_event(
-                    event.model_copy(
-                        update={
-                            "session_id": target_session_id,
-                            "sequence": start + offset,
-                            "metadata": _shifted(event.metadata, shift),
-                        }
-                    )
-                )
             self.connection.execute(
                 """
                 UPDATE sessions

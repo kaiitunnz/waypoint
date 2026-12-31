@@ -14,11 +14,15 @@ from fastapi import HTTPException, status
 
 from waypoint.attachments import without_listing
 from waypoint.backends.base import ForkPlan
+from waypoint.backends.events import INTERACTION_METADATA_KEY
 from waypoint.events import (
     FORK_COMPACTED_AT_KEY,
+    FORK_FAILED_METHOD,
     FORK_KEPT_THROUGH_KEY,
+    FORK_SUMMARY_METHOD,
     NOT_DELIVERED_KEY,
     USER_SHELL_REFUSED_KEY,
+    is_todo_list_event,
 )
 from waypoint.schemas import (
     EventKind,
@@ -51,6 +55,8 @@ _SAID = frozenset(
         EventKind.TOOL_RESULT,
     }
 )
+# The notes of what a new summary came to, recorded after its turn ended.
+_SUMMARY_OUTCOMES = frozenset({FORK_SUMMARY_METHOD, FORK_FAILED_METHOD})
 # Starts the note older servers left on a message the agent did not take.
 _NOT_DELIVERED_TEXT = "Message not delivered"
 
@@ -134,6 +140,8 @@ class TurnMap:
     unwritten: int | None = None
     # The sequence up to which the session's page starts at a compaction.
     kept_through: int | None = None
+    # Whether the conversation was given what stands before its first turn.
+    carries_over: bool = False
 
     def index_of(self, sequence: int) -> int | None:
         for index, event in enumerate(self.events):
@@ -157,7 +165,7 @@ class TurnMap:
         *,
         end_turn: int,
         compacted: Iterable[int],
-        running: bool = False,
+        running: bool,
     ) -> int:
         """The turn a fork starting at ``sequence`` starts with, for one that ends
         with ``end_turn`` over a conversation compacted in the turns
@@ -304,7 +312,14 @@ class TurnMap:
         ]
         if cut < len(self.events):
             kept = self._until_turn_end(kept, turn)
-        return kept
+        outcomes = [
+            position
+            for position, event in enumerate(self.events)
+            if _summary_outcome(event)
+            and self.turns[position] <= turn
+            and self._held(position)
+        ]
+        return sorted({*kept, *outcomes})
 
     def _until_turn_end(self, kept: list[int], turn: int) -> list[int]:
         """Drop what followed the turn's end note: it belongs to the next turn."""
@@ -387,16 +402,14 @@ def plan_turns(
     compaction: CompactionPoint | None,
     compacted: Iterable[int],
     running: bool,
-    carries_over: bool = False,
     cuts_inside_turns: bool = False,
 ) -> TurnPlan:
     """The turns and events a fork from ``start`` to ``end`` keeps.
 
     ``compaction`` is the conversation's last one, ``compacted`` the turns any ran
-    in, and ``running`` whether its latest turn still runs. ``carries_over`` says
-    the conversation holds something before its first turn, which the session's
-    page shows, and ``cuts_inside_turns`` that the agent can end a fork part way
-    through one. Raises a 409 naming the point that cannot be honoured.
+    in, and ``running`` whether its latest turn still runs. ``cuts_inside_turns``
+    says the agent can end a fork part way through a turn. Raises a 409 naming the
+    point that cannot be honoured.
     """
     if compaction is None and (
         isinstance(start, ForkFromCompaction) or isinstance(end, ForkAtCompaction)
@@ -418,7 +431,7 @@ def plan_turns(
             positions = turn_map.through(last)
             through_message = turn_map.opening_message(last, positions)
         elif start is None:
-            if not carries_over:
+            if not turn_map.carries_over:
                 return TurnPlan(ForkPlan(kind="nothing"), last=BEFORE)
             positions = turn_map.before_first_turn()
     elif isinstance(end, ForkAtCompaction):
@@ -580,16 +593,28 @@ def map_events(
         (
             position
             for position in range(max(last_placed + 1, started), len(events))
-            if events[position].kind in _SAID and position not in never_taken
+            if events[position].kind in _SAID
+            and position not in never_taken
+            and not _card(events[position])
         ),
         None,
     )
-    unheld = set() if unwritten is None else set(range(unwritten, len(events)))
+    unheld: set[int] = set()
+    if unwritten is not None:
+        unheld.update(
+            position
+            for position in range(unwritten, len(events))
+            if not _summary_outcome(events[position])
+        )
     if not carried:
-        unheld.update(range(started))
+        # A message sent before the new conversation was followed can be in it.
+        unheld.update(p for p in range(started) if placed[p] is None)
+    filled = _fill(events, placed, queued, never_taken)
+    if compaction is not None:
+        _place_summaries(events, filled, compaction)
     return TurnMap(
         events,
-        _fill(events, placed, queued, never_taken),
+        filled,
         frozenset(never_taken),
         frozenset(queued),
         len(turns) - 1,
@@ -598,7 +623,36 @@ def map_events(
         frozenset(unheld),
         unwritten,
         _kept_through(events),
+        carried and conversation_from is not None,
     )
+
+
+def _summary_outcome(event: EventRecord) -> bool:
+    return event.metadata.get("method") in _SUMMARY_OUTCOMES
+
+
+def _card(event: EventRecord) -> bool:
+    """A task or question card, whose id Waypoint can have made up."""
+    interaction = event.metadata.get(INTERACTION_METADATA_KEY)
+    return is_todo_list_event({"metadata": event.metadata}) or (
+        isinstance(interaction, dict) and interaction.get("kind") == "question"
+    )
+
+
+def _place_summaries(
+    events: Sequence[EventRecord], turns: list[int], compaction: CompactionCommand
+) -> None:
+    """Give a new summary the turn of the compaction that wrote it: its note can
+    follow a later message."""
+    compacted: int | None = None
+    for position, event in enumerate(events):
+        if event.metadata.get("method") == FORK_SUMMARY_METHOD:
+            if compacted is not None:
+                turns[position] = compacted
+        elif event.kind == EventKind.SYSTEM_NOTE and event.text.startswith(
+            compaction.note
+        ):
+            compacted = turns[position]
 
 
 def _kept_through(events: Sequence[EventRecord]) -> int | None:
@@ -729,10 +783,15 @@ def _place_messages(
     the order they were sent."""
     floors: list[int] = []
     floor = 0
-    for turn in placed:
+    latest: int | None = None
+    for event, turn in zip(events, placed, strict=True):
         floors.append(floor)
         if turn is not None:
             floor = max(floor, turn)
+            latest = floor
+        # A message sent after a turn ended is not in it.
+        if latest is not None and _ends_turn(event):
+            floor = max(floor, latest + 1)
     keyed = {position for position, turn in enumerate(placed) if turn is not None}
     ceiling = len(turns) - 1
     for position in range(len(events) - 1, -1, -1):

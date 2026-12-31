@@ -1,4 +1,5 @@
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -486,9 +487,6 @@ def test_fork_makes_nothing_it_was_not_offered(
         ["--focus", "x"],
         ["--from", "compaction", "--focus", "x"],
         ["--from", "latest"],
-        ["--from", "nothing", "--through", "5"],
-        ["--from", "nothing", "--before", "5"],
-        ["--from", "nothing", "--focus", "x"],
     ],
 )
 def test_fork_rejects_flags_that_cannot_be_combined(
@@ -497,6 +495,23 @@ def test_fork_rejects_flags_that_cannot_be_combined(
     prefix, calls = _server(tmp_path, monkeypatch, {})
     result = runner.invoke(app, [*prefix, "sessions", "fork", "src", *flags])
     assert result.exit_code == 2
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    "point", [["--through", "5"], ["--before", "5"], ["--focus", "x"]]
+)
+def test_fork_of_nothing_takes_no_other_point(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, point: list[str]
+) -> None:
+    prefix, calls = _server(tmp_path, monkeypatch, {})
+    result = runner.invoke(
+        app, [*prefix, "sessions", "fork", "src", "--from", "nothing", *point]
+    )
+    assert result.exit_code == 2
+    # The message is boxed and wrapped to the terminal.
+    said = " ".join(re.sub(r"\x1b\[[0-9;]*m|[│╭╮╰╯─]", " ", result.output).split())
+    assert f"--from nothing and {point[0]} cannot be combined" in said
     assert calls == []
 
 

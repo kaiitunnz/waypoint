@@ -11,5 +11,5 @@ For a large database, or a human who asks to free space.
    server's version means the server needs a restart first: ask the human.
 4. The file on disk shrinks only by `waypoint maintenance vacuum`, with the
    server stopped. From inside a Waypoint session, leave that to the human, as
-   stopping the server stops your own session: give them the command, and the
-   free space and folders the output names.
+   stopping the server can cut off your own session: give them the command, and
+   the free space and folders the output names.

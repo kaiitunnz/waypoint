@@ -128,6 +128,7 @@ def read_turns(messages: Sequence[Any]) -> OpenCodeTurns:
             is_compaction,
             at,
             replies=frozenset(answered),
+            told_later=frozenset({commands[index]} if index in commands else ()),
             told_in=(
                 told.get(commands[index], len(openers)) if index in commands else None
             ),

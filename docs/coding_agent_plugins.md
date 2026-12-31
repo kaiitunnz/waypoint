@@ -862,9 +862,10 @@ For `plan_fork`:
 
 1. Read the agent's record into `AgentTurn`s: the ids its events carry, the
    prompts, and which turns are compactions; and its last compaction into a
-   `CompactionPoint`. Set `told_in` on a turn the agent hears of only in a later
-   one, or never, and `replies` where its copy of a conversation can carry other
-   ids than the events made of it.
+   `CompactionPoint`. Where the agent hears of part of a turn only in a later
+   one, or never, name that part's ids in `told_later` and the turn that tells it
+   in `told_in`; and name a turn's `replies` where the agent's copy of a
+   conversation can carry other ids than the events made of it.
 2. Place the session's events with `map_events`. Pass the agent's compaction
    command and note as `compaction=CompactionCommand(command, note)`, which
    places those two events in the compaction's turn;

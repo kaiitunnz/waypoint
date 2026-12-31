@@ -78,8 +78,10 @@ class AgentTurn:
     # The ids of its replies, named by an agent whose copy of a conversation can
     # carry other ids than the events made of it.
     replies: frozenset[str] = frozenset()
-    # For what the agent is told of after its turn: the turn that tells it, one
-    # past the last where none does.
+    # What of the turn the agent is told of only later, such as a command's
+    # result: the ids of its events, and the turn that tells it, one past the last
+    # where none does. The message that asked for it goes with them.
+    told_later: frozenset[str] = frozenset()
     told_in: int | None = None
 
 
@@ -152,7 +154,7 @@ class TurnMap:
     carries_over: bool = False
     # The events placed before any message was, so not by a message or a neighbour.
     keyed: frozenset[int] = frozenset()
-    # The ``told_in`` of each turn that has one.
+    # The turn that first tells the agent of an event, where not the event's own.
     told_in: Mapping[int, int] = field(default_factory=dict)
     # When each turn began, and when the compaction ran that the session's page
     # starts at, by the agent's clock.
@@ -267,8 +269,7 @@ class TurnMap:
         return [position for position in positions if self._heard_in(position) <= turn]
 
     def _heard_in(self, position: int) -> int:
-        turn = self.turns[position]
-        return self.told_in.get(turn, turn)
+        return self.told_in.get(position, self.turns[position])
 
     def _without_exit(self, positions: list[int]) -> list[int]:
         """Drop the notes of the source's exit from the end: the fork's page is of
@@ -677,14 +678,29 @@ def map_events(
         _kept_through(events),
         carried and conversation_from is not None,
         keyed,
-        {
-            index: turn.told_in
-            for index, turn in enumerate(turns)
-            if turn.told_in is not None
-        },
+        _told_in(events, turns, filled, keys_of),
         tuple(turn.at for turn in turns),
         _compacted_at(events),
     )
+
+
+def _told_in(
+    events: Sequence[EventRecord],
+    turns: Sequence[AgentTurn],
+    filled: Sequence[int],
+    keys_of: EventKeys,
+) -> dict[int, int]:
+    """``TurnMap.told_in`` of ``events``, placed in the turns ``filled``."""
+    return {
+        position: turn.told_in
+        for position, (event, index) in enumerate(zip(events, filled, strict=True))
+        if index != BEFORE
+        and (turn := turns[index]).told_in is not None
+        and (
+            event.kind == EventKind.USER_INPUT
+            or turn.told_later.intersection(keys_of(event))
+        )
+    }
 
 
 def _renamed_turn_end(

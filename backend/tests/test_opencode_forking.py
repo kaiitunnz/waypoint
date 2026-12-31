@@ -591,7 +591,18 @@ def _command_events(*commands: str) -> list[EventRecord]:
         (EventKind.USER_INPUT, "first", {}),
         (EventKind.AGENT_OUTPUT, "ok", {"item_id": "p1"}),
         *called,
+        (EventKind.AGENT_OUTPUT, "ok", {"item_id": "p4"}),
     )
+
+
+_MID_TURN = [*_COMMANDS[:3], _reply("m4", "p4")]
+
+_COMPACTED_COMMAND = [
+    _user("m1", "first"),
+    _reply("m2", "p1"),
+    _compaction("m6", "none"),
+    _shell("m7", "sh_1"),
+]
 
 
 @pytest.mark.asyncio
@@ -603,6 +614,17 @@ def _command_events(*commands: str) -> list[EventRecord]:
         (_COMMANDS, ("sh_1", "sh_2"), None, 5, [1, 2, 3, 4, 5, 6]),
         # No message since, so the agent has not heard of the command.
         (_COMMANDS[:3], ("sh_1",), _starting_at(1), None, [1, 2]),
+        # A reply in the command's turn, as of one run while the agent works, is
+        # still the agent's.
+        (_MID_TURN, ("sh_1",), None, 5, [1, 2, 5]),
+        # Nor is a command told of where a fork from a compaction runs to now.
+        (
+            _COMPACTED_COMMAND,
+            ("sh_1",),
+            ForkFromCompaction(kind="compaction"),
+            None,
+            [],
+        ),
     ],
 )
 async def test_a_cut_leaves_out_a_command_the_agent_was_not_told_of(

@@ -28,6 +28,7 @@ from pydantic import BaseModel, Field
 from waypoint.backends.base import (
     CompactionSummary,
     ConfigDirReadiness,
+    ContinuingThread,
     DefaultLaunchContract,
     ForkPlan,
     PendingPlanApproval,
@@ -545,7 +546,7 @@ class CodexPlugin(DefaultLaunchContract):
         thread_id: str,
         launch_target_id: str | None = None,
         account_profile_id: str | None = None,
-    ) -> list[str]:
+    ) -> list[ContinuingThread]:
         """The threads whose rollout continues ``thread_id``'s: its own forks."""
         if not _UUID_RE.match(thread_id):
             return []

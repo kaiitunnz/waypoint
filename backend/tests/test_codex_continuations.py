@@ -11,7 +11,7 @@ import httpx
 import pytest
 
 from waypoint.api import create_app
-from waypoint.backends.base import ThreadCheckError
+from waypoint.backends.base import ContinuingThread, ThreadCheckError
 from waypoint.backends.codex.continuations import (
     local_continuations,
     remote_continuations,
@@ -56,8 +56,8 @@ def _fork_of_fork(home: Path) -> list[str]:
 def test_only_a_thread_that_continues_one_is_found(tmp_path: Path) -> None:
     first, second, third = _fork_of_fork(tmp_path)
 
-    assert local_continuations(tmp_path, first) == [second]
-    assert local_continuations(tmp_path, second) == [third]
+    assert local_continuations(tmp_path, first) == [ContinuingThread(second, False)]
+    assert local_continuations(tmp_path, second) == [ContinuingThread(third, False)]
     assert local_continuations(tmp_path, third) == []
 
 
@@ -66,7 +66,7 @@ def test_an_archived_fork_is_found(tmp_path: Path) -> None:
     _rollout(tmp_path, first)
     _rollout(tmp_path, fork, continues=first, store="archived_sessions")
 
-    assert local_continuations(tmp_path, first) == [fork]
+    assert local_continuations(tmp_path, first) == [ContinuingThread(fork, True)]
 
 
 def test_a_home_without_rollouts_has_none(tmp_path: Path) -> None:
@@ -130,7 +130,7 @@ async def test_remote_finds_the_threads_that_continue_one(tmp_path: Path) -> Non
     target = _host(tmp_path, home)
 
     assert sorted(await remote_continuations(target, first)) == sorted(
-        [second, archived]
+        [ContinuingThread(second, False), ContinuingThread(archived, True)]
     )
     assert await remote_continuations(target, third) == []
 
@@ -219,6 +219,12 @@ async def test_delete_is_refused_while_another_thread_continues_the_one(
         storage.delete_session_record("codex-fork")
         unnamed = await delete(first)
 
+        archive = home / "archived_sessions" / child.name
+        archive.parent.mkdir()
+        child.rename(archive)
+        archived = await delete(first)
+        archive.rename(child)
+
         compressed = parent.with_name(parent.name + ".zst")
         compressed.write_bytes(b"compressed")
         unchecked = await delete(first)
@@ -228,12 +234,16 @@ async def test_delete_is_refused_while_another_thread_continues_the_one(
         assert (await delete(fork)).status_code == 200
         assert (await delete(first)).status_code == 200
 
-    assert named.status_code == unnamed.status_code == unchecked.status_code == 409
+    refused = (named, unnamed, archived, unchecked)
+    assert [response.status_code for response in refused] == [409] * 4
     assert named.json()["detail"] == (
         f'thread {first} is in use by session "The fork"; delete that session first'
     )
     assert unnamed.json()["detail"] == (
         f"thread {first} is in use by thread {fork}; delete that thread first"
+    )
+    assert archived.json()["detail"] == (
+        f"thread {first} is in use by archived thread {fork}; delete that thread first"
     )
     assert unchecked.json()["detail"].startswith(f"thread {first} was not deleted")
     assert compressed.name in unchecked.json()["detail"]

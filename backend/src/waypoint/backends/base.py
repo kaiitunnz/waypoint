@@ -3,7 +3,14 @@ from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Literal,
+    NamedTuple,
+    Protocol,
+    runtime_checkable,
+)
 
 from pydantic import BaseModel
 
@@ -161,6 +168,14 @@ class ThreadCheckError(RuntimeError):
     """Whether another thread continues one cannot be told."""
 
 
+class ContinuingThread(NamedTuple):
+    """A thread that continues another's history."""
+
+    thread_id: str
+    # Lists of threads to import leave an archived one out.
+    archived: bool
+
+
 @runtime_checkable
 class ThreadContinuations(Protocol):
     """An agent whose threads can continue one another's history, so that
@@ -172,8 +187,8 @@ class ThreadContinuations(Protocol):
         thread_id: str,
         launch_target_id: str | None,
         account_profile_id: str | None,
-    ) -> list[str]:
-        """The ids of the threads that continue ``thread_id``, where
+    ) -> list[ContinuingThread]:
+        """The threads that continue ``thread_id``, where
         ``delete_thread`` would delete it from. Raises ``ThreadCheckError`` when
         that cannot be told."""
         ...

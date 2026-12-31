@@ -40,6 +40,7 @@ from waypoint.backends.account_profiles import (
     redacted_profile_metadata,
 )
 from waypoint.backends.base import (
+    ContinuingThread,
     PaneTypedInput,
     ShellSessionLookup,
     TerminalAppearance,
@@ -222,21 +223,22 @@ def _attachment_headers(spec: AttachmentSpec) -> dict[str, str]:
 
 
 def _continued_thread_detail(
-    thread_id: str, continuing: list[str], using: dict[str | None, SessionRecord]
+    thread_id: str,
+    continuing: list[ContinuingThread],
+    using: dict[str | None, SessionRecord],
 ) -> str:
     """Why ``thread_id`` is kept, naming each thread that continues it by its
     session where it has one."""
-    names = [
-        (
-            f'session "{session.title or session.id}"'
-            if (session := using.get(other))
-            else f"thread {other}"
-        )
-        for other in continuing
-    ]
+    names = []
+    for other in continuing:
+        if session := using.get(other.thread_id):
+            names.append(f'session "{session.title or session.id}"')
+        else:
+            kind = "archived thread" if other.archived else "thread"
+            names.append(f"{kind} {other.thread_id}")
     if len(names) == 1:
-        kind = "session" if using.get(continuing[0]) else "thread"
-        first = f"delete that {kind} first"
+        noun = "session" if using.get(continuing[0].thread_id) else "thread"
+        first = f"delete that {noun} first"
     else:
         first = "delete those first"
     return f"thread {thread_id} is in use by {', '.join(names)}; {first}"

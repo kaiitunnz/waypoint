@@ -10,12 +10,13 @@ import os
 from collections.abc import Iterator
 from pathlib import Path
 
-from waypoint.backends.base import ThreadCheckError
+from waypoint.backends.base import ContinuingThread, ThreadCheckError
 from waypoint.backends.codex.forking import RolloutFormatError, history_base
 from waypoint.launch_targets import SshLaunchTargetConfig
 
+_ARCHIVE = "archived_sessions"
 # Where a Codex home keeps rollouts.
-_STORES = ("sessions", "archived_sessions")
+_STORES = ("sessions", _ARCHIVE)
 _ROLLOUT_PREFIX = "rollout-"
 _ROLLOUT_SUFFIX = ".jsonl"
 # Compressed rollouts, whose first record cannot be read here.
@@ -25,9 +26,9 @@ _UNREADABLE = "__WP_UNREADABLE__"
 _CHECKED = "__WP_CHECKED__"
 
 
-def local_continuations(home: Path, thread_id: str) -> list[str]:
+def local_continuations(home: Path, thread_id: str) -> list[ContinuingThread]:
     """The threads under the Codex ``home`` that continue ``thread_id``. Blocking."""
-    found: list[str] = []
+    found: list[ContinuingThread] = []
     for path in _rollouts(home):
         try:
             with path.open("rb") as handle:
@@ -35,7 +36,7 @@ def local_continuations(home: Path, thread_id: str) -> list[str]:
         except OSError as exc:
             raise ThreadCheckError(f"cannot read {path}: {exc.strerror}") from exc
         if _continues(str(path), first, thread_id):
-            found.append(_thread_of(path.name))
+            found.append(_continuing(path))
     return found
 
 
@@ -74,8 +75,9 @@ def _continues(path: str, first: bytes, thread_id: str) -> bool:
     return base is not None and base[0] == thread_id
 
 
-def _thread_of(name: str) -> str:
-    return name.removesuffix(_ROLLOUT_SUFFIX)[-_THREAD_ID_LENGTH:]
+def _continuing(rollout: Path) -> ContinuingThread:
+    thread_id = rollout.name.removesuffix(_ROLLOUT_SUFFIX)[-_THREAD_ID_LENGTH:]
+    return ContinuingThread(thread_id, archived=rollout.parent.name == _ARCHIVE)
 
 
 def _remote_command(thread_id: str) -> str:
@@ -98,13 +100,13 @@ echo {_CHECKED}"""
 
 async def remote_continuations(
     target: SshLaunchTargetConfig, thread_id: str
-) -> list[str]:
+) -> list[ContinuingThread]:
     """``local_continuations`` of the Codex home on ``target``. ``thread_id`` must
     be a UUID, as it goes into the command."""
     lines = (await target.ssh_capture(_remote_command(thread_id))).splitlines()
     if not lines or lines[-1] != _CHECKED:
         raise ThreadCheckError(f"{target.name} did not answer")
-    found: list[str] = []
+    found: list[ContinuingThread] = []
     errors: list[str] = []
     for line in lines[:-1]:
         path, tab, first = line.partition("\t")
@@ -114,5 +116,5 @@ async def remote_continuations(
         if not tab:
             errors.append(line)
         elif _continues(path, first.encode(), thread_id):
-            found.append(_thread_of(Path(path).name))
+            found.append(_continuing(Path(path)))
     return found

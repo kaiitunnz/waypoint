@@ -22,6 +22,12 @@ export function mayStartSwipe({ pointerType, x, width, selecting, scrollsSideway
   return pointerType !== "mouse" && !selecting && !scrollsSideways && x >= SWIPE_EDGE && x <= width - SWIPE_EDGE;
 }
 
+// Whether a press that had been held for ``heldMs`` when it moved is a long press, which is no
+// swipe. Without ``holdMs`` any press may become one.
+export function isLongPress(heldMs: number, holdMs: number | undefined): boolean {
+  return holdMs !== undefined && heldMs > holdMs;
+}
+
 // What a drag has become, ``null`` while it is too short to tell. It is a swipe once it has gone
 // ``lean`` times further sideways than up or down.
 export function swipeAxis(dx: number, dy: number, lean = 1): "swipe" | "scroll" | null {

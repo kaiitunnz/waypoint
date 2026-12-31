@@ -148,6 +148,14 @@ describe("the messages a fork can be cut at", () => {
     expect(points.map((point) => point.text)).toEqual(["second", "first"]);
   });
 
+  it("leave out a message an older server's note says was not taken", () => {
+    const first = said("first");
+    const held = said("never");
+    const note = event("system_note", "Message not delivered: a dialog opened first");
+
+    expect(forkMessages([first, held, note], all).map((point) => point.text)).toEqual(["first"]);
+  });
+
   it("list the compaction between the messages it divides, in place of its command", () => {
     const events = [at(1, said("first")), at(9, said("/compact keep the tests")), at(15, said("after"))];
     const shown = (options: ForkOptions) => forkEndRows(events, options).map((row) => (row.kind === "message" ? row.point.text : "—"));

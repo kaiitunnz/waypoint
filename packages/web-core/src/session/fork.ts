@@ -7,6 +7,8 @@ const ORIGIN_METHOD = "waypoint.fork_origin";
 const SUMMARY_METHOD = "waypoint.fork_summary";
 const FAILED_METHOD = "waypoint.fork_failed";
 const COMPACT_COMMAND = "/compact";
+// Starts the note older servers left on a message the agent did not take, naming none.
+const NOT_DELIVERED_TEXT = "Message not delivered";
 
 // A start that is not a message. "nothing" keeps none of the conversation.
 export type ForkStartChoice = "beginning" | "compaction" | "summary" | "nothing";
@@ -23,14 +25,17 @@ export const FORK_START_LABELS: Record<ForkStartChoice, string> = {
 
 export const FORK_END_NOW_LABEL = "Now";
 
-// The messages the agent never took, by the sequences its notes name.
+// The messages the agent never took: those its notes name, or the one before a note that
+// names none.
 function neverTaken(events: EventRecord[]): Set<number> {
   const found = new Set<number>();
+  let message: number | null = null;
   for (const event of events) {
-    for (const key of ["not_delivered", "user_shell_refused"]) {
-      const sequence = event.metadata?.[key];
-      if (typeof sequence === "number") found.add(sequence);
-    }
+    if (event.kind === "user_input") message = event.sequence;
+    if (event.kind !== "system_note") continue;
+    const named = event.metadata?.not_delivered ?? event.metadata?.user_shell_refused;
+    if (typeof named === "number") found.add(named);
+    else if (message !== null && event.text.startsWith(NOT_DELIVERED_TEXT)) found.add(message);
   }
   return found;
 }
@@ -197,6 +202,11 @@ export function forkNoteKind(event: EventRecord): ForkNoteKind | null {
     default:
       return null;
   }
+}
+
+// Whether a summary note's compaction also kept messages that the page does not show.
+export function summaryKeepsMore(event: EventRecord): boolean {
+  return event.metadata?.keeps_more === true;
 }
 
 // An origin note's two lines: the session it came from, and where it was cut.

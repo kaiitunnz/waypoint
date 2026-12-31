@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { ApiError, fetchAttachmentPreview, getForkOptions, isRestartRequired, setSessionModel } from "./api";
+import { ApiError, fetchAttachmentPreview, forkSession, getForkOptions, isRestartRequired, setSessionModel } from "./api";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -11,6 +11,22 @@ const respond = (status: number, body: unknown) => {
   vi.stubGlobal("fetch", fetch);
   return fetch;
 };
+
+describe("forkSession", () => {
+  it("sends where the fork starts and ends, and nothing for a fork of everything", async () => {
+    for (const points of [
+      { start: { kind: "message", sequence: 4 }, end: { kind: "before", sequence: 9 } },
+      { start: { kind: "nothing" } },
+      undefined,
+    ] as const) {
+      const fetch = respond(200, { session: { id: "f" } });
+      await forkSession("h", "t", "s1", points);
+      expect(fetch.mock.calls[0][0]).toBe("h/api/sessions/s1/fork");
+      const body = fetch.mock.calls[0][1].body as string | undefined;
+      expect(body === undefined ? body : JSON.parse(body)).toEqual(points);
+    }
+  });
+});
 
 describe("setSessionModel", () => {
   it("names allow_restart only when a restart is not allowed", async () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { SWIPE_EDGE, type SwipeStart, mayStartSwipe, swipeAxis, swipeOffset, swipePassed } from "./swipe";
+import { SWIPE_EDGE, SWIPE_HOLD_MS, type SwipeStart, isLongPress, mayStartSwipe, swipeAxis, swipeOffset, swipePassed } from "./swipe";
 
 const touch: SwipeStart = { pointerType: "touch", x: 200, width: 393, selecting: false, scrollsSideways: false };
 
@@ -40,5 +40,13 @@ describe("a swipe's end", () => {
     expect(swipeOffset(-400, 100)).toBe(-100);
     expect(swipePassed(-63, 64)).toBe(false);
     expect(swipePassed(-64, 64)).toBe(true);
+  });
+});
+
+describe("isLongPress", () => {
+  it("is a press held past the hold before it moved, where a hold is set", () => {
+    expect(isLongPress(SWIPE_HOLD_MS, SWIPE_HOLD_MS)).toBe(false);
+    expect(isLongPress(SWIPE_HOLD_MS + 1, SWIPE_HOLD_MS)).toBe(true);
+    expect(isLongPress(10_000, undefined)).toBe(false);
   });
 });

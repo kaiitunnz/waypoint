@@ -2,7 +2,7 @@
 
 import { useRef, useState, type PointerEvent } from "react";
 
-import { swipeAxis, swipeOffset, swipePassed } from "../swipe";
+import { isLongPress, swipeAxis, swipeOffset, swipePassed } from "../swipe";
 
 // Releasing past this leftward distance acts.
 const SWIPE_THRESHOLD = 96;
@@ -54,7 +54,7 @@ export function useSwipeAction({ disabled = false, onAction, threshold = SWIPE_T
     if (axis.current === "none") {
       const found = swipeAxis(dx, dy, lean);
       if (found === null) return;
-      const held = holdMs !== undefined && event.timeStamp - start.current.at > holdMs;
+      const held = isLongPress(event.timeStamp - start.current.at, holdMs);
       axis.current = found === "swipe" && !held ? "horiz" : "vert";
       if (axis.current === "horiz") {
         setSwiping(true);

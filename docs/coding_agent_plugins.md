@@ -419,9 +419,11 @@ for a selected model whose `supported_efforts` is `null` (see below).
 A thread that a Waypoint session uses is not deleted. An agent whose threads
 can continue one another's history implements `ThreadContinuations`
 (`continuing_threads`), and a thread that another one continues is not deleted
-either: the refusal names each one by its session's title, else by the title
-`list_threads` gives it, else by its id. A `ThreadCheckError`, raised when not
-every record can be read, refuses the delete too. `ContinuedTranscripts`
+either. A `ThreadCheckError`, raised when not every record can be read, refuses
+the delete too. A refusal answers 409 with `detail`, a sentence that clients
+show as it is, and `session_id`, the one session in the way, else `null`. The
+sentence names a thread by its session's title, else by the title
+`list_threads` gives it, else by its id. `ContinuedTranscripts`
 (`earlier_transcripts`) names the files a thread's history continues: an
 account-profile switch requires them in the target, and `copy_thread_on_switch`
 copies them. Codex implements both.

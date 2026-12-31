@@ -1,13 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { isAuthError } from "@waypoint/web-core/api";
 import type { BackendCatalog } from "@waypoint/web-core/backends";
 import { humaniseBackend } from "@waypoint/web-core/backends";
 import { envSummary } from "@waypoint/web-core/launch/env";
 import { modelChoices } from "@waypoint/web-core/launch/models";
-import { deleteThreadMessage, formatThreadTime, threadEmptyHint, threadFilterOptions, type AgentThread } from "@waypoint/web-core/launch/threads";
+import { deleteThreadDetail, formatThreadTime, keptThread, threadEmptyHint, threadFilterOptions, type AgentThread, type KeptThread } from "@waypoint/web-core/launch/threads";
 
 import { ActionChip } from "@/components/ui/ActionChip";
 import { ChoiceField } from "@/components/ui/Choice";
@@ -15,6 +15,7 @@ import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { SearchInput } from "@/components/ui/Field";
 import { MenuButton } from "@/components/ui/MenuButton";
 import { SwitchRow } from "@/components/ui/Settings";
+import { useToast } from "@/components/ui/Toast";
 import { handleAuthFailure } from "@/lib/auth";
 import { cx } from "@/lib/cx";
 import { usePointerUI } from "@/lib/layout";
@@ -29,13 +30,47 @@ interface ResumePaneProps {
   catalog: BackendCatalog;
   targetLabel: string | null;
   busy: boolean;
-  onDeleteFailed: (message: string) => void;
+  // Leaves the form for a session.
+  onOpenSession: (sessionId: string) => void;
 }
 
+const KEPT_TITLE = "Can't delete this thread";
+
 // The interface, model and environment apply only when one agent is chosen.
-export function ResumePane({ resume, catalog, targetLabel, busy, onDeleteFailed }: ResumePaneProps) {
+export function ResumePane({ resume, catalog, targetLabel, busy, onOpenSession }: ResumePaneProps) {
   const pointer = usePointerUI();
-  const [deleting, setDeleting] = useState<AgentThread | null>(null);
+  const { toast } = useToast();
+  // The thread the dialog asks about and, once the server has kept it, why.
+  const [deleting, setDeleting] = useState<{ thread: AgentThread; kept?: KeptThread } | null>(null);
+  // The same thread, for a delete that ends after the person has left its dialog.
+  const asking = useRef<AgentThread | null>(null);
+  useEffect(() => () => void (asking.current = null), []);
+
+  function ask(thread: AgentThread | null) {
+    asking.current = thread;
+    setDeleting(thread && { thread });
+  }
+
+  const openAction = (sessionId: string | null) =>
+    sessionId ? { label: "Open session", onSelect: () => onOpenSession(sessionId) } : undefined;
+
+  // Answers whether to close the dialog.
+  async function remove(thread: AgentThread) {
+    try {
+      await resume.remove(thread);
+    } catch (error) {
+      if (isAuthError(error)) {
+        handleAuthFailure();
+        return true;
+      }
+      const kept = keptThread(error);
+      if (asking.current === thread) setDeleting({ thread, kept });
+      else toast({ message: `${KEPT_TITLE}. ${kept.detail}`, action: openAction(kept.sessionId), duration: null });
+      return false;
+    }
+    // A dialog that is up by now may ask about another thread.
+    return asking.current === thread;
+  }
   const label = (agent: string) => humaniseBackend(agent, catalog);
   const filters = threadFilterOptions(resume.backends);
   const agent = resume.agent;
@@ -148,8 +183,8 @@ export function ResumePane({ resume, catalog, targetLabel, busy, onDeleteFailed 
                     label={`${thread.title} actions`}
                     title={thread.title}
                     size="sm"
-                    items={[{ id: "delete", label: "Delete transcript", tone: "danger" }]}
-                    onSelect={() => setDeleting(thread)}
+                    items={[{ id: "delete", label: "Delete thread", tone: "danger" }]}
+                    onSelect={() => ask(thread)}
                   />
                 </span>
               ) : null}
@@ -162,21 +197,19 @@ export function ResumePane({ resume, catalog, targetLabel, busy, onDeleteFailed 
           {resume.more} more threads
         </ActionChip>
       ) : null}
+      {/* Keyed, so one thread's delete in flight does not show as another's. */}
       <ConfirmDialog
+        key={deleting ? threadKey(deleting.thread) : "closed"}
         open={deleting !== null}
-        title="Delete transcript"
-        detail={deleting ? deleteThreadMessage(deleting) : ""}
+        title="Delete this thread?"
+        detail={deleting ? deleteThreadDetail(deleting.thread) : ""}
         confirmLabel="Delete"
-        onConfirm={async () => {
-          if (!deleting) return;
-          try {
-            await resume.remove(deleting);
-          } catch (error) {
-            if (isAuthError(error)) handleAuthFailure();
-            else onDeleteFailed(error instanceof Error ? error.message : "failed to delete the transcript");
-          }
-        }}
-        onClose={() => setDeleting(null)}
+        busyLabel="Deleting…"
+        refusal={
+          deleting?.kept ? { title: KEPT_TITLE, detail: deleting.kept.detail, action: openAction(deleting.kept.sessionId) } : undefined
+        }
+        onConfirm={async () => (deleting ? remove(deleting.thread) : true)}
+        onClose={() => ask(null)}
       />
     </div>
   );

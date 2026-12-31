@@ -176,7 +176,7 @@ function LaunchSurface({
   const recents = useMemo(() => readRecentCwds(host, targetId), [host, targetId]);
 
   const [busy, setBusy] = useState(false);
-  // What went wrong; a failed launch can be retried, a failed list or delete only dismissed.
+  // What went wrong; a failed launch can be retried, a failed list only dismissed.
   const [failure, setFailure] = useState<{ message: string; retry: boolean } | null>(null);
   const reportError = useCallback((message: string) => setFailure({ message, retry: false }), []);
   const [rejectedCwd, setCwdError] = useState<string | null>(null);
@@ -237,10 +237,12 @@ function LaunchSurface({
 
   // A launch cancelled while in flight stays where the person is.
   const mounted = useMountedRef();
-  function open(sessionId: string) {
-    if (!mounted.current) return;
-    onClose();
+  function leave(sessionId: string) {
+    if (mounted.current) onClose();
     router.push(sessionHref(sessionId));
+  }
+  function open(sessionId: string) {
+    if (mounted.current) leave(sessionId);
   }
 
   function submit() {
@@ -407,7 +409,7 @@ function LaunchSurface({
                 catalog={catalog}
                 targetLabel={activeTarget?.name ?? null}
                 busy={busy}
-                onDeleteFailed={reportError}
+                onOpenSession={leave}
               />
             ) : null}
             {mode === "attach" ? (

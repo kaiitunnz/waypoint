@@ -73,12 +73,22 @@ export class AuthError extends Error {
 // A non-2xx answer other than 401, with the HTTP status for callers that react to one.
 export class ApiError extends Error {
   readonly status: number;
+  // The one session in the way of the request, where the server names it.
+  readonly sessionId: string | null;
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, sessionId: string | null = null) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.sessionId = sessionId;
   }
+}
+
+// A request that never reaches the server rejects with a TypeError worded by the browser ("Load
+// failed" in Safari, "Failed to fetch" in Chrome).
+export function requestErrorMessage(error: unknown, fallback: string): string {
+  if (error instanceof TypeError) return "Can't reach the server. Check the connection and try again.";
+  return error instanceof Error && error.message ? error.message : fallback;
 }
 
 export async function probeBackend(host: string, signal?: AbortSignal): Promise<boolean> {
@@ -457,7 +467,7 @@ export async function getForkOptions(host: string, token: string, sessionId: str
     cache: "no-store",
   });
   // A server without the route forks only the whole conversation, and takes any point for that.
-  if (response.status === 404 && (await readErrorDetail(response.clone())) === "Not Found") return { ...NO_FORK_OPTIONS, whole_only: true };
+  if (response.status === 404 && (await readErrorBody(response.clone())).detail === "Not Found") return { ...NO_FORK_OPTIONS, whole_only: true };
   await ensureOk(response, "failed to read where a fork can start and end");
   return (await response.json()) as ForkOptions;
 }
@@ -564,7 +574,7 @@ export async function deleteThread(
       headers: { Authorization: `Bearer ${token}` },
     },
   );
-  await ensureOk(response, `failed to delete ${backend} thread`);
+  await ensureOk(response, "The server couldn't delete it. Try again.");
 }
 
 // Child directories completing a typed absolute or `~`-relative path on the
@@ -2566,18 +2576,18 @@ async function ensureOk(response: Response, fallbackMessage: string): Promise<vo
   if (response.ok) {
     return;
   }
-  const detail = await readErrorDetail(response);
+  const { detail, sessionId } = await readErrorBody(response);
   if (response.status === 401) {
     throw new AuthError(detail ?? "session expired");
   }
-  throw new ApiError(detail ?? fallbackMessage, response.status);
+  throw new ApiError(detail ?? fallbackMessage, response.status, sessionId);
 }
 
-async function readErrorDetail(response: Response): Promise<string | null> {
+async function readErrorBody(response: Response): Promise<{ detail: string | null; sessionId: string | null }> {
   try {
-    const payload = (await response.json()) as { detail?: string };
-    return payload.detail ?? null;
+    const payload = (await response.json()) as { detail?: string; session_id?: string | null };
+    return { detail: payload.detail ?? null, sessionId: payload.session_id ?? null };
   } catch {
-    return null;
+    return { detail: null, sessionId: null };
   }
 }

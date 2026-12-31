@@ -124,13 +124,6 @@ export function settingsFieldGates(state: SettingsFieldGateState, options: Setti
   };
 }
 
-// A request that never reaches the server rejects with a TypeError worded by the browser ("Load
-// failed" in Safari, "Failed to fetch" in Chrome).
-export function settingsErrorMessage(error: unknown, fallback: string): string {
-  if (error instanceof TypeError) return "Can't reach the server. Check the connection and try again.";
-  return error instanceof Error && error.message ? error.message : fallback;
-}
-
 // The apply error to display: none where it repeats the load error already shown, unless an earlier
 // step went through.
 export function shownApplyError(applyError: string | null, loadError: string | null, partialSuccess: boolean): string | null {

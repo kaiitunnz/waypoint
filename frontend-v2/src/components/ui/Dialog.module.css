@@ -181,6 +181,10 @@
   border-top: 1px solid var(--line);
 }
 
+.footer.footerEnd {
+  justify-content: flex-end;
+}
+
 .modal .footer {
   justify-content: flex-end;
   padding: 12px 20px;

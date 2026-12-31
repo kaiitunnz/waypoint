@@ -20,6 +20,8 @@ interface DialogProps {
   subtitle?: ReactNode;
   children: ReactNode;
   footer?: ReactNode;
+  // A sheet's footer buttons at the right, as a modal's are.
+  footerEnd?: boolean;
   // No padding around the body, for content that brings its own (lists, pickers).
   flush?: boolean;
   // Modal only.
@@ -51,6 +53,7 @@ function Surface({
   subtitle,
   children,
   footer,
+  footerEnd,
   flush,
   size = "md",
   header,
@@ -129,7 +132,7 @@ function Surface({
           {hideClose ? null : start ? <span className={styles.closeSlot}>{close}</span> : close}
         </div>
         <div className={cx(styles.body, flush && styles.flush)}>{children}</div>
-        {footer ? <div className={styles.footer}>{footer}</div> : null}
+        {footer ? <div className={cx(styles.footer, footerEnd && styles.footerEnd)}>{footer}</div> : null}
       </div>
     </div>,
     document.body,

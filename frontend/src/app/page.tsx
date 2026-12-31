@@ -734,8 +734,11 @@ export default function HomePage() {
         resetAuthState("Session expired. Log in again.");
         return;
       }
-      // The panel shows it beside the thread: this page is behind its sheet.
-      throw deleteError;
+      setError(
+        deleteError instanceof Error
+          ? deleteError.message
+          : `failed to delete ${backend} thread`,
+      );
     }
   }
 

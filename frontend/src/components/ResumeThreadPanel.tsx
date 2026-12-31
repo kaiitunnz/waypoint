@@ -106,8 +106,6 @@ export function ResumeThreadPanel({
   const [page, setPage] = useState(1);
   const [importingId, setImportingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
-  // Why the server kept the last thread it was asked to delete.
-  const [refusal, setRefusal] = useState<{ threadId: string; message: string } | null>(null);
   const [query, setQuery] = useState("");
   // Replay the prior conversation into the new session's transcript on import.
   // On by default: an imported thread should look continuous, not empty.
@@ -196,15 +194,9 @@ export function ResumeThreadPanel({
     if (!confirmed) {
       return;
     }
-    setRefusal(null);
     setDeletingId(thread.id);
     try {
       await onDeleteThread(thread.backend, thread.id);
-    } catch (error) {
-      setRefusal({
-        threadId: thread.id,
-        message: error instanceof Error ? error.message : `failed to delete ${thread.backend} thread`,
-      });
     } finally {
       setDeletingId(null);
     }
@@ -396,11 +388,6 @@ export function ResumeThreadPanel({
                       </button>
                     </div>
                   </div>
-                  {refusal?.threadId === thread.id ? (
-                    <p className="error" role="alert">
-                      {refusal.message}
-                    </p>
-                  ) : null}
                 </div>
               </article>
             );

@@ -838,7 +838,7 @@ message also takes no compaction between them, and no `compaction` end. A fork o
 (a message can start and end the fork, from `from_sequence` on), `compaction`
 (when the last one ran, and whether a fork can end there as well as start there)
 and `summary` (whether it takes a focus). Ask before sending a point: a server
-without these fields forks everything.
+without this route ignores `start` and `end` and forks everything.
 
 A transport opts in by implementing `ForkPoints` from
 [`base.py`](../backend/src/waypoint/backends/base.py):

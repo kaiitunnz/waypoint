@@ -18,11 +18,11 @@ waypoint sessions clone <session-id> ["<first message>"] [--title <t>] [--tag k=
   them) means the turn that holds that event; `--before` stops short of it.
   `compaction` is the last compaction, `--from summary` a summary made for the
   fork (with `--focus` where the agent takes one), and `--from nothing` a
-  `clone` titled and noted as a fork. A start at a later message leaves out the
-  model's reasoning, takes no compaction between it and the end, and cannot end
-  `--through compaction`. A point the session cannot offer is an error and makes
-  no session. With `--from summary`, a first message follows the summary, and is
-  not sent if there is none.
+  `clone` titled and noted as a fork. A start at a message takes no compaction
+  between it and the end, and cannot end `--through compaction`; one after the
+  first turn leaves out the model's reasoning. A point the session cannot offer
+  is an error and makes no session. With `--from summary`, a first message
+  follows the summary, and is not sent if there is none.
 - A fork does not revert files: its folder keeps the changes of the turns it
   leaves out.
 - `clone` starts a fresh session with the source's launch settings and no

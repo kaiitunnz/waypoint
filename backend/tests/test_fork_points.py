@@ -987,3 +987,53 @@ def test_a_cut_keeps_the_reply_of_a_turn_whose_follow_up_was_sent_ahead() -> Non
     assert kept(turn_map, 1) == [1, 2]
     cut = turn_map.turns_through(before(6), running=False)
     assert sorted(turn_map.sequences(turn_map.through(cut))) == [1, 2, 3, 4, 5]
+
+
+def test_output_with_no_id_does_not_reach_past_a_turns_end() -> None:
+    """A subagent's own lines can follow the note that ends the turn."""
+    events = [
+        said(1, "first"),
+        call(2, "task"),
+        result(3, "task"),
+        reply(4, "m1"),
+        done(5),
+        call(6, "inner"),
+        result(7, "inner"),
+        reply(8, "inner-reply"),
+        said(9, "second"),
+        reply(10, "m2"),
+        done(11),
+    ]
+    turns = [turn("first", "task", "m1"), turn("second", "m2")]
+
+    assert kept(map_events(events, turns), 1) == [1, 2, 3, 4, 5]
+
+
+@pytest.mark.parametrize(
+    "order",
+    [
+        "first m1 second done m1b done m2",  # sent before the turn first rests
+        "first m1 done second m1b done m2",  # while it rests
+        "first m1 done m1b second done m2",  # once it has said more
+    ],
+)
+def test_a_cut_keeps_what_a_turn_said_after_it_was_sent_on(order: str) -> None:
+    """A hook sends the turn on, whenever the follow-up was sent."""
+    words = order.split()
+    events = [
+        (
+            done(sequence)
+            if word == "done"
+            else (
+                said(sequence, word)
+                if word in ("first", "second")
+                else reply(sequence, word)
+            )
+        )
+        for sequence, word in enumerate(words, 1)
+    ]
+    turns = [turn("first", "m1", "m1b"), turn("second", "m2")]
+
+    held = [words[sequence - 1] for sequence in kept(map_events(events, turns), 1)]
+
+    assert [word for word in held if word != "done"] == ["first", "m1", "m1b"]

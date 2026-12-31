@@ -144,6 +144,8 @@ class TurnMap:
     kept_through: int | None = None
     # Whether the conversation was given what stands before its first turn.
     carries_over: bool = False
+    # The events placed before any message was, so not by a message or a neighbour.
+    keyed: frozenset[int] = frozenset()
 
     def index_of(self, sequence: int) -> int | None:
         for index, event in enumerate(self.events):
@@ -328,10 +330,13 @@ class TurnMap:
         own = [p for p in kept if self.turns[p] == turn]
         if not own:
             return kept
-        # Looked for after the turn's last output: the end note of the turn before
-        # is placed in this one where this turn's message was sent ahead of it.
+        # Looked for after the turn's last output that has an id in the agent's
+        # record. The end note of the turn before is placed in this one where this
+        # turn's message was sent ahead of it, and output with no such id can
+        # follow this turn's own note.
         produced = [p for p in own if self.events[p].kind in _PRODUCED]
-        start = produced[-1] if produced else own[0]
+        named = [p for p in produced if p in self.keyed]
+        start = named[-1] if named else (produced or own)[0]
         end = next(
             (p for p in reversed(kept) if p > start and _ends_turn(self.events[p])),
             None,
@@ -582,7 +587,10 @@ def map_events(
         _place_compactions(
             events, turns, placed, used, never_taken, compaction, matches
         )
-    queued = _place_messages(events, turns, placed, used, never_taken, matches)
+    keyed = frozenset(
+        position for position, turn in enumerate(placed) if turn is not None
+    )
+    queued = _place_messages(events, turns, placed, used, never_taken, keyed, matches)
     started = next(
         (
             position
@@ -630,6 +638,7 @@ def map_events(
         unwritten,
         _kept_through(events),
         carried and conversation_from is not None,
+        keyed,
     )
 
 
@@ -781,16 +790,22 @@ def _place_messages(
     placed: list[int | None],
     used: set[tuple[int, int]],
     never_taken: set[int],
+    keyed: frozenset[int],
     matches: PromptMatcher,
 ) -> set[int]:
     """Give each message the turn whose prompt it is, and name those taken after
     a later turn had begun. Prompts are claimed latest first, so that a message
     sent again takes the later turn, and messages alike then take their turns in
     the order they were sent."""
+    # For each event, the latest turn with an event before it, under which one is
+    # late, and the first turn a message sent there can be in, which a turn's end
+    # note moves on.
+    begun: list[int] = []
     floors: list[int] = []
     floor = 0
     latest: int | None = None
     for event, turn in zip(events, placed, strict=True):
+        begun.append(latest or 0)
         floors.append(floor)
         if turn is not None:
             floor = max(floor, turn)
@@ -798,13 +813,12 @@ def _place_messages(
         # A message sent after a turn ended is not in it.
         if latest is not None and _ends_turn(event):
             floor = max(floor, latest + 1)
-    keyed = {position for position, turn in enumerate(placed) if turn is not None}
     ceiling = len(turns) - 1
     for position in range(len(events) - 1, -1, -1):
         turn = placed[position]
         if turn is not None:
             # A late event of an ended turn says nothing of those before it.
-            if turn >= floors[position]:
+            if turn >= begun[position]:
                 ceiling = min(ceiling, turn)
             continue
         event = events[position]
@@ -827,13 +841,13 @@ def _place_messages(
         taken = sorted(turn for p in positions if (turn := placed[p]) is not None)
         for position, turn in zip(positions, taken, strict=True):
             placed[position] = turn
-    return _queued(placed, floors, keyed, len(turns) - 1)
+    return _queued(placed, begun, keyed, len(turns) - 1)
 
 
 def _queued(
     placed: Sequence[int | None],
-    floors: Sequence[int],
-    keyed: set[int],
+    begun: Sequence[int],
+    keyed: frozenset[int],
     last_turn: int,
 ) -> set[int]:
     """The positions of the messages sent during one turn and taken in a later
@@ -844,7 +858,7 @@ def _queued(
         if (turn := placed[position]) is None:
             continue
         if position in keyed:
-            if turn >= floors[position]:
+            if turn >= begun[position]:
                 ceiling = min(ceiling, turn)
         elif turn > ceiling:
             queued.add(position)

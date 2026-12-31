@@ -2,13 +2,15 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import { arrivedUnder, FOLLOWING, moved, outgrown, regained, resized, scrolled, sent, settled, toggled, uncovered, type CoveredView, type Extent, type Follow } from "@waypoint/web-core/session/follow";
+import { arrivedUnder, FOLLOWING, leftEnd, moved, regained, resized, scrolled, sent, settled, toggled, uncovered, type CoveredView, type Extent, type Follow } from "@waypoint/web-core/session/follow";
 import type { TranscriptTurn } from "@waypoint/web-core/session/turns";
 
 // How many turns in view are remembered, so one that is replaced or hidden leaves another to hold by.
 const ANCHORS = 6;
 
 const fromEnd = (el: Element) => el.scrollHeight - el.clientHeight - el.scrollTop;
+
+const extentOf = (el: Element): Extent => ({ top: el.scrollTop, height: el.scrollHeight, view: el.clientHeight });
 
 // How long after a cover lifts the saved place is reapplied while the view regains its height.
 const RESTORE_MS = 1500;
@@ -155,7 +157,7 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
   const log = useRef<HTMLDivElement>(null);
   const follow = useRef(FOLLOWING);
   const sends = useRef(pendingCount);
-  // What was in view, as last laid out. The scroller's height and offset back it up for when none of it
+  // What was in view, as last laid out. The scroller's extent backs it up for when none of it
   // survives, as a merged first turn does not.
   const placed = useRef<(Placed & Extent) | null>(null);
   // The view's width as last observed.
@@ -203,7 +205,7 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
       const last = placed.current?.part;
       part = last && stayed(last, view) ? last : partIn(anchors, view);
     }
-    placed.current = { anchors, part, height: view.scrollHeight, top: view.scrollTop };
+    placed.current = { anchors, part, ...extentOf(view) };
   }, []);
 
   const onScroll = useCallback(() => {
@@ -211,10 +213,7 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
     if (!el || under.current || restore.current) return;
     // A scroll that comes with a reflow is the browser's own, and the observer puts the view back.
     if (width.current !== null && reflowed(el, width.current)) return;
-    const last = placed.current;
-    // Where the content only grew, the observer takes the view to the new end.
-    const grew = last !== null && outgrown(follow.current, { top: el.scrollTop, height: el.scrollHeight }, last);
-    const next = grew ? follow.current : scrolled(follow.current, el.scrollTop, fromEnd(el));
+    const next = placed.current ? scrolled(follow.current, extentOf(el), placed.current) : follow.current;
     if (next !== follow.current) {
       setFollow(next);
       setAway(!next.following);
@@ -223,6 +222,17 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
     if (next.following || el.scrollTop < (placed.current?.top ?? 0)) endJump();
     remember();
   }, [remember, setFollow, endJump]);
+
+  // Lets go for a move of the person's that no scroll event has reported yet, which a pin to the end would undo.
+  const heed = useCallback(
+    (el: Element) => {
+      const last = placed.current;
+      if (!last || !follow.current.following || !leftEnd(extentOf(el), last)) return;
+      setFollow({ following: false, hold: null });
+      setAway(true);
+    },
+    [setFollow],
+  );
 
   // Call before a fold changes size. Opening one leaves the view where it is; closing
   // one also keeps `toggle` where the person pressed it.
@@ -309,7 +319,8 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el) return;
-    if (jumps !== jumped.current) {
+    const jumping = jumps !== jumped.current;
+    if (jumping) {
       jumped.current = jumps;
       setFollow(FOLLOWING);
       setAway(false);
@@ -321,6 +332,8 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
     const before = placed.current;
     // A piece can land between a change of width and the observer's call, laid out in the new width.
     const reflow = width.current !== null && reflowed(el, width.current);
+    // Older turns that leave or land move the offset themselves.
+    if (!jumping && !reflow && head === firstKey.current) heed(el);
     const aim = !follow.current.following && onItsWay(jumpedAt.current);
     if (follow.current.following) {
       el.scrollTop = el.scrollHeight;
@@ -340,7 +353,7 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
     // What was taken before a reflow is what to hold by until the observer has put the view back. During a
     // jump the scroll events record, and recording here would hide from them a move back up.
     if (!reflow && !aim) remember();
-  }, [turns, jumps, remember, setFollow]);
+  }, [turns, jumps, remember, setFollow, heed]);
 
   useLayoutEffect(() => {
     const el = scroller.current;
@@ -382,6 +395,7 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
         holdThroughReflow(el, placed.current);
         setFollow(resized(follow.current, shifted, el.scrollTop, fromEnd(el)));
       }
+      if (!reflow) heed(el);
       if (follow.current.following) el.scrollTop = el.scrollHeight;
       // Not following and short of the end, what is below raises "Jump to latest".
       setAway(!follow.current.following && fromEnd(el) > 1);
@@ -397,7 +411,7 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
       el.removeEventListener("pointerdown", endJump);
       el.removeEventListener("wheel", endJump);
     };
-  }, [remember, endRestore, setFollow, endJump]);
+  }, [remember, endRestore, setFollow, endJump, heed]);
 
   const jumpToEnd = useCallback(() => {
     restore.current = null;

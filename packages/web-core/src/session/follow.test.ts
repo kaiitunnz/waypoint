@@ -1,11 +1,15 @@
 import { describe, expect, it } from "vitest";
 
-import { arrivedUnder, FOLLOW_PX, FOLLOWING, moved, outgrown, regained, resized, scrolled, sent, settled, toggled, uncovered, type CoveredView, type Follow } from "./follow";
+import { arrivedUnder, FOLLOW_PX, FOLLOWING, leftEnd, moved, regained, REJOIN_PX, resized, scrolled, sent, settled, toggled, uncovered, type CoveredView, type Extent, type Follow } from "./follow";
 
 const away: Follow = { following: false, hold: null };
 // Toggled by a person who was at the end, or who was not.
 const atEnd = toggled(FOLLOWING, 500);
 const notAtEnd = toggled(away, 500);
+// A view 400 px tall over 1000 px of content, so its end is at 600.
+const at = (top: number, height = 1000, view = 400): Extent => ({ top, height, view });
+// The state after a scroll from `seen` to `now`, the distance from the end being what is left.
+const scroll = (state: Follow, now: Extent, seen: Extent) => scrolled(state, now, seen);
 
 describe("a toggled fold", () => {
   it("stops following at once, remembering that the person was at the end", () => {
@@ -25,54 +29,99 @@ describe("a toggled fold", () => {
 
   it("ignores a scroll that leaves the view where it was held", () => {
     const held = settled(atEnd, false, 500, 40);
-    expect(scrolled(held, 500, 40)).toBe(held);
+    expect(scroll(held, at(500), at(480))).toBe(held);
   });
 
   it("gives way to a scroll of the person's own", () => {
     const held = settled(atEnd, false, 500, 400);
-    expect(scrolled(held, 880, 20)).toEqual({ following: true, hold: null });
-    expect(scrolled(held, 100, 800)).toEqual({ following: false, hold: null });
+    expect(scroll(held, at(580), at(500))).toEqual(FOLLOWING);
+    expect(scroll(held, at(100), at(500))).toEqual({ following: false, hold: null });
   });
 
   it("keeps holding through the transcript's own moves", () => {
     const held = moved(settled(atEnd, false, 500, 400), 640);
-    expect(scrolled(held, 640, 100)).toBe(held);
+    expect(scroll(held, at(640), at(600))).toBe(held);
     expect(moved(FOLLOWING, 640)).toBe(FOLLOWING);
   });
 
   it("brings a person who was at the end to what they send, and no one else", () => {
     expect(sent(settled(atEnd, false, 500, 400))).toEqual(FOLLOWING);
     expect(sent(settled(notAtEnd, false, 500, 400)).following).toBe(false);
-    expect(sent(scrolled(settled(atEnd, false, 500, 400), 100, 800)).following).toBe(false);
+    expect(sent(scroll(settled(atEnd, false, 500, 400), at(100), at(500))).following).toBe(false);
   });
 });
 
-describe("scrolled", () => {
-  it("follows near the end", () => {
-    expect(scrolled(away, 900, FOLLOW_PX - 1).following).toBe(true);
-    expect(scrolled(FOLLOWING, 600, FOLLOW_PX).following).toBe(false);
+describe("a move up off the end", () => {
+  it("lets go of the end however short it is", () => {
+    for (const lift of [1, 20, 60, 150, 400]) expect(scroll(FOLLOWING, at(600 - lift), at(600))).toEqual({ following: false, hold: null });
+  });
+
+  it("is still the person's when content grew below at the same time", () => {
+    expect(leftEnd(at(580, 1040), at(600))).toBe(true);
+  });
+
+  it("is the layout's where content got shorter or the view changed height", () => {
+    expect(scroll(FOLLOWING, at(560, 960), at(600))).toBe(FOLLOWING);
+    expect(scroll(FOLLOWING, at(540, 1000, 460), at(600))).toBe(FOLLOWING);
+    // The keyboard opens: the view shrinks and the browser leaves the offset short of the end.
+    expect(scroll(FOLLOWING, at(560, 1000, 300), at(600))).toBe(FOLLOWING);
+  });
+
+  it("is the bounce's where it starts past the end", () => {
+    expect(scroll(FOLLOWING, at(600), at(640))).toBe(FOLLOWING);
+    expect(scroll(FOLLOWING, at(590), at(640, 1030))).toBe(FOLLOWING);
+  });
+
+  it("is none that stops at the end", () => {
+    expect(leftEnd(at(599.5), at(600))).toBe(false);
   });
 });
 
-describe("outgrown", () => {
-  const placed = { top: 271, height: 1029 };
+describe("a view that follows", () => {
+  it("stays so through every move that is not the person's up", () => {
+    // Content grew under it, as when a picture lays out after a move to the end.
+    expect(scroll(FOLLOWING, at(600, 1330), at(600))).toBe(FOLLOWING);
+    expect(scroll(FOLLOWING, at(930, 1330), at(600, 1000))).toBe(FOLLOWING);
+  });
+});
 
-  it("sees content that grew under a followed view", () => {
-    expect(outgrown(FOLLOWING, { top: 271, height: 1359 }, placed)).toBe(true);
-    expect(outgrown(FOLLOWING, { top: 300, height: 1359 }, placed)).toBe(true);
+describe("a view that let go", () => {
+  const lifted = scroll(FOLLOWING, at(580), at(600));
+
+  it("follows again on a move back down to near the end", () => {
+    expect(scroll(away, at(600 - FOLLOW_PX + 1), at(600 - FOLLOW_PX - 20))).toEqual(FOLLOWING);
+    expect(scroll(lifted, at(600), at(580))).toEqual(FOLLOWING);
   });
 
-  it("leaves a move back up to the person, however the content grew", () => {
-    expect(outgrown(FOLLOWING, { top: 270, height: 1359 }, placed)).toBe(false);
+  it("stays put further from the end than that", () => {
+    expect(scroll(away, at(600 - FOLLOW_PX - 1, 1000), at(100)).following).toBe(false);
   });
 
-  it("says nothing where the content did not grow", () => {
-    expect(outgrown(FOLLOWING, { top: 271, height: 1029 }, placed)).toBe(false);
-    expect(outgrown(FOLLOWING, { top: 271, height: 900 }, placed)).toBe(false);
+  it("ignores a tremor, and adds up a slow return", () => {
+    let state: Follow = lifted;
+    let top = 500;
+    state = scroll(state, at(top + 2), at(top));
+    expect(state.following).toBe(false);
+    for (top += 2; top < 500 + REJOIN_PX - 1; top += 1) state = scroll(state, at(top + 1), at(top));
+    expect(state.following).toBe(false);
+    expect(scroll(state, at(top + 1), at(top)).following).toBe(true);
   });
 
-  it("leaves a view that does not follow to the scroll rule", () => {
-    expect(outgrown(away, { top: 271, height: 1359 }, placed)).toBe(false);
+  it("starts the count again at each move up", () => {
+    const down = scroll(lifted, at(585), at(580));
+    const up = scroll(down, at(570), at(585));
+    expect(up.down).toBeUndefined();
+    expect(scroll(up, at(575), at(570)).following).toBe(false);
+  });
+
+  it("reads content that landed above, or a view that changed height, as no move of the person's", () => {
+    // Scroll anchoring moves the offset by what grew above it.
+    expect(scroll(lifted, at(880, 1300), at(580, 1000)).following).toBe(false);
+    expect(scroll(lifted, at(600, 1000, 380), at(560)).following).toBe(false);
+  });
+
+  it("does not follow again from a clamp to the end", () => {
+    expect(scroll(lifted, at(560, 960), at(580)).following).toBe(false);
   });
 });
 
@@ -89,8 +138,8 @@ describe("a resized view", () => {
   it("does not resume following by being put back near the end", () => {
     const held = resized(away, true, 640, FOLLOW_PX - 1);
     expect(held.following).toBe(false);
-    expect(scrolled(held, 640, FOLLOW_PX - 1)).toBe(held);
-    expect(scrolled(held, 700, FOLLOW_PX - 61).following).toBe(true);
+    expect(scroll(held, at(640, 1199), at(640, 1199))).toBe(held);
+    expect(scroll(held, at(700, 1199), at(640, 1199)).following).toBe(true);
   });
 
   it("keeps an opened fold held in a transcript that fits, which a resize does not move", () => {

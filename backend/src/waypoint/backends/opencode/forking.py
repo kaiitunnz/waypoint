@@ -6,13 +6,13 @@ at a later turn is imported from the source's export, under ids chosen here.
 """
 
 import secrets
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
 from waypoint.backends.opencode.normalize import item_timestamp
-from waypoint.fork_points import AgentTurn, event_keys
+from waypoint.fork_points import AgentTurn, CompactionPoint, event_keys
 from waypoint.schemas import EventRecord
 
 
@@ -41,23 +41,11 @@ class OpenCodeStart:
 
 
 @dataclass(frozen=True)
-class OpenCodeCompaction:
-    turn: int
-    at: datetime | None
-    summary: str | None
-    # The ids of the events it kept word for word, and the prompts among them.
-    kept: frozenset[str]
-    kept_prompts: tuple[str, ...]
-    # The ids of what its turn holds after it.
-    after: frozenset[str] = frozenset()
-
-
-@dataclass(frozen=True)
 class OpenCodeTurns:
     turns: tuple[AgentTurn, ...]
     # The id of each turn's first message.
     openers: tuple[str, ...]
-    compaction: OpenCodeCompaction | None
+    compaction: CompactionPoint | None
     # The first turn holding a message, a command or a compaction.
     first_said: int
 
@@ -132,7 +120,7 @@ def _compaction(
     openers: Sequence[str],
     seen: Sequence[tuple[str, set[str], str | None]],
     replies: set[str],
-) -> OpenCodeCompaction | None:
+) -> CompactionPoint | None:
     if found is None:
         return None
     turn, message = found
@@ -152,17 +140,18 @@ def _compaction(
     for later_id, later_ids, _ in seen[ids.index(message["id"]) + 1 :]:
         if later_id in openers:
             break
-        # A switch or a system message there is no sign that the turn went on.
+        # Only a reply shows that the turn went on; a switch or a system message
+        # does not.
         if later_id in replies:
             after.update(later_ids)
     summary = message.get("summary")
-    return OpenCodeCompaction(
+    return CompactionPoint(
         turn,
-        turns[turn].at,
-        summary if isinstance(summary, str) and summary else None,
         frozenset(kept),
         tuple(kept_prompts),
         frozenset(after),
+        at=turns[turn].at,
+        summary=summary if isinstance(summary, str) and summary else None,
     )
 
 
@@ -194,6 +183,14 @@ def renamed_messages(source: Sequence[Any], fork: Sequence[Any]) -> dict[str, st
         and isinstance(new.get("id"), str)
         and old.get("type") == new.get("type")
     }
+
+
+def renamed_item_id(renamed: Mapping[str, str], item_id: str) -> str | None:
+    """The fork's id of an item of a copied message, whose id is the message's or
+    ``message:part``."""
+    message_id, separator, part = item_id.partition(":")
+    new = renamed.get(message_id)
+    return None if new is None else f"{new}{separator}{part}"
 
 
 def started_export(

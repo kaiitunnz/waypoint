@@ -4,6 +4,7 @@ import os
 from collections.abc import Mapping
 from dataclasses import replace
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -40,7 +41,6 @@ from waypoint.backends.pictures import PictureSplit
 from waypoint.backends.plugin_config import PluginConfig, PluginLaunchTargetConfig
 from waypoint.fork_points import (
     CompactionCommand,
-    CompactionPoint,
     map_events,
     noted_compaction,
     plan_turns,
@@ -62,7 +62,6 @@ from waypoint.schemas import (
     CompletionDispatch,
     EventKind,
     EventRecord,
-    ForkCompactionOption,
     ForkEnd,
     ForkFromCompaction,
     ForkFromMessage,
@@ -237,7 +236,6 @@ class OpenCodePlugin(DefaultLaunchContract):
         supports_thread_import=True,
         supports_thread_delete=True,
         supports_fork=True,
-        fork_keeps=("through", "from", "compaction"),
         supports_slash_compact=True,
         supports_approval_note=True,
         supports_attachments=True,
@@ -1417,7 +1415,7 @@ class OpenCodePlugin(DefaultLaunchContract):
                     new_session_id,
                     opencode_session_id,
                     rules,
-                    **({"before": cut.before} if isinstance(cut, OpenCodeCut) else {}),
+                    before=cut.before if isinstance(cut, OpenCodeCut) else None,
                 )
             pre_plan_mode = session.transport_state.get("pre_plan_mode")
             if pre_plan_mode is not None:
@@ -1478,7 +1476,9 @@ class OpenCodePlugin(DefaultLaunchContract):
             await runtime.clone_transcript(session.id, new_session_id, plan)
             if isinstance(cut, OpenCodeStart):
                 await asyncio.to_thread(
-                    runtime.storage.rename_item_ids, new_session_id, cut.renamed
+                    runtime.storage.rename_item_ids,
+                    new_session_id,
+                    partial(forking.renamed_item_id, cut.renamed),
                 )
             else:
                 await self._rename_copied_messages(
@@ -1513,25 +1513,25 @@ class OpenCodePlugin(DefaultLaunchContract):
         try:
             source = await adapter.get_session_messages(source_id)
             copied = await adapter.get_session_messages(fork_id)
-        except Exception:  # noqa: BLE001
+        except Exception:
             log.warning("cannot read the fork's messages", exc_info=True)
             return
         await asyncio.to_thread(
             runtime.storage.rename_item_ids,
             session_id,
-            forking.renamed_messages(source, copied),
+            partial(forking.renamed_item_id, forking.renamed_messages(source, copied)),
         )
 
     async def fork_options(
         self, runtime: "SessionRuntime", session: SessionRecord
     ) -> ForkOptions:
-        options = ForkOptions(messages=ForkMessagesOption(from_sequence=1, start=True))
-        events = await asyncio.to_thread(runtime.storage.list_events, session.id)
-        compacted = noted_compaction(events, self.compaction_note)
-        if compacted is not None:
-            at, ends = compacted
-            options.compaction = ForkCompactionOption(at=at, ends=ends)
-        return options
+        events = await asyncio.to_thread(
+            runtime.storage.compaction_trace, session.id, self.compaction_note
+        )
+        return ForkOptions(
+            messages=ForkMessagesOption(from_sequence=1),
+            compaction=noted_compaction(events, self.compaction_note),
+        )
 
     async def plan_fork(
         self,
@@ -1541,7 +1541,6 @@ class OpenCodePlugin(DefaultLaunchContract):
         end: ForkEnd | None,
     ) -> ForkPlan:
         read = await self._read_turns(runtime, session)
-        compaction = read.compaction
         events = await asyncio.to_thread(runtime.storage.list_events, session.id)
         turn_map = await asyncio.to_thread(
             map_events,
@@ -1550,24 +1549,13 @@ class OpenCodePlugin(DefaultLaunchContract):
             compaction=CompactionCommand(self.compact_command, self.compaction_note),
             keys_of=forking.opencode_keys,
         )
-        point = (
-            None
-            if compaction is None
-            else CompactionPoint(
-                compaction.turn,
-                compaction.kept,
-                compaction.kept_prompts,
-                compaction.after,
-            )
-        )
         turns = plan_turns(
             turn_map,
             start,
             end,
-            compaction=point,
+            compaction=read.compaction,
             compacted=read.compacted(),
             running=turn_running(session),
-            keys_of=forking.opencode_keys,
         )
         plan = turns.plan
         if plan.kind == "nothing":
@@ -1578,12 +1566,7 @@ class OpenCodePlugin(DefaultLaunchContract):
         if plan.kind == "message" and not read.begins_at(turns.first):
             until = len(read.turns) - 1 if turns.last is None else turns.last
             cut = await self._copy_turns(runtime, session, read, turns.first, until)
-        if plan.kind != "compaction":
-            return replace(plan, cut=cut)
-        assert compaction is not None
-        return replace(
-            plan, cut=cut, summary=compaction.summary, compacted_at=compaction.at
-        )
+        return replace(plan, cut=cut)
 
     async def _copy_turns(
         self,
@@ -1599,7 +1582,7 @@ class OpenCodePlugin(DefaultLaunchContract):
             export = await adapter.export_session(
                 session.transport_state["opencode_session_id"]
             )
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             raise refused(
                 "cannot start a fork at that message: OpenCode did not export the "
                 f"session ({exc}); its version may not be one Waypoint knows"
@@ -1626,7 +1609,7 @@ class OpenCodePlugin(DefaultLaunchContract):
         try:
             adapter = await self.session_adapter(runtime, session)
             messages = await adapter.get_session_messages(opencode_session_id)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"cannot read the OpenCode session: {exc}",

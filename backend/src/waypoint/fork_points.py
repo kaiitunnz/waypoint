@@ -23,6 +23,7 @@ from waypoint.schemas import (
     EventRecord,
     ForkAtCompaction,
     ForkBefore,
+    ForkCompactionOption,
     ForkEnd,
     ForkFromCompaction,
     ForkFromMessage,
@@ -38,6 +39,7 @@ _RUNNING = frozenset(
 )
 # A compaction's note is its own when it was written this close to it.
 _COMPACTION_NOTE_SECONDS = 600.0
+_EXCERPT_LENGTH = 60
 # Starts the note older servers left on a message the agent did not take.
 _NOT_DELIVERED_TEXT = "Message not delivered"
 
@@ -71,10 +73,12 @@ def event_keys(event: EventRecord) -> Iterable[str]:
             yield value
 
 
-def excerpt(text: str, limit: int = 60) -> str:
+def excerpt(text: str) -> str:
     """The first words of a message, on one line."""
     line = " ".join(text.split())
-    return line if len(line) <= limit else f"{line[: limit - 1].rstrip()}…"
+    if len(line) <= _EXCERPT_LENGTH:
+        return line
+    return f"{line[: _EXCERPT_LENGTH - 1].rstrip()}…"
 
 
 @dataclass(frozen=True)
@@ -87,13 +91,15 @@ class CompactionCommand:
 class CompactionPoint:
     """An agent's compaction, among its turns."""
 
-    # The turn it ran in.
     turn: int
-    # The ids of the events it kept word for word, and the prompts among them.
+    # The ids of the events it kept word for word.
     kept: frozenset[str] = frozenset()
+    # The prompts among them.
     kept_prompts: tuple[str, ...] = ()
     # The ids of what its turn holds after it.
     after: frozenset[str] = frozenset()
+    at: datetime | None = None
+    summary: str | None = None
 
 
 @dataclass(frozen=True)
@@ -107,6 +113,9 @@ class TurnMap:
     # Messages sent during one turn and taken in a later one.
     queued: frozenset[int]
     last_turn: int
+    # The ids an event is placed by.
+    keys_of: EventKeys = event_keys
+    matches: PromptMatcher = same_prompt
 
     def index_of(self, sequence: int) -> int | None:
         for index, event in enumerate(self.events):
@@ -165,11 +174,9 @@ class TurnMap:
         """The positions of the events that came before the first turn."""
         return self._without_exit(self._up_to(BEFORE))
 
-    def until_compaction(
-        self, compaction: CompactionPoint, keys_of: EventKeys
-    ) -> list[int]:
+    def until_compaction(self, compaction: CompactionPoint) -> list[int]:
         """The positions of the events before ``compaction``."""
-        later = self._after(compaction, keys_of)
+        later = self._after(compaction)
         return [
             position
             for position in self._up_to(compaction.turn)
@@ -177,23 +184,17 @@ class TurnMap:
         ]
 
     def from_compaction(
-        self,
-        compaction: CompactionPoint,
-        keys_of: EventKeys,
-        *,
-        end_turn: int | None = None,
-        matches: PromptMatcher = same_prompt,
+        self, compaction: CompactionPoint, *, end_turn: int | None = None
     ) -> list[int]:
         """The positions of what ``compaction`` kept word for word and of what
         followed it, up to and including ``end_turn``. Raises a 409 when the
         fork ends before the compaction."""
         if end_turn is not None and end_turn < compaction.turn:
             raise refused("the last compaction came after the point the fork ends at")
-        later = self._after(compaction, keys_of)
+        later = self._after(compaction)
         if end_turn is not None:
             later &= set(self._up_to(end_turn))
-        kept = self.kept_tail(compaction.kept, compaction.kept_prompts, matches)
-        return self._without_exit(sorted(later.union(kept)))
+        return self._without_exit(sorted(later.union(self.kept_tail(compaction))))
 
     def _without_exit(self, positions: list[int]) -> list[int]:
         """Drop the notes of the source's exit from the end: the fork's page is of
@@ -202,13 +203,13 @@ class TurnMap:
             positions.pop()
         return positions
 
-    def _after(self, compaction: CompactionPoint, keys_of: EventKeys) -> set[int]:
+    def _after(self, compaction: CompactionPoint) -> set[int]:
         first = next(
             (
                 position
                 for position, turn in enumerate(self.turns)
                 if turn == compaction.turn
-                and compaction.after.intersection(keys_of(self.events[position]))
+                and compaction.after.intersection(self.keys_of(self.events[position]))
             ),
             None,
         )
@@ -228,7 +229,6 @@ class TurnMap:
         return f"“{excerpt(text)}”" if text.strip() else f"{sequence}"
 
     def _taken_turn(self, sequence: int) -> int:
-        """The turn that holds the event ``sequence``."""
         index = self.index_of(sequence)
         if index is None:
             raise refused(f"the session has no event {sequence}")
@@ -242,7 +242,6 @@ class TurnMap:
         return turn
 
     def _up_to(self, turn: int) -> list[int]:
-        """The positions of the events up to and including ``turn``."""
         cut = next(
             (
                 position
@@ -281,18 +280,13 @@ class TurnMap:
     def sequences(self, positions: Iterable[int]) -> frozenset[int]:
         return frozenset(self.events[position].sequence for position in positions)
 
-    def kept_tail(
-        self,
-        keys: frozenset[str],
-        prompts: Sequence[str],
-        matches: PromptMatcher = same_prompt,
-    ) -> list[int]:
-        """The positions of what a compaction kept word for word: the span of
+    def kept_tail(self, compaction: CompactionPoint) -> list[int]:
+        """The positions of what ``compaction`` kept word for word: the span of
         events its ids name, from the message that opened it."""
         named = [
             position
             for position, event in enumerate(self.events)
-            if keys.intersection(event_keys(event))
+            if compaction.kept.intersection(self.keys_of(event))
         ]
         if not named:
             return []
@@ -306,7 +300,8 @@ class TurnMap:
             None,
         )
         if opener is not None and any(
-            matches(self.events[opener].text, prompt) for prompt in prompts
+            self.matches(self.events[opener].text, prompt)
+            for prompt in compaction.kept_prompts
         ):
             first = opener
         return [
@@ -336,8 +331,6 @@ def plan_turns(
     compaction: CompactionPoint | None,
     compacted: Iterable[int],
     running: bool,
-    keys_of: EventKeys = event_keys,
-    matches: PromptMatcher = same_prompt,
     carries_over: bool = False,
     cuts_inside_turns: bool = False,
 ) -> TurnPlan:
@@ -374,7 +367,7 @@ def plan_turns(
                 "the last compaction did not end its turn, so a fork cannot end with it"
             )
         last = compaction.turn
-        positions = turn_map.until_compaction(compaction, keys_of)
+        positions = turn_map.until_compaction(compaction)
     if isinstance(start, ForkFromMessage):
         until = turn_map.last_turn if last is None else last
         first = turn_map.turn_from(start.sequence, end_turn=until, compacted=compacted)
@@ -389,36 +382,38 @@ def plan_turns(
     at_compaction = isinstance(end, ForkAtCompaction) or turn_map.ends_at(
         last, compaction
     )
+    summary, compacted_at = None, None
     if start is not None:
         assert compaction is not None
+        summary, compacted_at = compaction.summary, compaction.at
         positions = (
-            turn_map.kept_tail(compaction.kept, compaction.kept_prompts, matches)
+            turn_map.kept_tail(compaction)
             if isinstance(end, ForkAtCompaction)
-            else turn_map.from_compaction(
-                compaction, keys_of, end_turn=last, matches=matches
-            )
+            else turn_map.from_compaction(compaction, end_turn=last)
         )
     kept_plan = ForkPlan(
         kind="through" if start is None else "compaction",
         sequences=turn_map.sequences(positions),
         through_message=None if at_compaction else through_message,
         to_compaction=at_compaction,
+        summary=summary,
+        compacted_at=compacted_at,
     )
     return TurnPlan(kept_plan, last=last)
 
 
 def turn_running(session: SessionRecord) -> bool:
-    """Whether the session's latest turn still runs, waiting on the human
-    included."""
+    """Whether the latest turn still runs: one parked on an approval or a question
+    does, a finished one that left a question open does not."""
     return session.status in _RUNNING and not session.awaiting_answer
 
 
 def noted_compaction(
     events: Sequence[EventRecord], note: str
-) -> tuple[datetime, bool] | None:
-    """When the last compaction ran and whether a fork can end with it, as the
-    session's events show it: ``note`` marks one, and a fork that started from one
-    says so in its origin note, without the turn to end at."""
+) -> ForkCompactionOption | None:
+    """The last compaction as the session's events show it: ``note`` marks one, and
+    a fork that started from one says so in its origin note, without the turn to
+    end at."""
     went_on = False
     for event in reversed(events):
         if event.kind == EventKind.USER_INPUT:
@@ -428,9 +423,9 @@ def noted_compaction(
         elif event.kind != EventKind.SYSTEM_NOTE:
             continue
         elif event.text.startswith(note):
-            return event.ts, not went_on
+            return ForkCompactionOption(at=event.ts, ends=not went_on)
         elif (at := event.metadata.get(FORK_COMPACTED_AT_KEY)) and isinstance(at, str):
-            return datetime.fromisoformat(at), False
+            return ForkCompactionOption(at=datetime.fromisoformat(at), ends=False)
     return None
 
 
@@ -499,6 +494,8 @@ def map_events(
         frozenset(never_taken),
         frozenset(queued),
         len(turns) - 1,
+        keys_of,
+        matches,
     )
 
 

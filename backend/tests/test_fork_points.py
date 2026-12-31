@@ -14,7 +14,6 @@ from waypoint.fork_points import (
     CompactionCommand,
     CompactionPoint,
     TurnMap,
-    event_keys,
     map_events,
     noted_compaction,
     plan_turns,
@@ -25,6 +24,7 @@ from waypoint.schemas import (
     EventRecord,
     ForkAtCompaction,
     ForkBefore,
+    ForkCompactionOption,
     ForkFromMessage,
     ForkThrough,
     SessionStatus,
@@ -325,11 +325,13 @@ def test_the_kept_tail_is_the_span_of_its_ids_and_the_message_that_opened_it() -
     ]
     turn_map = map_events(events, [turn("first", "m1"), turn("second", "t2", "m2")])
 
-    tail = turn_map.kept_tail(frozenset({"t2", "m2"}), ["second"])
+    def tail(*ids: str, prompts: tuple[str, ...] = ()) -> list[int]:
+        compaction = CompactionPoint(1, frozenset(ids), prompts)
+        return sorted(turn_map.sequences(turn_map.kept_tail(compaction)))
 
-    assert sorted(turn_map.sequences(tail)) == [3, 4, 5, 6]
-    assert sorted(turn_map.sequences(turn_map.kept_tail(frozenset({"m2"}), []))) == [6]
-    assert turn_map.kept_tail(frozenset({"nowhere"}), []) == []
+    assert tail("t2", "m2", prompts=("second",)) == [3, 4, 5, 6]
+    assert tail("m2") == [6]
+    assert tail("nowhere") == []
 
 
 def test_the_message_that_opened_a_turn_names_a_cut() -> None:
@@ -430,7 +432,7 @@ def test_a_fork_from_a_compaction_takes_what_it_kept_and_what_followed() -> None
     turn_map = map_events(_compacted_events(), _COMPACTED_TURNS, compaction=_COMPACTION)
     point = CompactionPoint(1, frozenset({"m1"}), ("first",))
 
-    assert _sequences(turn_map, turn_map.from_compaction(point, event_keys)) == [
+    assert _sequences(turn_map, turn_map.from_compaction(point)) == [
         1,
         2,
         5,
@@ -438,17 +440,17 @@ def test_a_fork_from_a_compaction_takes_what_it_kept_and_what_followed() -> None
         7,
         8,
     ]
-    ended = turn_map.from_compaction(point, event_keys, end_turn=2)
+    ended = turn_map.from_compaction(point, end_turn=2)
     assert _sequences(turn_map, ended) == [1, 2, 5, 6]
     with pytest.raises(HTTPException) as excinfo:
-        turn_map.from_compaction(point, event_keys, end_turn=0)
+        turn_map.from_compaction(point, end_turn=0)
     assert "came after" in excinfo.value.detail
 
 
 def test_a_fork_ending_at_a_compaction_takes_what_came_before() -> None:
     turn_map = map_events(_compacted_events(), _COMPACTED_TURNS, compaction=_COMPACTION)
 
-    before_it = turn_map.until_compaction(CompactionPoint(1), event_keys)
+    before_it = turn_map.until_compaction(CompactionPoint(1))
 
     assert _sequences(turn_map, before_it) == [1, 2, 3, 4]
 
@@ -468,13 +470,13 @@ def test_a_compaction_inside_a_turn_splits_it() -> None:
     turn_map = map_events(events, turns, compaction=_COMPACTION)
     point = CompactionPoint(0, after=frozenset({"m1"}))
 
-    assert _sequences(turn_map, turn_map.from_compaction(point, event_keys)) == [
+    assert _sequences(turn_map, turn_map.from_compaction(point)) == [
         5,
         6,
         7,
         8,
     ]
-    assert _sequences(turn_map, turn_map.until_compaction(point, event_keys)) == [
+    assert _sequences(turn_map, turn_map.until_compaction(point)) == [
         1,
         2,
         3,
@@ -498,7 +500,7 @@ def test_a_cut_drops_the_exit_at_its_end_and_keeps_one_inside_it() -> None:
     assert turn_map.sequences(turn_map.through(1)) == {1, 2, 3, 4, 5, 6}
     assert turn_map.sequences(turn_map.between(1, 1)) == {4, 5, 6}
     compaction = CompactionPoint(0)
-    assert turn_map.sequences(turn_map.from_compaction(compaction, event_keys)) == {
+    assert turn_map.sequences(turn_map.from_compaction(compaction)) == {
         4,
         5,
         6,
@@ -509,16 +511,13 @@ def test_a_noted_compaction_ends_a_fork_only_where_it_ended_its_turn() -> None:
     noted = "Context compacted"
     before_it = [said(1, "first"), reply(2, "a1"), note(3, noted)]
 
+    at = before_it[2].ts
     assert noted_compaction([said(1, "first")], noted) is None
-    assert noted_compaction(before_it, noted) == (before_it[2].ts, True)
-    assert noted_compaction([*before_it, said(4, "second")], noted) == (
-        before_it[2].ts,
-        True,
-    )
+    for events in (before_it, [*before_it, said(4, "second")]):
+        assert noted_compaction(events, noted) == ForkCompactionOption(at=at)
     # The turn went on after it.
     assert noted_compaction([*before_it, call(4, "t1")], noted) == (
-        before_it[2].ts,
-        False,
+        ForkCompactionOption(at=at, ends=False)
     )
 
 
@@ -528,8 +527,7 @@ def test_a_fork_of_a_compaction_fork_knows_when_it_was_compacted() -> None:
 
     # It holds no turn that ends there.
     assert noted_compaction([origin, said(2, "first")], "Context compacted") == (
-        at,
-        False,
+        ForkCompactionOption(at=at, ends=False)
     )
 
 

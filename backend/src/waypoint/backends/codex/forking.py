@@ -22,7 +22,10 @@ from openai_codex.client import CodexConfig, _resolve_codex_bin
 from openai_codex.generated.v2_all import Turn, TurnStatus
 
 from waypoint.backends.codex.history import user_message_text
-from waypoint.backends.transcript_fs_remote import RemoteTranscriptFilesystem
+from waypoint.backends.transcript_fs_remote import (
+    RemoteTranscriptFilesystem,
+    transcript_lines,
+)
 from waypoint.backends.transcript_fs_remote_script import compacted_message
 from waypoint.backends.transcripts import TranscriptUnavailableError
 from waypoint.fork_points import AgentTurn, CompactionPoint, event_keys
@@ -35,8 +38,10 @@ MIN_PARTIAL_FORK_VERSION = (0, 143, 0)
 # As ``--version`` prints it; a shell's startup files can print numbers of their own.
 _VERSION_RE = re.compile(r"codex(?:-cli)? (\d+)\.(\d+)\.(\d+)")
 _VERSION_TIMEOUT_SECONDS = 15.0
-# How long a launch target's version is taken as read.
+# How long a launch target's version is cached.
 _REMOTE_VERSION_SECONDS = 300.0
+# The content of a user message that Codex writes about the session.
+_CONTEXT_KINDS = ("agents_md.", "environments.")
 # What Codex writes before a compaction's summary, addressed to the next model.
 _HANDOFF_END = "to assist with your own analysis:"
 _COMPACTION_ITEM = "contextCompaction"
@@ -95,13 +100,19 @@ class RolloutPart(NamedTuple):
     end: int | None = None
 
 
+class _ReadVersion(NamedTuple):
+    # When it was read, on the monotonic clock.
+    at: float
+    version: tuple[int, ...]
+
+
 class CodexVersions:
-    """The version each Codex binary reports, asked until it answers, once per
-    build of it."""
+    """The versions Codex binaries report, kept once read: per build for a local
+    one, for a few minutes for a remote one."""
 
     def __init__(self) -> None:
         self._local: dict[tuple[str, int], tuple[int, ...]] = {}
-        self._remote: dict[tuple[str, str], tuple[float, tuple[int, ...]]] = {}
+        self._remote: dict[tuple[str, str], _ReadVersion] = {}
 
     async def takes_a_cut(
         self,
@@ -136,12 +147,12 @@ class CodexVersions:
         key = (launch_target.id, remote_bin)
         now = time.monotonic()
         held = self._remote.get(key)
-        if held is not None and now - held[0] <= _REMOTE_VERSION_SECONDS:
-            return held[1]
+        if held is not None and now - held.at <= _REMOTE_VERSION_SECONDS:
+            return held.version
         # Part of the remote command: after it, the remote shell takes the flag.
         argv = list(launch_target.build_remote_exec_args([remote_bin, "--version"]))
         if version := await asyncio.to_thread(_ask_version, argv):
-            self._remote[key] = (now, version)
+            self._remote[key] = _ReadVersion(now, version)
         return version
 
 
@@ -225,16 +236,10 @@ def last_compaction(turns: Sequence[Turn]) -> CompactionPoint | None:
             for root in items[marks[-1] + 1 :]
             if isinstance(item_id := getattr(root, "id", None), str)
         )
-        return CompactionPoint(index, after=after)
+        started = turns[index].started_at
+        at = datetime.fromtimestamp(started, UTC) if started else None
+        return CompactionPoint(index, after=after, at=at)
     return None
-
-
-def _lines(path: str, launch_target: SshLaunchTargetConfig | None) -> Iterator[bytes]:
-    if launch_target is None:
-        with Path(path).open("rb") as handle:
-            yield from handle
-    else:
-        yield from RemoteTranscriptFilesystem(launch_target).lines(path)
 
 
 def history_base(
@@ -243,7 +248,7 @@ def history_base(
     """The thread a rollout continues, and how many bytes of that thread's file it
     continues from. From 0.177 a thread's own fork writes only what follows, and
     names the rest in its first record. Blocking."""
-    first = next(_lines(rollout, launch_target), b"")
+    first = next(transcript_lines(rollout, launch_target), b"")
     try:
         base = json.loads(first)["payload"].get("history_base")
         if base is None:
@@ -260,7 +265,7 @@ def history_lines(
     first. Blocking."""
     for part in parts:
         read = 0
-        for line in _lines(part.path, launch_target):
+        for line in transcript_lines(part.path, launch_target):
             if part.end is not None and read >= part.end:
                 break
             read += len(line)
@@ -341,7 +346,7 @@ def _is_codex_context(message: dict[str, Any]) -> bool:
     if isinstance(passthrough, dict) and (
         kinds := passthrough.get("content_item_kinds")
     ):
-        return all(str(kind).startswith("environments.") for kind in kinds)
+        return all(str(kind).startswith(_CONTEXT_KINDS) for kind in kinds)
     # Before the kinds were recorded, only the text says.
     content = message.get("content")
     first = content[0] if isinstance(content, list) and content else None

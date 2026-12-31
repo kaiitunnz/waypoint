@@ -34,7 +34,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 # How long a compaction may take before the fork gives up on its summary.
-_DEADLINE_SECONDS = 30 * 60
+SUMMARY_DEADLINE_SECONDS = 30 * 60
 # How long a turn's end waits for the compaction's note, which can follow it.
 _SETTLE_SECONDS = 3.0
 # The waits before the summary is read again: the agent writes it after the note.
@@ -47,7 +47,6 @@ _UNREAD = "The summary was made, but Waypoint could not read it."
 class ForkSummaries:
     def __init__(self, runtime: "SessionRuntime") -> None:
         self._runtime = runtime
-        # The events of the forks waiting for a summary.
         self._events: dict[str, asyncio.Queue[EventRecord]] = {}
         self._tasks: dict[str, asyncio.Task[None]] = {}
 
@@ -64,11 +63,10 @@ class ForkSummaries:
         # A conversation compacted before still holds that summary until the new
         # one is written.
         earlier = await self._compaction_summary(session_id)
-        holds = f"the conversation of “{source_title}”"
         holds = (
-            f"the whole {holds.removeprefix('the ')}"
+            f"the whole conversation of “{source_title}”"
             if end is None
-            else f"{holds} {end}"
+            else f"the conversation of “{source_title}” {end}"
         )
         # Before the send, which can bring the compaction's note with it.
         events = self._events[session_id] = asyncio.Queue()
@@ -125,7 +123,7 @@ class ForkSummaries:
         sent = ending = False
         why = ""
         loop = asyncio.get_running_loop()
-        deadline = loop.time() + _DEADLINE_SECONDS
+        deadline = loop.time() + SUMMARY_DEADLINE_SECONDS
         try:
             async with asyncio.timeout_at(deadline) as bound:
                 while True:
@@ -157,16 +155,13 @@ class ForkSummaries:
 
     async def _note_summary(self, session_id: str, earlier: str | None) -> None:
         summary = await self._read_summary(session_id, earlier)
-        if self._runtime.storage.get_session(session_id) is not None:
-            await self._runtime._record_system_event(
-                session_id,
-                summary or _UNREAD,
-                metadata=mark_important({"method": FORK_SUMMARY_METHOD}),
-            )
+        await self._runtime._record_system_event(
+            session_id,
+            summary or _UNREAD,
+            metadata=mark_important({"method": FORK_SUMMARY_METHOD}),
+        )
 
     async def _note_failure(self, session_id: str, holds: str, why: str) -> None:
-        if self._runtime.storage.get_session(session_id) is None:
-            return
         because = f": {why}" if why else ""
         await self._runtime._record_system_event(
             session_id,
@@ -193,7 +188,7 @@ class ForkSummaries:
             return None
         try:
             return await plugin.compaction_summary(self._runtime, session)
-        except Exception:  # noqa: BLE001
+        except Exception:
             log.warning("cannot read the summary of %s", session_id, exc_info=True)
             return None
 

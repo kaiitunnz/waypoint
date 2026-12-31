@@ -19,6 +19,7 @@ from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from waypoint.context_watch.store import ContextWatchStore
 from waypoint.events import (
+    FORK_COMPACTED_AT_KEY,
     ITEM_EVENT_KINDS,
     SEQUENCE_REFERENCE_KEYS,
     WHOLE_ITEM_KEY,
@@ -763,7 +764,7 @@ class Storage:
         self._ensure_column("sessions", "tags", "TEXT NOT NULL DEFAULT '{}'")
         self._ensure_column("sessions", "preset_id", "TEXT")
         self._ensure_column("sessions", "preset_name", "TEXT")
-        # The first event of the agent's conversation, where earlier ones are not in it.
+        # A message before this sequence is in no turn of the agent's conversation.
         self._ensure_column("sessions", "conversation_from_sequence", "INTEGER")
         self._ensure_column("sessions", "account_profile_id", "TEXT")
         self._ensure_column("sessions", "account_profile_label", "TEXT")
@@ -2585,20 +2586,26 @@ class Storage:
         # Room below the first copy for the preamble.
         shift = 0 if first is None else max(0, len(preamble) + 1 - first)
         with self.connection:
+            self.connection.execute(
+                f"""
+                INSERT INTO events
+                    (session_id, ts, kind, text, metadata, sequence)
+                SELECT ?, ts, kind, text, metadata, sequence + ?
+                FROM events
+                WHERE {where}
+                ORDER BY sequence ASC, id ASC
+                """,
+                [target_session_id, shift, *params],
+            )
             if shift:
-                self._copy_shifted(where, params, target_session_id, shift)
-            else:
-                self.connection.execute(
-                    f"""
-                    INSERT INTO events
-                        (session_id, ts, kind, text, metadata, sequence)
-                    SELECT ?, ts, kind, text, metadata, sequence
-                    FROM events
-                    WHERE {where}
-                    ORDER BY sequence ASC, id ASC
-                    """,
-                    [target_session_id, *params],
-                )
+                for key in SEQUENCE_REFERENCE_KEYS:
+                    path = f"$.{key}"
+                    self.connection.execute(
+                        "UPDATE events SET metadata = "
+                        "json_set(metadata, ?, json_extract(metadata, ?) + ?) "
+                        "WHERE session_id = ? AND json_type(metadata, ?) = 'integer'",
+                        (path, path, shift, target_session_id, path),
+                    )
             start = 1 if first is None else first + shift - len(preamble)
             for offset, event in enumerate(preamble):
                 self._insert_event(
@@ -2640,8 +2647,8 @@ class Storage:
 
     @_synchronized
     def conversation_from(self, session_id: str) -> int | None:
-        """The first event of the session's agent conversation, or ``None`` where
-        it holds them all."""
+        """The sequence before which no message is in a turn of the agent's
+        conversation, or ``None`` where all are."""
         row = self.connection.execute(
             "SELECT conversation_from_sequence FROM sessions WHERE id = ?",
             (session_id,),
@@ -2657,9 +2664,11 @@ class Storage:
             )
 
     @_synchronized
-    def rename_item_ids(self, session_id: str, renamed: Mapping[str, str]) -> None:
-        """Give the session's events whose item id is, or starts, an id in
-        ``renamed`` the new one, keeping what follows its first ``:``."""
+    def rename_item_ids(
+        self, session_id: str, rename: Callable[[str], str | None]
+    ) -> None:
+        """Give each of the session's events the item id ``rename`` returns for
+        its own, where it returns one."""
         updates: list[tuple[str, int]] = []
         rows = self.connection.execute(
             "SELECT id, metadata FROM events WHERE session_id = ?", (session_id,)
@@ -2668,47 +2677,14 @@ class Storage:
             metadata = json.loads(row["metadata"])
             if not isinstance(item_id := metadata.get("item_id"), str):
                 continue
-            head, separator, rest = item_id.partition(":")
-            if (new := renamed.get(head)) is None:
+            if (new := rename(item_id)) is None:
                 continue
-            metadata["item_id"] = f"{new}{separator}{rest}"
+            metadata["item_id"] = new
             updates.append((json.dumps(metadata), row["id"]))
         with self.connection:
             self.connection.executemany(
                 "UPDATE events SET metadata = ? WHERE id = ?", updates
             )
-
-    def _copy_shifted(
-        self, where: str, params: list[Any], target_session_id: str, shift: int
-    ) -> None:
-        rows = self.connection.execute(
-            f"SELECT ts, kind, text, metadata, sequence FROM events WHERE {where} "
-            "ORDER BY sequence ASC, id ASC",
-            params,
-        ).fetchall()
-        copies: list[tuple[str, str, str, str, str, int]] = []
-        for row in rows:
-            metadata = json.loads(row["metadata"])
-            for key in SEQUENCE_REFERENCE_KEYS:
-                if isinstance(value := metadata.get(key), int):
-                    metadata[key] = value + shift
-            copies.append(
-                (
-                    target_session_id,
-                    row["ts"],
-                    row["kind"],
-                    row["text"],
-                    json.dumps(metadata),
-                    row["sequence"] + shift,
-                )
-            )
-        self.connection.executemany(
-            """
-            INSERT INTO events (session_id, ts, kind, text, metadata, sequence)
-            VALUES (?, ?, ?, ?, ?, ?)
-            """,
-            copies,
-        )
 
     @_synchronized
     def seed_events(
@@ -2817,6 +2793,38 @@ class Storage:
         query += " ORDER BY sequence ASC, id ASC"
         rows = self.connection.execute(query, params).fetchall()
         return [self._event_from_row(row) for row in rows]
+
+    @_synchronized
+    def compaction_trace(self, session_id: str, note: str) -> list[EventRecord]:
+        """What ``fork_points.noted_compaction`` reads of a session: the last
+        compaction's note, or the origin note of a fork that started from one, and
+        the first message or work of the agent after it."""
+        found = self.connection.execute(
+            "SELECT * FROM events WHERE session_id = ? AND kind = ? AND "
+            "(substr(text, 1, ?) = ? OR json_extract(metadata, ?) IS NOT NULL) "
+            "ORDER BY sequence DESC, id DESC LIMIT 1",
+            (
+                session_id,
+                EventKind.SYSTEM_NOTE,
+                len(note),
+                note,
+                f"$.{FORK_COMPACTED_AT_KEY}",
+            ),
+        ).fetchone()
+        if found is None:
+            return []
+        following = self.connection.execute(
+            "SELECT * FROM events WHERE session_id = ? AND sequence > ? AND "
+            "kind IN (?, ?, ?) ORDER BY sequence ASC, id ASC LIMIT 1",
+            (
+                session_id,
+                found["sequence"],
+                EventKind.USER_INPUT,
+                EventKind.AGENT_OUTPUT,
+                EventKind.TOOL_CALL,
+            ),
+        ).fetchone()
+        return [self._event_from_row(row) for row in (found, following) if row]
 
     @_synchronized
     def list_events_by_message_count(

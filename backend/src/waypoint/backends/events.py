@@ -3,9 +3,6 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from waypoint.events import NOT_DELIVERED_KEY as NOT_DELIVERED_KEY
-from waypoint.events import USER_SHELL_REFUSED_KEY as USER_SHELL_REFUSED_KEY
-from waypoint.events import USER_SHELL_UNSEEN_KEY as USER_SHELL_UNSEEN_KEY
 from waypoint.schemas import EventKind, SessionStatus
 
 

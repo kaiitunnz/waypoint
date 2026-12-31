@@ -67,6 +67,22 @@ def _plugin(backend: str) -> BackendPlugin:
     return build_default_registry().get(backend)
 
 
+def _remote_fork(tmp_path: Path) -> tuple[SessionRecord, Any]:
+    """A session on the launch target, and a runtime that forks it."""
+    session = _session("claude_code").model_copy(
+        update={
+            "launch_target_id": "remote-1",
+            "launch_env": {"CLAUDE_CONFIG_DIR": str(tmp_path / "config")},
+            "transport_state": {"thread_id": TID},
+        }
+    )
+    runtime = SimpleNamespace(
+        registry=build_default_registry(),
+        _find_launch_target=lambda _: _launch_target(),
+    )
+    return session, runtime
+
+
 def _session(backend: str) -> SessionRecord:
     now = datetime.now(UTC)
     return SessionRecord(
@@ -628,24 +644,11 @@ def test_remote_script_ops_expand_tilde_against_the_running_host() -> None:
 # ── cutting a fork's copy ─────────────────────────────────────────────
 
 
-def test_remote_copy_prefix_writes_the_first_bytes_and_remove_takes_them(
-    tmp_path: Path, fake_remote: _FakeRemote
-) -> None:
-    source, copy = tmp_path / "source.jsonl", tmp_path / "copy.jsonl"
-    source.write_bytes(b"one\ntwo\n")
-    fs = RemoteTranscriptFilesystem(_launch_target())
-
-    fs.copy_prefix(str(source), str(copy), 4)
-
-    assert copy.read_bytes() == b"one\n"
-    assert source.read_bytes() == b"one\ntwo\n"
-    fs.remove(str(copy))
-    assert not copy.exists()
-
-
 def test_remote_copy_range_rechains_on_the_host_and_names_a_new_format(
-    tmp_path: Path, fake_remote: _FakeRemote
+    tmp_path: Path, fake_remote: _FakeRemote, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # Lines are longer than a read, so they are joined across them.
+    monkeypatch.setattr(remote_mod, "_LINES_CHUNK_BYTES", 8)
     source, copy = tmp_path / "source.jsonl", tmp_path / "copy.jsonl"
     before = b'{"type":"user","uuid":"a","parentUuid":null}\n'
     source.write_bytes(before + b'{"type":"user","uuid":"b","parentUuid":"a"}\n')
@@ -699,6 +702,8 @@ def test_remote_compacted_message_reads_back_from_the_rollouts_end(
     fs = RemoteTranscriptFilesystem(_launch_target())
 
     assert fs.compacted_message(str(rollout)) == "second"
+    first = len(json.dumps(records[0])) + 1
+    assert fs.compacted_message(str(rollout), first) == "first"
     # A record split across chunks is read whole.
     assert script_mod.compacted_message(str(rollout), chunk_bytes=8) == "second"
     rollout.write_text('{"type":"response_item"}\n')
@@ -720,19 +725,11 @@ async def test_a_claude_fork_over_ssh_copies_beside_the_source_on_the_host(
     ]
     source = project / f"{TID}.jsonl"
     source.write_bytes(b"".join(records))
-    session = _session("claude_code").model_copy(
-        update={"launch_target_id": "remote-1"}
-    )
-    runtime: Any = SimpleNamespace(_find_launch_target=lambda _: _launch_target())
+    session, runtime = _remote_fork(tmp_path)
 
     async def copy(thread_id: str, cut: forking.ClaudeCut) -> bytes:
         made = await forking.write_cut(
-            runtime,
-            session,
-            _plugin("claude_code"),
-            str(tmp_path / "config"),
-            thread_id,
-            cut,
+            runtime, session, _plugin("claude_code"), thread_id, cut
         )
         assert made.path == str(project / f"{thread_id}.jsonl")
         data = Path(made.path).read_bytes()
@@ -757,19 +754,17 @@ async def test_a_claude_fork_over_ssh_copies_beside_the_source_on_the_host(
     assert await copy("whole", forking.ClaudeCut(None)) == b"".join(records)
 
 
-def test_a_terminal_forks_whole_copy_over_ssh_ends_at_a_line(
+async def test_a_terminal_forks_whole_copy_over_ssh_ends_at_a_line(
     tmp_path: Path, fake_remote: _FakeRemote
 ) -> None:
     project = tmp_path / "config" / "projects" / "-repo-app"
     project.mkdir(parents=True)
     record = b'{"type":"user","uuid":"a","parentUuid":null}\n'
     (project / f"{TID}.jsonl").write_bytes(record + b'{"type":"assistant","uu')
-    session = _session("claude_code").model_copy(
-        update={"launch_target_id": "remote-1"}
-    )
+    session, runtime = _remote_fork(tmp_path)
 
-    copy = ClaudeTtyPlugin()._copy_transcript(
-        session, TID, "new-thread", str(tmp_path / "config"), _launch_target()
+    copy = await forking.copy_for_fork(
+        runtime, session, ClaudeTtyPlugin(), "new-thread", None
     )
 
     assert copy is not None and copy.path == str(project / "new-thread.jsonl")

@@ -32,7 +32,7 @@ def resolve_compaction(
     runtime: "SessionRuntime", session: SessionRecord
 ) -> Compaction | None:
     """The session's compaction, or ``None`` when its agent or its transport
-    cannot be compacted by a watch."""
+    cannot be compacted on command."""
     try:
         agent = runtime.registry.get(session.backend)
         transport = runtime.transport_for(session).compaction

@@ -35,11 +35,6 @@
       "terminal_resizable": false,
       "supports_shell_commands": false,
       "supports_switch_back_in_place": false,
-      "fork_keeps": [
-        "through",
-        "from",
-        "compaction"
-      ],
       "supports_thread_discovery": true,
       "supports_thread_import": true,
       "supports_thread_import_model": true,
@@ -302,11 +297,6 @@
       "terminal_resizable": false,
       "supports_shell_commands": false,
       "supports_switch_back_in_place": false,
-      "fork_keeps": [
-        "through",
-        "from",
-        "compaction"
-      ],
       "is_fallback_for_managed_launch": false
     }
   },
@@ -344,11 +334,6 @@
       "terminal_resizable": false,
       "supports_shell_commands": true,
       "supports_switch_back_in_place": true,
-      "fork_keeps": [
-        "through",
-        "from",
-        "compaction"
-      ],
       "supports_thread_discovery": true,
       "supports_thread_import": true,
       "supports_thread_import_model": true,
@@ -611,11 +596,6 @@
       "terminal_resizable": false,
       "supports_shell_commands": true,
       "supports_switch_back_in_place": true,
-      "fork_keeps": [
-        "through",
-        "from",
-        "compaction"
-      ],
       "is_fallback_for_managed_launch": false
     }
   },
@@ -654,11 +634,6 @@
       "terminal_resizable": false,
       "supports_shell_commands": true,
       "supports_switch_back_in_place": false,
-      "fork_keeps": [
-        "through",
-        "from",
-        "compaction"
-      ],
       "supports_thread_discovery": true,
       "supports_thread_import": true,
       "supports_thread_import_model": false,
@@ -827,11 +802,6 @@
       "terminal_resizable": false,
       "supports_shell_commands": true,
       "supports_switch_back_in_place": false,
-      "fork_keeps": [
-        "through",
-        "from",
-        "compaction"
-      ],
       "is_fallback_for_managed_launch": false
     }
   },
@@ -870,11 +840,6 @@
       "terminal_resizable": false,
       "supports_shell_commands": true,
       "supports_switch_back_in_place": false,
-      "fork_keeps": [
-        "through",
-        "from",
-        "compaction"
-      ],
       "supports_thread_discovery": true,
       "supports_thread_import": true,
       "supports_thread_import_model": false,
@@ -1055,11 +1020,6 @@
       "terminal_resizable": false,
       "supports_shell_commands": true,
       "supports_switch_back_in_place": false,
-      "fork_keeps": [
-        "through",
-        "from",
-        "compaction"
-      ],
       "is_fallback_for_managed_launch": false
     }
   },
@@ -1097,7 +1057,6 @@
       "terminal_resizable": true,
       "supports_shell_commands": false,
       "supports_switch_back_in_place": false,
-      "fork_keeps": [],
       "supports_thread_discovery": false,
       "supports_thread_import": false,
       "supports_thread_import_model": false,
@@ -1178,7 +1137,6 @@
       "terminal_resizable": true,
       "supports_shell_commands": false,
       "supports_switch_back_in_place": false,
-      "fork_keeps": [],
       "is_fallback_for_managed_launch": true
     }
   }

@@ -401,43 +401,21 @@ class CodexAppServerAdapter:
         state.model = model or getattr(resumed, "model", None)
         self._start_notification_pump(state)
 
-    async def start_thread_with_items(
-        self,
-        session_id: str,
-        cwd: str,
-        items: Sequence[dict[str, Any]],
-        client_factory_override: ClientFactory | None = None,
-        model: str | None = None,
-        effort: str | None = None,
-        custom_args: list[str] | None = None,
-        config_overrides: list[str] | None = None,
-        launch_env: dict[str, str] | None = None,
-    ) -> str:
-        """Start a thread whose history is ``items``. It is archived if they are
-        not taken."""
-        thread_id = await self.start_session(
-            session_id,
-            cwd,
-            client_factory_override=client_factory_override,
-            model=model,
-            effort=effort,
-            custom_args=custom_args,
-            config_overrides=config_overrides,
-            launch_env=launch_env,
-        )
+    async def inject_items(
+        self, session_id: str, items: Sequence[dict[str, Any]]
+    ) -> None:
+        """Give the session's new thread ``items`` as its history, discarding the
+        session if they are not taken."""
         state = self._require_session(session_id)
         try:
             await self._call_client(
-                state, _inject_items, state.client, thread_id, list(items)
+                state, _inject_items, state.client, state.thread_id, list(items)
             )
         except BaseException as exc:
-            with suppress(Exception):
-                await self.archive_thread(session_id)
-            await self.terminate_session(session_id)
+            await self.discard_session(session_id)
             if isinstance(exc, Exception):
                 raise CodexItemsRefusedError(str(exc)) from exc
             raise
-        return thread_id
 
     async def fork_session(
         self,
@@ -473,31 +451,29 @@ class CodexAppServerAdapter:
             model=model,
             effort=effort,
         )
-        if last_turn_id:
-            await self._require_cut(state, forked.thread.id, last_turn_id)
         state.thread_id = forked.thread.id
         state.model = model or getattr(forked, "model", None)
+        if last_turn_id:
+            await self._require_cut(state, last_turn_id)
         self._start_notification_pump(state)
         return state.thread_id
 
-    async def _require_cut(
-        self, state: CodexSessionState, thread_id: str, last_turn_id: str
-    ) -> None:
-        """Fail, and archive the fork, unless it ends at ``last_turn_id``: an app
+    async def _require_cut(self, state: CodexSessionState, last_turn_id: str) -> None:
+        """Fail, and discard the fork, unless it ends at ``last_turn_id``: an app
         server that does not know the parameter forks the whole thread."""
-        if await self._open_thread(state, _newest_turn_id, state.client, thread_id) == (
-            last_turn_id
-        ):
-            return
-        with suppress(Exception):
-            await self._call_client(state, state.client.thread_archive, thread_id)
-        await self.terminate_session(state.session_id)
-        raise RuntimeError("Codex forked more of the conversation than was asked")
+        newest = await self._open_thread(
+            state, _newest_turn_id, state.client, state.thread_id
+        )
+        if newest != last_turn_id:
+            await self.discard_session(state.session_id)
+            raise RuntimeError("Codex forked more of the conversation than was asked")
 
-    async def archive_thread(self, session_id: str) -> None:
-        """Archive the thread ``session_id`` runs, as a failed fork's."""
+    async def discard_session(self, session_id: str) -> None:
+        """Archive the session's thread and end the session."""
         state = self._require_session(session_id)
-        await self._call_client(state, state.client.thread_archive, state.thread_id)
+        with suppress(Exception):
+            await self._call_client(state, state.client.thread_archive, state.thread_id)
+        await self.terminate_session(session_id)
 
     async def register_rate_limit_probe(
         self,

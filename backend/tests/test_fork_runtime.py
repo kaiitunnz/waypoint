@@ -5,6 +5,7 @@ import asyncio
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 
 import httpx
@@ -28,10 +29,12 @@ from waypoint.backends.claude_tty.byte_source import transcript_path
 from waypoint.backends.codex.forking import CodexCut, CodexStart
 from waypoint.backends.codex.plugin import CodexPlugin
 from waypoint.events import (
+    FORK_COMPACTED_AT_KEY,
     FORK_FAILED_METHOD,
     FORK_ORIGIN_METHOD,
     FORK_SUMMARY_COMING_KEY,
     FORK_SUMMARY_METHOD,
+    NOT_DELIVERED_KEY,
 )
 from waypoint.runtime import SessionRuntime
 from waypoint.schemas import (
@@ -40,6 +43,7 @@ from waypoint.schemas import (
     ForkCompactionOption,
     ForkFromSummary,
     ForkMessagesOption,
+    ForkOptions,
     ForkSummaryOption,
     HeldMessageOrigin,
     SessionForkRequest,
@@ -64,14 +68,15 @@ class _Adapter(FakeCodexRuntimeAdapter):
         self.forks.append(kwargs)
         return "thread-forked"
 
-    async def start_thread_with_items(
-        self, session_id: str, cwd: str, items: Any, **kwargs: Any
-    ) -> str:
-        self.seeded.append(items)
+    async def start_session(self, session_id: str, cwd: str, **kwargs: Any) -> str:
         return "thread-seeded"
 
-    async def archive_thread(self, session_id: str) -> None:
+    async def inject_items(self, session_id: str, items: Any) -> None:
+        self.seeded.append(items)
+
+    async def discard_session(self, session_id: str) -> None:
         self.archived.append(session_id)
+        await self.terminate_session(session_id)
 
     def begin_compaction(self, session_id: str) -> None:
         if self.busy:
@@ -218,6 +223,7 @@ async def test_a_compaction_fork_shows_its_summary_above_what_was_kept(
     await _agent(runtime, EventKind.AGENT_OUTPUT, "one", item_id="i1")
     kept = await _agent(runtime, EventKind.AGENT_OUTPUT, "tail", item_id="i2")
     await _say(runtime, "after")
+    compacted_at = datetime(2026, 1, 1, tzinfo=UTC)
     _plan_fork(
         _codex_plugin(runtime),
         monkeypatch,
@@ -226,6 +232,7 @@ async def test_a_compaction_fork_shows_its_summary_above_what_was_kept(
             sequences=frozenset({kept}),
             cut=CodexCut("turn-2"),
             summary="The summary.",
+            compacted_at=compacted_at,
         ),
     )
 
@@ -238,6 +245,7 @@ async def test_a_compaction_fork_shows_its_summary_above_what_was_kept(
         FORK_ORIGIN_METHOD,
         FORK_SUMMARY_METHOD,
     ]
+    assert events[0].metadata[FORK_COMPACTED_AT_KEY] == compacted_at.isoformat()
     assert events[1].text == "The summary."
     assert [e.text for e in events[2:]] == ["tail"]
     # The two notes take the places below what was kept.
@@ -362,8 +370,8 @@ def _summary_reads(
     earlier: str | None = None,
     late: int = 0,
 ) -> None:
-    """The conversation holds ``earlier``'s compaction until the new one is written,
-    ``late`` reads after its note."""
+    """Reads give ``earlier`` until the new summary is written, ``late`` reads
+    after the compaction's note."""
     stale = [earlier] * (1 + late)
 
     async def read(*args: Any) -> str | None:
@@ -481,6 +489,45 @@ async def test_a_rest_before_the_compaction_starts_does_not_end_the_wait(
     await _until(lambda: len(_noted(runtime, forked, method)) == 1)
 
 
+@pytest.mark.parametrize(
+    ("note", "status", "metadata", "why"),
+    [
+        (
+            "Message not delivered: a dialog opened first",
+            None,
+            {NOT_DELIVERED_KEY: 1},
+            ": a dialog opened first",
+        ),
+        ("Session terminated", SessionStatus.EXITED, {}, ": the session ended"),
+        (None, None, {}, ": it took too long"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_a_summary_that_cannot_come_says_why(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    note: str | None,
+    status: SessionStatus | None,
+    metadata: dict[str, Any],
+    why: str,
+) -> None:
+    if note is None:
+        monkeypatch.setattr(fork_summaries, "SUMMARY_DEADLINE_SECONDS", 0.2)
+    runtime, storage, adapter, _ = _setup(tmp_path)
+    forked = await _summarizing_fork(runtime, adapter)
+
+    if note is not None:
+        await runtime._record_system_event(
+            forked, note, status=status, metadata=metadata
+        )
+
+    await _until(lambda: _noted(runtime, forked, FORK_FAILED_METHOD) != [])
+    assert _noted(runtime, forked, FORK_FAILED_METHOD) == [
+        f"The summary could not be made{why}. This session knows the whole "
+        "conversation of “Session”."
+    ]
+
+
 @pytest.mark.asyncio
 async def test_a_stop_gives_up_the_summary(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -515,9 +562,13 @@ async def test_a_command_the_agent_refuses_leaves_the_fork_and_says_why(
 
 
 @pytest.mark.asyncio
-async def test_deleting_a_fork_stops_waiting_for_its_summary(tmp_path: Path) -> None:
+async def test_deleting_a_fork_stops_waiting_for_its_summary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     runtime, storage, adapter, source = _setup(tmp_path)
     forked = await _summarizing_fork(runtime, adapter)
+    # So that only the delete can end the wait, not the note of the session's exit.
+    monkeypatch.setattr(runtime.fork_summaries, "observe", lambda event: None)
 
     await runtime.delete(forked, force=True)
 
@@ -567,6 +618,9 @@ async def test_a_cancelled_request_does_not_stop_the_removal_of_a_failed_fork(
     request.cancel()
     with pytest.raises(asyncio.CancelledError):
         await request
+    await asyncio.sleep(0.1)
+    # The fork goes on without its request.
+    assert runtime._forks and len(storage.list_sessions()) == 2
     release.set()
 
     await _until(lambda: [s.id for s in storage.list_sessions()] == [source])
@@ -695,12 +749,12 @@ async def test_codex_offers_messages_from_where_its_thread_has_turns(
     monkeypatch.setattr(plugin, "_takes_a_cut", takes)
     session = runtime.get_session(source)
     assert (await plugin.fork_options(runtime, session)).messages == (
-        ForkMessagesOption(from_sequence=1, start=True)
+        ForkMessagesOption(from_sequence=1)
     )
 
     storage.set_conversation_from(source, 7)
     options = await plugin.fork_options(runtime, runtime.get_session(source))
-    assert options.messages == ForkMessagesOption(from_sequence=7, start=True)
+    assert options.messages == ForkMessagesOption(from_sequence=7)
 
 
 @pytest.mark.asyncio
@@ -759,18 +813,16 @@ async def test_a_point_the_transport_does_not_take_is_refused_and_makes_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, points: dict[str, Any]
 ) -> None:
     runtime, storage, adapter, source = _setup(tmp_path)
-    capabilities = runtime.registry.capabilities_for(runtime.get_session(source))
-    monkeypatch.setattr(
-        runtime.registry,
-        "capabilities_for",
-        lambda session: capabilities.model_copy(update={"fork_keeps": ()}),
-    )
+    # A transport that forks a whole conversation and no part of one.
+    whole_only = SimpleNamespace(capabilities=_codex_plugin(runtime).capabilities)
+    monkeypatch.setattr(runtime.registry, "plugin_for", lambda session: whole_only)
 
     with pytest.raises(HTTPException) as excinfo:
         await runtime.fork_session(source, SessionForkRequest(**points))
 
     assert excinfo.value.status_code == 409
-    assert "cannot fork part of its conversation that way" in excinfo.value.detail
+    assert "cannot fork part of its conversation" in excinfo.value.detail
+    assert await runtime.fork_options(source) == ForkOptions()
     assert [s.id for s in storage.list_sessions()] == [source]
     assert adapter.forks == []
 
@@ -912,7 +964,7 @@ async def test_claude_offers_the_compaction_its_transcript_shows(
         for r in transcript.records
         if r.get("subtype") == "compact_boundary"
     )
-    assert options.messages == ForkMessagesOption(from_sequence=1, start=True)
+    assert options.messages == ForkMessagesOption(from_sequence=1)
     assert options.compaction == ForkCompactionOption(
         at=datetime.fromisoformat(stamp), ends=True
     )

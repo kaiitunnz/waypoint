@@ -243,29 +243,32 @@ class ContextUsageRebasing(Protocol):
 class ForkPlan:
     """What a fork takes from its source when it does not take everything."""
 
-    # ``through`` keeps the conversation from its beginning, ``message`` from a
-    # message, ``compaction`` from its last compaction, ``summary`` a new summary;
-    # ``nothing`` takes none of the conversation, asked for or left by its end.
+    # Where the fork starts: ``through`` at the beginning, ``message`` at a
+    # message, ``compaction`` at the last compaction, ``summary`` from a new one;
+    # ``nothing`` keeps none of the conversation.
     kind: Literal["through", "message", "compaction", "summary", "nothing"]
     # The source events the fork's transcript copies, by sequence.
     sequences: frozenset[int] = frozenset()
     # The agent's own cut point, in the form its ``fork_session`` reads;
     # ``None`` forks the whole conversation.
     cut: Any = None
-    # For a start at a message and an end at one, the message that opened its turn.
+    # The message that opened the turn a fork starts at.
     from_message: str | None = None
+    # The message that opened the turn it ends with.
     through_message: str | None = None
+    # Whether an end was asked for, which the runtime fills in.
+    ends_early: bool = False
     # Whether it ends with the last compaction.
     to_compaction: bool = False
-    # For a cut at a compaction, its summary and when it ran.
+    # The summary of the compaction it starts at.
     summary: str | None = None
+    # When that compaction ran.
     compacted_at: datetime | None = None
 
 
 @runtime_checkable
 class ForkPoints(Protocol):
-    """A transport that can fork part of a conversation. Its capability
-    ``fork_keeps`` names what it can keep."""
+    """A transport that can fork part of a conversation."""
 
     async def fork_options(
         self, runtime: "SessionRuntime", session: SessionRecord
@@ -296,9 +299,9 @@ class ForkPoints(Protocol):
 
 @runtime_checkable
 class ContextCompaction(Protocol):
-    """An agent that compacts its own context on a command a context watch sends.
-    One implementation covers every transport the agent runs over; an agent
-    without it cannot be compacted by a watch."""
+    """An agent that compacts its own context on a command Waypoint sends, for a
+    context watch or a fork's new summary. One implementation covers every
+    transport the agent runs over."""
 
     # The message that starts a compaction.
     compact_command: str

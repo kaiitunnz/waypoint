@@ -366,7 +366,7 @@ async def test_a_thread_that_was_given_items_forks_without_losing_or_leaking_the
     assert (edit.kind, edit.cut) == ("through", CodexStart(({"given": True},)))
     assert edit.through_message is None
     assert sorted(edit.sequences) == [-1, 0]
-    # A thread that was given nothing is left with nothing: a clone.
+    # A thread that was given nothing is left with nothing.
     bare = await _plan(
         monkeypatch, _PLAIN_TURNS, None, ForkBefore(kind="before", sequence=1)
     )
@@ -607,3 +607,29 @@ async def test_the_history_of_a_fork_of_a_fork_is_followed_to_its_start(
         ("second", 9),
         ("third", None),
     ]
+
+
+def test_what_codex_wrote_about_its_thread_stays_behind() -> None:
+    context = {
+        "type": "message",
+        "role": "user",
+        "content": [{"type": "input_text", "text": "# AGENTS.md instructions"}],
+        "internal_chat_message_metadata_passthrough": {
+            "content_item_kinds": [
+                "agents_md.instructions",
+                "environments.environment_context",
+            ]
+        },
+    }
+    said = {
+        "type": "message",
+        "role": "user",
+        "content": [{"type": "input_text", "text": "hello"}],
+    }
+    lines = [
+        _record("event_msg", {"type": "task_started", "turn_id": "t"}),
+        _record("response_item", context),
+        _record("response_item", said),
+    ]
+
+    assert _said(forking.carried_items(lines, ["t"])) == ["user: hello"]

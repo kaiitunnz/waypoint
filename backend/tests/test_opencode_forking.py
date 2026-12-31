@@ -76,6 +76,15 @@ def test_a_cut_stops_before_the_next_turns_first_message() -> None:
     assert read.cut_after(2) == forking.OpenCodeCut(None)
 
 
+def test_a_copied_messages_items_take_its_new_id() -> None:
+    renamed = {"msg_old": "msg_new"}
+
+    assert [
+        forking.renamed_item_id(renamed, item_id)
+        for item_id in ("msg_old:part", "msg_old", "other")
+    ] == ["msg_new:part", "msg_new", None]
+
+
 def test_a_picture_with_no_words_was_still_said() -> None:
     read = forking.read_turns(
         [
@@ -257,14 +266,14 @@ async def test_opencode_offers_every_message_and_the_compaction_its_events_show(
         (EventKind.SYSTEM_NOTE, "Session compacted", {}),
     )
     runtime: Any = SimpleNamespace(
-        storage=SimpleNamespace(list_events=lambda session_id: events)
+        storage=SimpleNamespace(compaction_trace=lambda session_id, note: events)
     )
     session: Any = SimpleNamespace(id="s")
     plugin = OpenCodePlugin()
 
     options = await plugin.fork_options(runtime, session)
 
-    assert options.messages == ForkMessagesOption(from_sequence=1, start=True)
+    assert options.messages == ForkMessagesOption(from_sequence=1)
     assert options.compaction == ForkCompactionOption(at=events[1].ts, ends=True)
 
     events += _events((EventKind.AGENT_OUTPUT, "went on", {}))

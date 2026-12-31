@@ -18,6 +18,7 @@ import pytest
 from fastapi import HTTPException
 
 from waypoint.backends.base import ForkPlan
+from waypoint.backends.bootstrap import build_default_registry
 from waypoint.backends.claude_code.forking import ClaudeCut
 from waypoint.backends.claude_code.model_fallback import (
     ModelSwitch,
@@ -708,6 +709,7 @@ def _launch_runtime() -> tuple[MagicMock, dict[str, SessionRecord]]:
     """A runtime that records whatever SessionRecord the plugin persists."""
     target = MagicMock(session="s-1", window="0", pane="%0", pane_pid=99)
     runtime = MagicMock()
+    runtime.registry = build_default_registry()
     runtime.tmux.start_managed_session = AsyncMock(return_value=target)
     runtime.tmux.pipe_output = AsyncMock()
     runtime.tmux.resize_window = AsyncMock()

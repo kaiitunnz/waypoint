@@ -1279,6 +1279,15 @@ async def test_fork_writes_the_sources_rules() -> None:
     assert fake.calls("PATCH", "/api/session/ses_root_fork") == [{"permissions": ASK}]
 
 
+@pytest.mark.asyncio
+async def test_fork_stops_before_the_message_it_is_given() -> None:
+    fake = _fake()
+    async with driving(fake) as (adapter, _emitted):
+        await adapter.fork_session("local2", "ses_root", ASK, before="msg_cut")
+
+    assert fake.calls("POST", "/api/session/ses_root/fork") == [{"before": "msg_cut"}]
+
+
 # ── Server lifecycle ────────────────────────────────────────────────────
 
 

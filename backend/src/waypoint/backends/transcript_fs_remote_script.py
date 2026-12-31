@@ -669,7 +669,7 @@ def copy_prefix(src, dst, length):
 
 
 # The records of a Claude transcript that ``parentUuid`` chains together.
-_CHAIN_TYPES = ("user", "assistant", "system", "attachment")
+CHAIN_TYPES = ("user", "assistant", "system", "attachment")
 _THINKING = ("thinking", "redacted_thinking")
 
 
@@ -713,7 +713,7 @@ def _rechained(lines):
             record = json.loads(line)
         except ValueError:
             raise TranscriptFormatError("a record is not JSON") from None
-        if not isinstance(record, dict) or record.get("type") not in _CHAIN_TYPES:
+        if not isinstance(record, dict) or record.get("type") not in CHAIN_TYPES:
             out.append(line)
             continue
         if "uuid" not in record:

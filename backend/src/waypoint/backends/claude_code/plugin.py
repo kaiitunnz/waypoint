@@ -120,7 +120,7 @@ from waypoint.backends.plugin_config import (
     PluginLaunchTargetConfig,
 )
 from waypoint.backends.tmux.plugin import TmuxPlugin
-from waypoint.backends.transcripts import TranscriptUnavailableError
+from waypoint.fork_points import CompactionCommand
 from waypoint.git_meta import GitMeta
 from waypoint.launch_targets import SshLaunchTargetConfig
 from waypoint.offload import run_read
@@ -333,7 +333,6 @@ class ClaudeCodePlugin(DefaultLaunchContract):
         supports_thread_import_model=True,
         supports_thread_delete=True,
         supports_fork=True,
-        fork_keeps=("through", "from", "compaction"),
         supports_slash_compact=False,
         supports_approval_note=True,
         supports_attachments=True,
@@ -1253,28 +1252,15 @@ class ClaudeCodePlugin(DefaultLaunchContract):
             )
 
         new_claude_session_id = self.generate_session_id()
-        cut_copy: forking.TranscriptFile | None = None
-        # A native fork writes its transcript with its first turn, and until then
-        # could not be forked at a message, so the whole conversation is copied too.
-        cut = None if plan is None else plan.cut
-        try:
-            cut_copy = await forking.write_cut(
-                runtime,
-                session,
-                self,
-                config_dir_for(self.capabilities, session.launch_env),
-                new_claude_session_id,
-                cut or forking.ClaudeCut(None),
-            )
-        except HTTPException:
-            # A cut has no other way to be made, so a failure ends the fork.
-            if cut is not None:
-                raise
-            log.warning(
-                "cannot copy the transcript to fork; falling back to a native fork",
-                extra={"session_id": session.id, "claude_session_id": thread_id},
-                exc_info=True,
-            )
+        # A whole fork is copied too: a native one writes its transcript with its
+        # first turn, and until then cannot be forked at a message.
+        cut_copy = await forking.copy_for_fork(
+            runtime,
+            session,
+            self,
+            new_claude_session_id,
+            None if plan is None else plan.cut,
+        )
         try:
             try:
                 process_env = runtime._agent_process_env(
@@ -1364,25 +1350,14 @@ class ClaudeCodePlugin(DefaultLaunchContract):
         except BaseException:
             await self.adapter.terminate_session(new_session_id)
             if cut_copy is not None:
-                try:
-                    await asyncio.to_thread(cut_copy.remove)
-                except (OSError, TranscriptUnavailableError):
-                    log.warning(
-                        "cannot remove the transcript copy of a failed fork",
-                        extra={"session_id": new_session_id},
-                    )
+                await cut_copy.discard(new_session_id)
             raise
         return runtime.get_session(new_session_id)
 
     async def fork_options(
         self, runtime: "SessionRuntime", session: SessionRecord
     ) -> ForkOptions:
-        return await forking.fork_options(
-            runtime,
-            session,
-            self,
-            config_dir_for(self.capabilities, session.launch_env),
-        )
+        return await forking.fork_options(runtime, session, self)
 
     async def plan_fork(
         self,
@@ -1397,18 +1372,13 @@ class ClaudeCodePlugin(DefaultLaunchContract):
             start,
             end,
             self,
-            config_dir_for(self.capabilities, session.launch_env),
+            CompactionCommand(self.compact_command, self.compaction_note),
         )
 
     async def compaction_summary(
         self, runtime: "SessionRuntime", session: SessionRecord
     ) -> str | None:
-        return await forking.compaction_summary(
-            runtime,
-            session,
-            self,
-            config_dir_for(self.capabilities, session.launch_env),
-        )
+        return await forking.compaction_summary(runtime, session, self)
 
     async def restore_session(
         self, runtime: "SessionRuntime", session: SessionRecord

@@ -18,6 +18,7 @@ from test_held import (
     make_session,
     settle,
 )
+from waypoint.events import NOT_DELIVERED_KEY
 from waypoint.held import UnsentMessageKeptError
 from waypoint.runtime import WAKE_INPUT_TEXT, SessionRuntime
 from waypoint.schemas import (
@@ -143,6 +144,12 @@ async def test_the_api_returns_the_failure_and_the_transcript_says_so(
     assert response.status_code == 409
     assert response.json()["detail"] == NOT_SUBMITTED
     assert _notes(runtime) == [f"Message not delivered: {NOT_SUBMITTED}"]
+    message, note = [
+        event
+        for event in runtime.storage.list_events("s1")
+        if event.kind in (EventKind.USER_INPUT, EventKind.SYSTEM_NOTE)
+    ]
+    assert note.metadata[NOT_DELIVERED_KEY] == message.sequence
     assert runtime.get_session("s1").status is SessionStatus.IDLE
     assert runtime.storage.list_held_messages("s1") == []
 

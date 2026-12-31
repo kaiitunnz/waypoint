@@ -23,6 +23,7 @@ from waypoint.backends.transcript_fs_remote_script import (
     copy_range,
     last_compaction,
 )
+from waypoint.fork_points import CompactionCommand
 from waypoint.schemas import (
     EventKind,
     EventRecord,
@@ -161,7 +162,7 @@ def test_a_turn_holds_its_calls_and_results_and_ends_at_its_last_record() -> Non
     assert {"m1", "m2", "t1", "t2"} <= scanned.turns[0].keys
     assert "m3" not in scanned.turns[0].keys
     kept = transcript.through(scanned.ends[0])
-    # The cut ends at the turn's last chain record, before anything after it.
+    # The cut ends at the turn's last chain record.
     assert kept[-1]["subtype"] == "turn_duration"
     assert [r["type"] for r in kept].count("assistant") == 2
     assert scanned.ends[1] == len(b"".join(transcript.lines()))
@@ -361,7 +362,10 @@ def _planner(
         id="s", status=SessionStatus.IDLE, awaiting_answer=False
     )
     plugin: Any = None
-    return lambda start, end: forking._plan(runtime, session, start, end, plugin, None)
+    command = CompactionCommand("/compact", "Context compacted")
+    return lambda start, end: forking._plan(
+        runtime, session, start, end, plugin, command
+    )
 
 
 def _compacted() -> tuple[Transcript, list[EventRecord]]:
@@ -503,9 +507,9 @@ def test_a_copy_from_a_later_turn_is_a_conversation_of_its_own(
         turn.prompts for turn in source.turns[first:]
     ]
     calls = [block for block in _blocks(copied) if block == "tool_use"]
-    assert len(calls) == len(
-        [block for block in _blocks(_records(_FIXTURE)[0:]) if block == "tool_use"]
-    ) - sum(len(source.turns[i].keys & _tool_ids()) for i in range(first))
+    every = [block for block in _blocks(_records(_FIXTURE)) if block == "tool_use"]
+    left_out = sum(len(source.turns[i].keys & _tool_ids()) for i in range(first))
+    assert len(calls) == len(every) - left_out
 
 
 def _tool_ids() -> set[str]:
@@ -585,7 +589,6 @@ def test_a_start_at_a_message_copies_from_its_turn(
     for sequence, end, why in (
         (1, None, "already summarizes"),
         (7, ForkThrough(kind="through", sequence=1), "would end before"),
-        (3, _AT, "cannot end at the compaction"),
     ):
         with pytest.raises(HTTPException) as excinfo:
             plan(at(sequence), end)

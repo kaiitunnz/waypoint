@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import ANY, AsyncMock, MagicMock
 
 import pytest
 from fastapi import HTTPException
@@ -12,7 +12,7 @@ from waypoint.attachments import ResolvedAttachment
 from waypoint.backends.base import ForkPlan, ShellOutputUnavailable
 from waypoint.backends.opencode.adapter import OpenCodeError
 from waypoint.backends.opencode.catalog import Model
-from waypoint.backends.opencode.forking import OpenCodeStart
+from waypoint.backends.opencode.forking import OpenCodeCut, OpenCodeStart
 from waypoint.backends.opencode.plugin import (
     OPENCODE_SLASH_COMMANDS,
     OpenCodePlugin,
@@ -1025,7 +1025,9 @@ async def test_fork_writes_the_modes_rules_and_keeps_plan_state(
     )
 
     runtime.clone_transcript.assert_awaited_once_with(session.id, "forked", None)
-    adapter.fork_session.assert_awaited_once_with("forked", "ses_parent", ASK)
+    adapter.fork_session.assert_awaited_once_with(
+        "forked", "ses_parent", ASK, before=None
+    )
     adapter.set_pre_plan_mode.assert_called_once_with("forked", "allow")
     assert forked.transport_state == {
         "opencode_session_id": "ses_forked",
@@ -1037,6 +1039,40 @@ async def test_fork_writes_the_modes_rules_and_keeps_plan_state(
     assert forked.launch_env == {"SECRET_TOKEN": "sk-oc"}
     assert build.await_args is not None
     assert build.await_args.kwargs["launch_env"] == {"SECRET_TOKEN": "sk-oc"}
+
+
+@pytest.mark.asyncio
+async def test_a_fork_cut_at_a_message_stops_there_and_takes_the_new_ids(
+    tmp_path: Path,
+) -> None:
+    plugin = OpenCodePlugin()
+    session = _session(transport_state={"opencode_session_id": "ses_parent"})
+    source = [{"id": "msg_old", "type": "user"}, {"id": "msg_cut", "type": "user"}]
+    copied = [{"id": "msg_new", "type": "user"}]
+    adapter = MagicMock(
+        fork_session=AsyncMock(return_value="ses_forked"),
+        agent_rules=AsyncMock(return_value=PLAN),
+        get_session_messages=AsyncMock(side_effect=[source, copied]),
+    )
+    cast(Any, plugin)._get_or_create_adapter = AsyncMock(return_value=adapter)
+    runtime = _runtime(session)
+    runtime.storage.rename_item_ids = MagicMock()
+
+    await plugin.fork_session(
+        runtime,
+        session,
+        new_session_id="forked",
+        title="Forked",
+        raw_log=tmp_path / "raw.log",
+        structured_log=tmp_path / "events.jsonl",
+        plan=ForkPlan(kind="through", cut=OpenCodeCut("msg_cut")),
+    )
+
+    adapter.fork_session.assert_awaited_once_with(
+        "forked", "ses_parent", ANY, before="msg_cut"
+    )
+    (session_id, rename), _ = runtime.storage.rename_item_ids.call_args
+    assert (session_id, rename("msg_old:part")) == ("forked", "msg_new:part")
 
 
 @pytest.mark.asyncio
@@ -1100,9 +1136,8 @@ async def test_a_fork_from_a_later_message_imports_it_under_its_new_ids(
 
     adapter.import_session.assert_awaited_once_with("forked", start.payload, ASK)
     adapter.fork_session.assert_not_called()
-    runtime.storage.rename_item_ids.assert_called_once_with(
-        "forked", {"msg_old": "msg_new"}
-    )
+    (session_id, rename), _ = runtime.storage.rename_item_ids.call_args
+    assert (session_id, rename("msg_old:part")) == ("forked", "msg_new:part")
     assert forked.transport_state == {"opencode_session_id": "ses_imported"}
 
 

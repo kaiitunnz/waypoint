@@ -3220,7 +3220,8 @@ async def test_a_thread_can_start_with_items() -> None:
     adapter = _adapter_for(client)
     item = {"type": "message", "role": "user", "content": []}
 
-    thread_id = await adapter.start_thread_with_items("sess", "/tmp/work", [item])
+    thread_id = await adapter.start_session("sess", "/tmp/work")
+    await adapter.inject_items("sess", [item])
 
     assert thread_id == "thread-1"
     assert (
@@ -3235,8 +3236,10 @@ async def test_a_thread_whose_items_are_refused_is_archived() -> None:
     client = _SeededClient(refuses=True)
     adapter = _adapter_for(client)
 
+    await adapter.start_session("sess", "/tmp/work")
+
     with pytest.raises(CodexItemsRefusedError, match="invalid item"):
-        await adapter.start_thread_with_items("sess", "/tmp/work", [{}])
+        await adapter.inject_items("sess", [{}])
 
     assert ("thread_archive", ("thread-1",)) in client.calls
     assert client.closed

@@ -1,17 +1,18 @@
-"""Forking part of a Claude conversation, for both of Claude's interfaces.
+"""Forking a Claude conversation, for both of Claude's interfaces.
 
-A cut is a copy of the transcript's first bytes, beside it under a new thread id,
-which either interface then resumes.
+A cut is a copy of part of the transcript, beside it under a new thread id, which
+either interface then resumes.
 """
 
 import asyncio
+import logging
 import posixpath
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from waypoint.backends.base import BackendPlugin, ForkPlan
+from waypoint.backends.base import BackendPlugin, ForkPlan, config_dir_for
 from waypoint.backends.claude_code.session_folder import launch_folder
 from waypoint.backends.claude_code.transcript_turns import (
     ClaudeTranscript,
@@ -21,7 +22,10 @@ from waypoint.backends.claude_code.transcript_turns import (
 
 # The module, not its names: it imports this package, so either can be imported first.
 from waypoint.backends.claude_tty import byte_source
-from waypoint.backends.transcript_fs_remote import RemoteTranscriptFilesystem
+from waypoint.backends.transcript_fs_remote import (
+    RemoteTranscriptFilesystem,
+    transcript_lines,
+)
 from waypoint.backends.transcript_fs_remote_script import (
     TranscriptFormatError,
     copy_prefix,
@@ -31,7 +35,6 @@ from waypoint.backends.transcript_fs_remote_script import (
 from waypoint.backends.transcripts import TranscriptUnavailableError
 from waypoint.fork_points import (
     CompactionCommand,
-    CompactionPoint,
     event_keys,
     map_events,
     plan_turns,
@@ -55,7 +58,7 @@ from waypoint.schemas import (
 if TYPE_CHECKING:
     from waypoint.runtime import SessionRuntime
 
-_COMPACTION = CompactionCommand("/compact", "Context compacted")
+log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -75,11 +78,7 @@ class TranscriptFile:
     launch_target: SshLaunchTargetConfig | None
 
     def lines(self) -> Iterator[bytes]:
-        if self.launch_target is None:
-            with Path(self.path).open("rb") as handle:
-                yield from handle
-            return
-        yield from RemoteTranscriptFilesystem(self.launch_target).lines(self.path)
+        return transcript_lines(self.path, self.launch_target)
 
     def last_compaction(self) -> str | None:
         if self.launch_target is None:
@@ -110,17 +109,27 @@ class TranscriptFile:
         else:
             RemoteTranscriptFilesystem(self.launch_target).remove(self.path)
 
+    async def discard(self, session_id: str) -> None:
+        """Remove the copy made for the fork ``session_id``, which failed."""
+        try:
+            await asyncio.to_thread(self.remove)
+        except (OSError, TranscriptUnavailableError):
+            log.warning(
+                "cannot remove the transcript copy of a failed fork",
+                extra={"session_id": session_id},
+            )
+
 
 def locate_transcript(
-    runtime: "SessionRuntime",
-    session: SessionRecord,
-    plugin: BackendPlugin,
-    config_dir: str | None,
+    runtime: "SessionRuntime", session: SessionRecord, plugin: BackendPlugin
 ) -> TranscriptFile | None:
     """The transcript of the thread ``session`` runs. Blocking."""
     thread_id = session.transport_state.get("thread_id")
     if not isinstance(thread_id, str) or not thread_id:
         return None
+    config_dir = config_dir_for(
+        runtime.registry.capabilities_for(session), session.launch_env
+    )
     launch_target = (
         runtime._find_launch_target(session.launch_target_id)
         if session.launch_target_id
@@ -140,19 +149,12 @@ def locate_transcript(
 
 
 async def fork_options(
-    runtime: "SessionRuntime",
-    session: SessionRecord,
-    plugin: BackendPlugin,
-    config_dir: str | None,
+    runtime: "SessionRuntime", session: SessionRecord, plugin: BackendPlugin
 ) -> ForkOptions:
     from_sequence = runtime.storage.conversation_from(session.id) or 1
-    options = ForkOptions(
-        messages=ForkMessagesOption(from_sequence=from_sequence, start=True)
-    )
+    options = ForkOptions(messages=ForkMessagesOption(from_sequence=from_sequence))
     try:
-        stamp = await asyncio.to_thread(
-            _last_compaction, runtime, session, plugin, config_dir
-        )
+        stamp = await asyncio.to_thread(_last_compaction, runtime, session, plugin)
     except (OSError, TranscriptUnavailableError):
         return options
     if stamp is not None:
@@ -161,12 +163,9 @@ async def fork_options(
 
 
 def _last_compaction(
-    runtime: "SessionRuntime",
-    session: SessionRecord,
-    plugin: BackendPlugin,
-    config_dir: str | None,
+    runtime: "SessionRuntime", session: SessionRecord, plugin: BackendPlugin
 ) -> str | None:
-    transcript = locate_transcript(runtime, session, plugin, config_dir)
+    transcript = locate_transcript(runtime, session, plugin)
     return None if transcript is None else transcript.last_compaction()
 
 
@@ -185,11 +184,9 @@ async def plan_fork(
     start: ForkFromCompaction | ForkFromMessage | None,
     end: ForkEnd | None,
     plugin: BackendPlugin,
-    config_dir: str | None,
+    command: CompactionCommand,
 ) -> ForkPlan:
-    return await asyncio.to_thread(
-        _plan, runtime, session, start, end, plugin, config_dir
-    )
+    return await asyncio.to_thread(_plan, runtime, session, start, end, plugin, command)
 
 
 def _plan(
@@ -198,38 +195,26 @@ def _plan(
     start: ForkFromCompaction | ForkFromMessage | None,
     end: ForkEnd | None,
     plugin: BackendPlugin,
-    config_dir: str | None,
+    command: CompactionCommand,
 ) -> ForkPlan:
-    scanned = _scan(runtime, session, plugin, config_dir)
+    scanned = _scan(runtime, session, plugin)
     if scanned is None:
         raise refused("the conversation's transcript cannot be read")
     turn_map = map_events(
         runtime.storage.list_events(session.id),
         scanned.turns,
-        compaction=_COMPACTION,
+        compaction=command,
         matches=prompt_matches,
         keys_of=_claude_keys,
     )
     compaction = scanned.compactions[-1] if scanned.compactions else None
-    point = (
-        None
-        if compaction is None
-        else CompactionPoint(
-            compaction.turn,
-            compaction.kept,
-            compaction.kept_prompts,
-            compaction.after,
-        )
-    )
     turns = plan_turns(
         turn_map,
         start,
         end,
-        compaction=point,
+        compaction=compaction,
         compacted=[made.turn for made in scanned.compactions],
         running=turn_running(session),
-        keys_of=_claude_keys,
-        matches=prompt_matches,
         cuts_inside_turns=True,
     )
     plan = turns.plan
@@ -242,46 +227,58 @@ def _plan(
     elif turns.last is not None and turns.last >= 0:
         cut = ClaudeCut(scanned.ends[turns.last])
     if turns.first:
-        # From the byte after the turn before, to the end the fork has.
         cut = ClaudeCut(cut.end if cut else None, scanned.ends[turns.first - 1])
-    if plan.kind != "compaction":
-        return replace(plan, cut=cut)
-    assert compaction is not None
-    return replace(
-        plan, cut=cut, summary=compaction.summary, compacted_at=compaction.at
-    )
+    return replace(plan, cut=cut)
 
 
 def _scan(
-    runtime: "SessionRuntime",
-    session: SessionRecord,
-    plugin: BackendPlugin,
-    config_dir: str | None,
+    runtime: "SessionRuntime", session: SessionRecord, plugin: BackendPlugin
 ) -> ClaudeTranscript | None:
     try:
-        transcript = locate_transcript(runtime, session, plugin, config_dir)
+        transcript = locate_transcript(runtime, session, plugin)
         return None if transcript is None else scan_transcript(transcript.lines())
     except (OSError, TranscriptUnavailableError):
         return None
 
 
 async def compaction_summary(
-    runtime: "SessionRuntime",
-    session: SessionRecord,
-    plugin: BackendPlugin,
-    config_dir: str | None,
+    runtime: "SessionRuntime", session: SessionRecord, plugin: BackendPlugin
 ) -> str | None:
-    scanned = await asyncio.to_thread(_scan, runtime, session, plugin, config_dir)
+    scanned = await asyncio.to_thread(_scan, runtime, session, plugin)
     if scanned is None or not scanned.compactions:
         return None
     return scanned.compactions[-1].summary
+
+
+async def copy_for_fork(
+    runtime: "SessionRuntime",
+    session: SessionRecord,
+    plugin: BackendPlugin,
+    thread_id: str,
+    cut: ClaudeCut | None,
+) -> TranscriptFile | None:
+    """Write the transcript a fork resumes: a copy up to ``cut``, or a whole one
+    without it. A cut has no other way to be made, so its failure is raised; a
+    whole copy that fails gives ``None``, for the agent's own fork."""
+    try:
+        return await write_cut(
+            runtime, session, plugin, thread_id, cut or ClaudeCut(None)
+        )
+    except Exception:
+        if cut is not None:
+            raise
+        log.warning(
+            "cannot copy the transcript to fork; falling back to a native fork",
+            extra={"session_id": session.id},
+            exc_info=True,
+        )
+        return None
 
 
 async def write_cut(
     runtime: "SessionRuntime",
     session: SessionRecord,
     plugin: BackendPlugin,
-    config_dir: str | None,
     thread_id: str,
     cut: ClaudeCut,
 ) -> TranscriptFile:
@@ -289,7 +286,7 @@ async def write_cut(
     that was begun is removed if the call is cancelled."""
 
     def write() -> TranscriptFile:
-        transcript = locate_transcript(runtime, session, plugin, config_dir)
+        transcript = locate_transcript(runtime, session, plugin)
         if transcript is None:
             raise TranscriptUnavailableError("the conversation's transcript is gone")
         return transcript.copy_as(thread_id, cut)

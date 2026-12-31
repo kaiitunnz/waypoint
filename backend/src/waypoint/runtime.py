@@ -37,7 +37,7 @@ from typing import IO, Any, TextIO, cast
 
 from fastapi import HTTPException, status
 
-from waypoint import session_search
+from waypoint import fork_notes, session_search
 from waypoint.assistant_assets import ensure_assistant_assets
 from waypoint.assistant_boot import AssistantBoot
 from waypoint.asyncio_tasks import cancel_and_wait
@@ -73,12 +73,9 @@ from waypoint.backends.base import (
 from waypoint.backends.capabilities import BackendCapabilities
 from waypoint.backends.completions import static_slash_completions
 from waypoint.backends.events import (
-    NOT_DELIVERED_KEY,
-    USER_SHELL_REFUSED_KEY,
     USER_SHELL_SENDER_KEY,
     USER_SHELL_SENDER_TITLE_KEY,
     USER_SHELL_SENT_KEY,
-    USER_SHELL_UNSEEN_KEY,
     mark_important,
     posted_files_event,
 )
@@ -108,10 +105,10 @@ from waypoint.context_watch.capabilities import resolve_compaction
 from waypoint.context_watch.service import ContextWatchService
 from waypoint.credentials import Credentials
 from waypoint.events import (
-    FORK_COMPACTED_AT_KEY,
     FORK_ORIGIN_METHOD,
-    FORK_SUMMARY_COMING_KEY,
-    FORK_SUMMARY_METHOD,
+    NOT_DELIVERED_KEY,
+    USER_SHELL_REFUSED_KEY,
+    USER_SHELL_UNSEEN_KEY,
 )
 from waypoint.fork_points import refused
 from waypoint.fork_summaries import ForkSummaries
@@ -152,17 +149,12 @@ from waypoint.schemas import (
     EventKind,
     EventRecord,
     EventsPageResponse,
-    ForkAtCompaction,
-    ForkBefore,
     ForkEnd,
-    ForkFromCompaction,
-    ForkFromMessage,
     ForkFromNothing,
     ForkFromSummary,
     ForkOptions,
     ForkStart,
     ForkSummaryOption,
-    ForkThrough,
     HeldMessageOrigin,
     InboxAttachmentBlockInput,
     InboxAttachmentRef,
@@ -353,7 +345,6 @@ _NON_REPLY_ITEM_KINDS = frozenset({"reasoning", "progress"})
 
 
 def _attachment_ids(events: list[EventRecord]) -> set[str]:
-    """The ids of the attachments ``events`` list."""
     return {
         entry["id"]
         for event in events
@@ -368,30 +359,6 @@ def _write_structured_log(path: str, events: list[EventRecord]) -> None:
         handle.writelines(
             json.dumps(event.model_dump(mode="json")) + "\n" for event in events
         )
-
-
-def _fork_title(source: SessionRecord, overrides: SessionDeriveRequest) -> str:
-    """The title asked for, else the source's with the next fork number."""
-    if overrides.title is not None:
-        return overrides.title
-    title = source.title or source.id
-    if match := re.match(r"^(.+) \(fork #(\d+)\)$", title):
-        return f"{match.group(1)} (fork #{int(match.group(2)) + 1})"
-    return f"{title} (fork #1)"
-
-
-def _forked_from(source: SessionRecord) -> str:
-    """How a fork's origin note starts."""
-    return f"Forked from “{source.title or source.id}”"
-
-
-def _fork_end_words(plan: ForkPlan) -> str:
-    """Where a fork of part of a conversation ends, for its origin note."""
-    if plan.to_compaction:
-        return "up to its last compaction"
-    if plan.through_message:
-        return f"up to “{plan.through_message}”"
-    return "up to an earlier turn"
 
 
 def _assemble_agent_reply(events: list[EventRecord]) -> str:
@@ -3034,13 +3001,10 @@ class SessionRuntime:
         """What a fork of the session can keep besides everything and nothing."""
         session = self.require_drivable(session_id)
         plugin = self.registry.plugin_for(session)
-        if not plugin.capabilities.supports_fork:
+        if not plugin.capabilities.supports_fork or not isinstance(plugin, ForkPoints):
             return ForkOptions()
-        options = ForkOptions()
-        if isinstance(plugin, ForkPoints):
-            options = await plugin.fork_options(self, session)
-        compaction = resolve_compaction(self, session)
-        if compaction is not None and isinstance(plugin, ForkPoints):
+        options = await plugin.fork_options(self, session)
+        if (compaction := resolve_compaction(self, session)) is not None:
             options.summary = ForkSummaryOption(focus=compaction.takes_focus)
         return options
 
@@ -3100,7 +3064,7 @@ class SessionRuntime:
                     shutil.copy2(src, dst)
 
         base_title = session.title or session.id
-        new_title = _fork_title(session, overrides)
+        new_title = fork_notes.fork_title(session, overrides)
 
         try:
             new_session = await plugin.fork_session(
@@ -3122,13 +3086,11 @@ class SessionRuntime:
             raise
         if summary_command is not None:
             assert plan is not None
-            # A summary with no end leaves the agent the whole conversation.
-            ends_early = plan.cut is not None or plan.to_compaction
             await self.fork_summaries.begin(
                 new_session_id,
                 base_title,
                 summary_command,
-                _fork_end_words(plan) if ends_early else None,
+                fork_notes.end_words(plan),
             )
             new_session = self.get_session(new_session_id)
         new_session = self._launched_read(new_session)
@@ -3143,12 +3105,14 @@ class SessionRuntime:
         source's launch settings."""
         created = await self.clone_session_launch(
             source.id,
-            overrides.model_copy(update={"title": _fork_title(source, overrides)}),
+            overrides.model_copy(
+                update={"title": fork_notes.fork_title(source, overrides)}
+            ),
         )
         try:
             await self._record_system_event(
                 created.id,
-                _forked_from(source),
+                fork_notes.forked_from(source),
                 metadata=mark_important({"method": FORK_ORIGIN_METHOD}),
             )
         except BaseException:
@@ -3166,40 +3130,27 @@ class SessionRuntime:
         """What the fork keeps, and the compaction command that makes its summary."""
         if isinstance(start, ForkFromNothing):
             return ForkPlan(kind="nothing"), None
-        if not isinstance(start, ForkFromSummary):
-            if start is None and end is None:
-                return None, None
-            return await self._plan_points(session, plugin, start, end), None
-        compaction = resolve_compaction(self, session)
-        if compaction is None or not isinstance(plugin, ForkPoints):
-            raise refused("this session cannot summarize itself")
-        focus = start.focus.strip() if compaction.takes_focus else ""
-        command = f"{compaction.command} {focus}".strip()
-        if end is None:
-            return ForkPlan(kind="summary"), command
-        plan = await self._plan_points(session, plugin, None, end)
-        if plan.kind == "nothing":
-            raise refused("there is nothing before that point to summarize")
-        return replace(plan, kind="summary", sequences=frozenset()), command
-
-    async def _plan_points(
-        self,
-        session: SessionRecord,
-        plugin: BackendPlugin,
-        start: ForkFromCompaction | ForkFromMessage | None,
-        end: ForkEnd | None,
-    ) -> ForkPlan:
-        needed = set()
-        if isinstance(start, ForkFromMessage):
-            needed.add("from")
-        if isinstance(start, ForkFromCompaction) or isinstance(end, ForkAtCompaction):
-            needed.add("compaction")
-        if isinstance(end, ForkThrough | ForkBefore):
-            needed.add("through")
-        keeps = self.registry.capabilities_for(session).fork_keeps
-        if not isinstance(plugin, ForkPoints) or not needed.issubset(keeps):
-            raise refused("this session cannot fork part of its conversation that way")
-        return await plugin.plan_fork(self, session, start, end)
+        if isinstance(start, ForkFromSummary):
+            compaction = resolve_compaction(self, session)
+            if compaction is None or not isinstance(plugin, ForkPoints):
+                raise refused("this session cannot summarize itself")
+            focus = start.focus.strip() if compaction.takes_focus else ""
+            command = f"{compaction.command} {focus}".strip()
+            if end is None:
+                return ForkPlan(kind="summary"), command
+            plan = await plugin.plan_fork(self, session, None, end)
+            if plan.kind == "nothing":
+                raise refused("there is nothing before that point to summarize")
+            summarized = replace(
+                plan, kind="summary", sequences=frozenset(), ends_early=True
+            )
+            return summarized, command
+        if start is None and end is None:
+            return None, None
+        if not isinstance(plugin, ForkPoints):
+            raise refused("this session cannot fork part of its conversation")
+        plan = await plugin.plan_fork(self, session, start, end)
+        return replace(plan, ends_early=end is not None), None
 
     async def record_fork_note(
         self,
@@ -3218,59 +3169,13 @@ class SessionRuntime:
         elif plan.kind == "through":
             await self._record_system_event(
                 session_id,
-                f"{_forked_from(source)} · {_fork_end_words(plan)}",
+                fork_notes.origin_note(source, plan),
                 status=SessionStatus.IDLE,
                 metadata=mark_important({"method": FORK_ORIGIN_METHOD}),
             )
         else:
             self.storage.update_session(session_id, status=SessionStatus.IDLE)
             self._publish_session_state(session_id)
-
-    def _fork_preamble(
-        self, source: SessionRecord, plan: ForkPlan
-    ) -> list[EventRecord]:
-        """The notes above what a fork that does not keep the beginning takes."""
-        name = _forked_from(source)
-        notes: list[tuple[str, dict[str, Any]]] = []
-        metadata: dict[str, Any] = mark_important({"method": FORK_ORIGIN_METHOD})
-        cut_at_message = plan.through_message is not None
-        if plan.kind == "summary":
-            metadata[FORK_SUMMARY_COMING_KEY] = True
-            ended = cut_at_message or plan.to_compaction
-            notes.append(
-                (f"{name} · {_fork_end_words(plan)}" if ended else name, metadata)
-            )
-        elif plan.kind == "message":
-            words = f"from “{plan.from_message or 'an earlier message'}”"
-            if cut_at_message or plan.to_compaction:
-                words += f" · {_fork_end_words(plan)}"
-            notes.append((f"{name} · {words}", metadata))
-        elif plan.kind == "compaction":
-            if plan.compacted_at is not None:
-                metadata[FORK_COMPACTED_AT_KEY] = plan.compacted_at.isoformat()
-            if plan.to_compaction:
-                where = "at its last compaction"
-            elif cut_at_message:
-                where = f"from its last compaction · {_fork_end_words(plan)}"
-            else:
-                where = "from its last compaction"
-            notes.append((f"{name} · {where}", metadata))
-            if plan.summary:
-                notes.append(
-                    (plan.summary, mark_important({"method": FORK_SUMMARY_METHOD}))
-                )
-        now = datetime.now(UTC)
-        return [
-            EventRecord(
-                session_id=source.id,
-                ts=now,
-                kind=EventKind.SYSTEM_NOTE,
-                text=text,
-                metadata=metadata,
-                sequence=0,
-            )
-            for text, metadata in notes
-        ]
 
     async def _discard_fork(self, session_id: str) -> None:
         """Remove what a fork that failed left behind."""
@@ -7051,7 +6956,7 @@ class SessionRuntime:
         keeps. A fork whose files cannot all be copied still has its transcript."""
         preamble: list[EventRecord] = []
         if plan is not None:
-            preamble = self._fork_preamble(self.get_session(source_session_id), plan)
+            preamble = fork_notes.preamble(self.get_session(source_session_id), plan)
         # Before the copy leaves the loop, where the fork's agent may already be
         # saying things.
         self.storage.reserve_sequences(

@@ -81,7 +81,6 @@ from waypoint.backends.claude_code.schemas import (
 from waypoint.backends.claude_code.session_folder import (
     carried_launch_cwd,
     folder_fields,
-    launch_folder,
     leave_removed_folder,
     note_removed_folder,
     relaunch_folder,
@@ -119,8 +118,6 @@ from waypoint.backends.claude_tty.byte_source import (
     ClaudeTranscriptSource,
     LocalTranscriptByteSource,
     RemoteClaudeTranscriptByteSource,
-    find_local_transcript,
-    resolve_remote_config_root,
 )
 from waypoint.backends.claude_tty.dialog_watch import (
     UNCONFIRMED_REPLY_NOTE,
@@ -132,8 +129,8 @@ from waypoint.backends.pictures import PictureSplit
 from waypoint.backends.plugin_config import PluginConfig, PluginLaunchTargetConfig
 from waypoint.backends.tmux.adapter import TmuxError
 from waypoint.backends.tmux.plugin import TmuxPlugin
-from waypoint.backends.transcript_fs_remote import RemoteTranscriptFilesystem
 from waypoint.backends.transcripts import TranscriptUnavailableError
+from waypoint.fork_points import CompactionCommand
 from waypoint.git_meta import GitMeta
 from waypoint.launch_targets import SshLaunchTargetConfig
 from waypoint.questions import QuestionDecline, QuestionLiveness
@@ -261,7 +258,6 @@ class ClaudeTtyPlugin:
         supports_resume=True,
         supports_reattach_after_exit=True,
         supports_fork=True,
-        fork_keeps=("through", "from", "compaction"),
         supports_attachments=True,
         # Every control swap respawns the pane with `--resume <thread>` and the
         # rebuilt flags, interrupting a running turn.
@@ -1505,7 +1501,6 @@ class ClaudeTtyPlugin:
             effort=session.effort,
             permission_mode=session.permission_mode,
         )
-        config_dir = self._config_dir(session)
         new_thread_id = str(uuid.uuid4())
         folder = await relaunch_folder(runtime, session)
         # Before the transcript copy, which a refused launch would orphan.
@@ -1518,17 +1513,13 @@ class ClaudeTtyPlugin:
         # renders on creation; the pane re-reads the copied file, so the tailer
         # starts at its end. Without a parent transcript to copy, fall back to
         # the native lazy fork.
-        # The transcript copy this fork made, which its failure removes.
-        copy: forking.TranscriptFile | None
-        if plan is not None and plan.cut is not None:
-            # A cut has no other way to be made, so a failure ends the fork.
-            copy = await forking.write_cut(
-                runtime, session, self, config_dir, new_thread_id, plan.cut
-            )
-        else:
-            copy = await self._materialize_forked_transcript(
-                session, src_thread_id, new_thread_id, config_dir, launch_target
-            )
+        copy = await forking.copy_for_fork(
+            runtime,
+            session,
+            self,
+            new_thread_id,
+            None if plan is None else plan.cut,
+        )
         materialized = copy is not None
         if plan is not None and not materialized:
             raise HTTPException(
@@ -1646,20 +1637,12 @@ class ClaudeTtyPlugin:
             await runtime.tmux.kill_session(session_id)
         await self._remove_hooks(runtime, session_id, launch_target)
         if copy is not None:
-            try:
-                await asyncio.to_thread(copy.remove)
-            except (OSError, TranscriptUnavailableError):
-                log.warning(
-                    "cannot remove the transcript copy of a failed fork",
-                    extra={"session_id": session_id},
-                )
+            await copy.discard(session_id)
 
     async def fork_options(
         self, runtime: "SessionRuntime", session: SessionRecord
     ) -> ForkOptions:
-        return await forking.fork_options(
-            runtime, session, self, self._config_dir(session)
-        )
+        return await forking.fork_options(runtime, session, self)
 
     async def plan_fork(
         self,
@@ -1669,68 +1652,18 @@ class ClaudeTtyPlugin:
         end: ForkEnd | None,
     ) -> ForkPlan:
         return await forking.plan_fork(
-            runtime, session, start, end, self, self._config_dir(session)
+            runtime,
+            session,
+            start,
+            end,
+            self,
+            CompactionCommand(self.compact_command, self.compaction_note),
         )
 
     async def compaction_summary(
         self, runtime: "SessionRuntime", session: SessionRecord
     ) -> str | None:
-        return await forking.compaction_summary(
-            runtime, session, self, self._config_dir(session)
-        )
-
-    async def _materialize_forked_transcript(
-        self,
-        session: SessionRecord,
-        src_thread_id: str,
-        new_thread_id: str,
-        config_dir: str | None,
-        launch_target: SshLaunchTargetConfig | None,
-    ) -> forking.TranscriptFile | None:
-        """Copy the parent transcript under ``new_thread_id`` and return the
-        copy. Any failure returns ``None`` for the caller's native-fork
-        fallback; runs off the event loop since filesystem and SSH ops block.
-        """
-        try:
-            return await asyncio.to_thread(
-                self._copy_transcript,
-                session,
-                src_thread_id,
-                new_thread_id,
-                config_dir,
-                launch_target,
-            )
-        except Exception:  # noqa: BLE001
-            log.warning(
-                "failed to materialize forked transcript; falling back to native fork",
-                extra={"session_id": session.id, "thread_id": src_thread_id},
-            )
-            return None
-
-    def _copy_transcript(
-        self,
-        session: SessionRecord,
-        src_thread_id: str,
-        new_thread_id: str,
-        config_dir: str | None,
-        launch_target: SshLaunchTargetConfig | None,
-    ) -> forking.TranscriptFile | None:
-        if launch_target is None:
-            src = find_local_transcript(session.cwd, src_thread_id, config_dir)
-            if src is None:
-                return None
-            source = forking.TranscriptFile(str(src), None)
-        else:
-            fs = RemoteTranscriptFilesystem(launch_target)
-            config_root = resolve_remote_config_root(
-                config_dir, launch_folder(session), fs
-            )
-            matches = fs.glob_artifacts(session, self, config_root)
-            if len(matches) != 1:
-                return None
-            source = forking.TranscriptFile(matches[0], launch_target)
-        # ``--resume`` finds the copy by id from any folder.
-        return source.copy_as(new_thread_id, forking.ClaudeCut(None))
+        return await forking.compaction_summary(runtime, session, self)
 
     # ── Control swaps (restart-with-resume) ──────────────────────────────────
 

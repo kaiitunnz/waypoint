@@ -17,6 +17,7 @@ from typing import Any
 from waypoint.attachments import without_listing
 from waypoint.backends.claude_code.normalize import (
     classify_injected_user_turn,
+    iter_content_blocks,
     shell_input_command,
 )
 from waypoint.backends.claude_code.threads import parse_iso_timestamp
@@ -24,9 +25,9 @@ from waypoint.backends.claude_code.turn_boundaries import is_interrupt_marker
 
 # The module, not its names: it imports this package, so either can be imported first.
 from waypoint.backends.claude_tty import normalize as tty_normalize
-from waypoint.fork_points import AgentTurn
+from waypoint.backends.transcript_fs_remote_script import CHAIN_TYPES
+from waypoint.fork_points import AgentTurn, CompactionPoint
 
-_CHAIN_TYPES = frozenset({"user", "assistant", "system", "attachment"})
 _OUTPUT_PREFIXES = (
     "<local-command-stdout>",
     "<local-command-stderr>",
@@ -35,8 +36,9 @@ _OUTPUT_PREFIXES = (
     "<bash-stderr>",
 )
 _COMPACT_COMMAND = "/compact"
-# What Claude writes around a compaction's summary, addressed to the model.
+# Ends what Claude writes before a compaction's summary, addressed to the model.
 _SUMMARY_HEADING = "Summary:\n"
+# Each can start what it writes after the summary.
 _SUMMARY_TRAILERS = (
     "\n\nIf you need specific details from before compaction",
     "\n\nThe messages after this summary",
@@ -47,18 +49,9 @@ _SUMMARY_TRAILERS = (
 
 
 @dataclass(frozen=True)
-class ClaudeCompaction:
-    # The turn it ran in.
-    turn: int
+class ClaudeCompaction(CompactionPoint):
     # The byte after what it wrote: its summary and what it re-added.
-    end: int
-    at: datetime | None
-    summary: str | None
-    # The ids of the events it kept word for word, and the prompts among them.
-    kept: frozenset[str]
-    kept_prompts: tuple[str, ...]
-    # The ids of what its turn holds after it.
-    after: frozenset[str] = frozenset()
+    end: int = field(kw_only=True)
 
 
 @dataclass(frozen=True)
@@ -98,10 +91,9 @@ class _Record:
 def prompt_matches(message: str, prompt: str) -> bool:
     """Whether the human's ``message`` is what Claude recorded as ``prompt``: one
     typed into a pane loses whitespace, and attachments add a listing."""
-    typed = tty_normalize.TypedPrompt(
-        without_listing(prompt), datetime.min, False, False
+    return tty_normalize.compact_as_typed(message) == tty_normalize.strip_whitespace(
+        without_listing(prompt)
     )
-    return typed.matches(message)
 
 
 def scan_transcript(lines: Iterable[bytes]) -> ClaudeTranscript:
@@ -119,7 +111,7 @@ def scan_transcript(lines: Iterable[bytes]) -> ClaudeTranscript:
         if record is None:
             continue
         uuid = record.get("uuid")
-        if not isinstance(uuid, str) or record.get("type") not in _CHAIN_TYPES:
+        if not isinstance(uuid, str) or record.get("type") not in CHAIN_TYPES:
             continue
         compaction = compactions[-1] if compactions else None
         if record.get("isSidechain"):
@@ -205,12 +197,12 @@ def _finished(compaction: _Compaction, records: dict[str, _Record]) -> ClaudeCom
                 prompts.append(record.prompt)
     return ClaudeCompaction(
         compaction.turn,
-        compaction.end,
-        compaction.at,
-        compaction.summary,
         frozenset(kept),
         tuple(prompts),
         frozenset(compaction.after),
+        at=compaction.at,
+        summary=compaction.summary,
+        end=compaction.end,
     )
 
 
@@ -284,20 +276,12 @@ def _timestamp(record: dict[str, Any]) -> datetime | None:
 def _content_blocks(record: dict[str, Any], kind: str) -> list[dict[str, Any]]:
     message = record.get("message")
     content = message.get("content") if isinstance(message, dict) else None
-    if not isinstance(content, list):
-        return []
     return [
-        block
-        for block in content
-        if isinstance(block, dict) and block.get("type") == kind
+        block for block in iter_content_blocks(content) if block.get("type") == kind
     ]
 
 
 def _text_of(record: dict[str, Any]) -> str:
-    message = record.get("message")
-    content = message.get("content") if isinstance(message, dict) else None
-    if isinstance(content, str):
-        return content
     return "\n".join(
         str(block.get("text") or "") for block in _content_blocks(record, "text")
     )

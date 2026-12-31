@@ -42,6 +42,7 @@ import logging
 import subprocess
 from collections.abc import Iterator
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, NamedTuple
 
 from waypoint.backends.transcript_fs_remote_script import TranscriptFormatError
@@ -429,3 +430,15 @@ class RemoteTranscriptFilesystem:
                 f"remote transcript fs op {op!r} failed: "
                 f"{result.get('error', 'unknown error')}"
             )
+
+
+def transcript_lines(
+    path: str, launch_target: SshLaunchTargetConfig | None
+) -> Iterator[bytes]:
+    """The lines of a transcript here or on ``launch_target``, each with its
+    newline. Blocking."""
+    if launch_target is None:
+        with Path(path).open("rb") as handle:
+            yield from handle
+    else:
+        yield from RemoteTranscriptFilesystem(launch_target).lines(path)

@@ -1667,9 +1667,9 @@ ForkEnd = Annotated[
 
 
 class SessionForkRequest(SessionDeriveRequest):
-    # Where the fork's conversation starts and ends; ``None`` is the beginning
-    # and now.
+    # ``None`` starts at the beginning.
     start: ForkStart | None = None
+    # ``None`` ends now.
     end: ForkEnd | None = None
 
     @model_validator(mode="after")
@@ -1680,12 +1680,10 @@ class SessionForkRequest(SessionDeriveRequest):
 
 
 class ForkMessagesOption(BaseModel):
-    """Messages can end the fork."""
+    """Messages can start and end the fork."""
 
-    # No event before this one is in the agent's conversation.
+    # A message before this sequence is in no turn of the agent's conversation.
     from_sequence: int
-    # Whether one can start it too.
-    start: bool = False
 
 
 class ForkCompactionOption(BaseModel):

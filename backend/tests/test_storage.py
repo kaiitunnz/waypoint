@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from session_deletion import delete_session
+from waypoint.fork_points import noted_compaction
 from waypoint.schemas import (
     EventKind,
     EventRecord,
@@ -2238,7 +2239,9 @@ def test_a_clone_makes_room_for_its_notes_and_moves_what_points_at_events(
     for session_id in ("sess", "fork", "empty"):
         _make_session(storage, session_id, session_id)
     storage.append_event(_noted("sess", 1, "one"))
-    storage.append_event(_noted("sess", 2, "two", not_delivered=1))
+    storage.append_event(
+        _noted("sess", 2, "two", not_delivered=1, whole_item_through=2, other=1)
+    )
     storage.set_conversation_from("sess", 2)
     notes = [_noted("sess", 0, "from"), _noted("sess", 0, "summary")]
 
@@ -2251,7 +2254,10 @@ def test_a_clone_makes_room_for_its_notes_and_moves_what_points_at_events(
         (3, "one"),
         (4, "two"),
     ]
-    assert events[3].metadata["not_delivered"] == 3
+    moved = events[3].metadata
+    assert (moved["not_delivered"], moved["whole_item_through"]) == (3, 4)
+    assert moved["other"] == 1
+    assert "not_delivered" not in events[2].metadata
     assert storage.conversation_from("fork") == 4
     assert storage.next_sequence("fork") == 5
     # The source's own are as they were.
@@ -2262,18 +2268,53 @@ def test_a_clone_makes_room_for_its_notes_and_moves_what_points_at_events(
     assert storage.conversation_from("empty") is None
 
 
-def test_renaming_item_ids_keeps_what_follows_them(tmp_path) -> None:
+def test_renaming_item_ids_changes_those_the_rename_knows(tmp_path) -> None:
     storage = Storage(tmp_path / "waypoint.db")
     _make_session(storage, "sess", "sess")
-    for sequence, item_id in enumerate(("msg_old:part", "msg_old", "other"), start=1):
+    for sequence, item_id in enumerate(("old", "other"), start=1):
         storage.append_event(_noted("sess", sequence, "", item_id=item_id))
-    storage.append_event(_noted("sess", 4, "no id"))
+    storage.append_event(_noted("sess", 3, "no id"))
 
-    storage.rename_item_ids("sess", {"msg_old": "msg_new"})
+    storage.rename_item_ids("sess", {"old": "new"}.get)
 
     assert [e.metadata.get("item_id") for e in storage.list_events("sess")] == [
-        "msg_new:part",
-        "msg_new",
+        "new",
         "other",
         None,
     ]
+
+
+@pytest.mark.parametrize(
+    "kinds",
+    [
+        ["user_input", "agent_output"],
+        ["note"],
+        ["note", "user_input", "agent_output"],
+        ["user_input", "note", "system_note", "tool_call"],
+        ["note", "user_input", "note", "agent_output"],
+        ["origin", "user_input"],
+        ["note", "origin"],
+    ],
+)
+def test_the_compaction_trace_says_what_the_whole_transcript_does(
+    tmp_path, kinds: list[str]
+) -> None:
+    storage = Storage(tmp_path / "waypoint.db")
+    _make_session(storage, "sess", "sess")
+    note = "Context compacted"
+    for sequence, kind in enumerate(kinds, start=1):
+        event = _noted("sess", sequence, "")
+        if kind == "note":
+            event.text = f"{note} (auto)"
+        elif kind == "origin":
+            event.metadata = {"compacted_at": "2026-01-01T00:00:00+00:00"}
+        else:
+            event.kind = EventKind(kind)
+        storage.append_event(event)
+
+    trace = storage.compaction_trace("sess", note)
+
+    assert noted_compaction(trace, note) == noted_compaction(
+        storage.list_events("sess"), note
+    )
+    assert len(trace) <= 2

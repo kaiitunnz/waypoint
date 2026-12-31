@@ -14,7 +14,7 @@ from fastapi import HTTPException, status
 
 from waypoint.attachments import without_listing
 from waypoint.backends.base import ForkPlan
-from waypoint.backends.events import INTERACTION_METADATA_KEY
+from waypoint.backends.events import INTERACTION_METADATA_KEY, USER_SHELL_SENT_KEY
 from waypoint.events import (
     FORK_COMPACTED_AT_KEY,
     FORK_FAILED_METHOD,
@@ -80,7 +80,7 @@ class AgentTurn:
     replies: frozenset[str] = frozenset()
     # What of the turn the agent is told of only later, such as a command's
     # result: the ids of its events, and the turn that tells it, one past the last
-    # where none does. The message that asked for it goes with them.
+    # where none does. The human's ``!`` message in the turn goes with them.
     told_later: frozenset[str] = frozenset()
     told_in: int | None = None
 
@@ -697,7 +697,7 @@ def _told_in(
         if index != BEFORE
         and (turn := turns[index]).told_in is not None
         and (
-            event.kind == EventKind.USER_INPUT
+            event.metadata.get(USER_SHELL_SENT_KEY)
             or turn.told_later.intersection(keys_of(event))
         )
     }

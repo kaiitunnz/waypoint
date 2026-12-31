@@ -585,12 +585,14 @@ def test_a_commands_result_is_copied_only_with_its_command() -> None:
 def _command_events(*commands: str) -> list[EventRecord]:
     called: list[tuple[EventKind, str, dict[str, Any]]] = []
     for shell_id in commands:
-        called.append((EventKind.USER_INPUT, "!ls", {}))
+        called.append((EventKind.USER_INPUT, "!ls", {"user_shell": True}))
         called.append((EventKind.TOOL_CALL, "ls", {"tool_use_id": shell_id}))
     return _events(
         (EventKind.USER_INPUT, "first", {}),
         (EventKind.AGENT_OUTPUT, "ok", {"item_id": "p1"}),
         *called,
+        # An answer to a question the agent had asked, and the reply to it.
+        (EventKind.USER_INPUT, "blue", {}),
         (EventKind.AGENT_OUTPUT, "ok", {"item_id": "p4"}),
     )
 
@@ -614,9 +616,9 @@ _COMPACTED_COMMAND = [
         (_COMMANDS, ("sh_1", "sh_2"), None, 5, [1, 2, 3, 4, 5, 6]),
         # No message since, so the agent has not heard of the command.
         (_COMMANDS[:3], ("sh_1",), _starting_at(1), None, [1, 2]),
-        # A reply in the command's turn, as of one run while the agent works, is
-        # still the agent's.
-        (_MID_TURN, ("sh_1",), None, 5, [1, 2, 5]),
+        # What else stands in the command's turn, as of one run while the agent
+        # works, is still the agent's.
+        (_MID_TURN, ("sh_1",), None, 6, [1, 2, 5, 6]),
         # Nor is a command told of where a fork from a compaction runs to now.
         (
             _COMPACTED_COMMAND,

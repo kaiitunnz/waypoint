@@ -23,6 +23,8 @@ export interface ToastOptions {
   tone?: "default" | "error";
   // An action that returns false leaves its toast up.
   action?: { label: string; onSelect: () => boolean | void };
+  // The action under the message, for one too long to share its line.
+  stacked?: boolean;
   // A toast with a key replaces the one showing under the same key.
   key?: string;
   // Milliseconds on screen; null keeps it until it is dismissed, as an error does by default.
@@ -131,7 +133,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             // Always present, so assistive tech is already watching when a toast arrives.
             <div className={styles.viewport} role="status" aria-live="polite">
               {entries.map((entry) => (
-                <div key={entry.id} className={cx(styles.toast, entry.tone === "error" && styles.error)}>
+                <div key={entry.id} className={cx(styles.toast, entry.tone === "error" && styles.error, entry.stacked && styles.stacked)}>
                   <span className={styles.message}>{entry.message}</span>
                   {entry.action ? (
                     <button

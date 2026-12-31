@@ -52,6 +52,17 @@
   padding: 8px 0;
 }
 
+.stacked {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  row-gap: 0;
+}
+
+.stacked .message {
+  flex-basis: 100%;
+  padding-right: 14px;
+}
+
 .action {
   min-height: 44px;
   padding: 0 10px;

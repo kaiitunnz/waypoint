@@ -65,7 +65,7 @@ export function ResumePane({ resume, catalog, targetLabel, busy, onOpenSession }
       }
       const kept = keptThread(error);
       if (asking.current === thread) setDeleting({ thread, kept });
-      else toast({ message: `${KEPT_TITLE}. ${kept.detail}`, action: openAction(kept.sessionId), duration: null });
+      else toast({ message: `${KEPT_TITLE}. ${kept.detail}`, action: openAction(kept.sessionId), duration: null, stacked: true });
       return false;
     }
     // A dialog that is up by now may ask about another thread.

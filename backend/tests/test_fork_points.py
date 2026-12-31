@@ -963,3 +963,27 @@ def test_a_turn_that_is_noted_as_ended_twice_pushes_no_later_message_on() -> Non
     turns = [turn("first", "m1", "m1b"), turn("second"), turn("third", "m3")]
 
     assert placed(map_events(events, turns)) == [0, 0, 0, 0, 0, 1, 1, 2, 2, 2]
+
+
+def test_a_cut_keeps_the_reply_of_a_turn_whose_follow_up_was_sent_ahead() -> None:
+    """A follow-up sent before the turn is noted as ended takes that note into its
+    own turn, so the turn it opens seems to hold the end of the one before."""
+    events = [
+        said(1, "first"),
+        reply(2, "m1"),
+        said(3, "second"),
+        done(4),
+        reply(5, "m2"),
+        said(6, "third"),
+        done(7),
+        reply(8, "m3"),
+        done(9),
+    ]
+    turns = [turn("first", "m1"), turn("second", "m2"), turn("third", "m3")]
+    turn_map = map_events(events, turns)
+
+    # The reply stays, and the follow-up does not come with it.
+    assert kept(turn_map, 3) == [1, 2, 3, 4, 5]
+    assert kept(turn_map, 1) == [1, 2]
+    cut = turn_map.turns_through(before(6), running=False)
+    assert sorted(turn_map.sequences(turn_map.through(cut))) == [1, 2, 3, 4, 5]

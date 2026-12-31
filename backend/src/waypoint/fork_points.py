@@ -55,6 +55,8 @@ _SAID = frozenset(
         EventKind.TOOL_RESULT,
     }
 )
+# Those of them that the agent produced.
+_PRODUCED = _SAID - {EventKind.USER_INPUT}
 # The notes of what a new summary came to, recorded after its turn ended.
 _SUMMARY_OUTCOMES = frozenset({FORK_SUMMARY_METHOD, FORK_FAILED_METHOD})
 # Starts the note older servers left on a message the agent did not take.
@@ -323,9 +325,13 @@ class TurnMap:
 
     def _until_turn_end(self, kept: list[int], turn: int) -> list[int]:
         """Drop what followed the turn's end note: it belongs to the next turn."""
-        start = next((p for p in kept if self.turns[p] == turn), None)
-        if start is None:
+        own = [p for p in kept if self.turns[p] == turn]
+        if not own:
             return kept
+        # Looked for after the turn's last output: the end note of the turn before
+        # is placed in this one where this turn's message was sent ahead of it.
+        produced = [p for p in own if self.events[p].kind in _PRODUCED]
+        start = produced[-1] if produced else own[0]
         end = next(
             (p for p in reversed(kept) if p > start and _ends_turn(self.events[p])),
             None,

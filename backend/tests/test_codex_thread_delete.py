@@ -161,6 +161,25 @@ async def test_delete_thread_remote_rejects_non_uuid_without_ssh(
 
 
 @pytest.mark.asyncio
+async def test_continuing_threads_remote_rejects_non_uuid_without_ssh(
+    plugin: CodexPlugin, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The check runs before the delete, with the id from the request.
+    calls: list[str] = []
+
+    async def fake_ssh_capture(self: SshLaunchTargetConfig, remote_cmd: str) -> str:
+        calls.append(remote_cmd)
+        return ""
+
+    monkeypatch.setattr(SshLaunchTargetConfig, "ssh_capture", fake_ssh_capture)
+    target = SshLaunchTargetConfig(id="t", name="t", ssh_destination="remote")
+
+    runtime = _runtime_resolving(target)
+    assert await plugin.continuing_threads(runtime, "x; touch /tmp/y", "t") == []
+    assert calls == []
+
+
+@pytest.mark.asyncio
 async def test_delete_thread_local_scopes_to_profile_config_dir(
     plugin: CodexPlugin,
     tmp_path: Path,

@@ -2,6 +2,8 @@
 
 from datetime import UTC, datetime
 
+import pytest
+
 from waypoint.backends.base import ContinuingThread, ThreadCheckError
 from waypoint.schemas import SessionRecord, SessionSource, SessionStatus
 from waypoint.thread_refusals import (
@@ -31,21 +33,48 @@ def _session(title: str | None) -> SessionRecord:
 
 
 def test_several_blockers_are_named_and_offer_no_session() -> None:
-    continuing = [ContinuingThread(key, key == "c") for key in ("a", "b", "c")]
+    continuing = [ContinuingThread(key, False) for key in ("a", "b")]
+    using: dict[str | None, SessionRecord] = {"a": _session("Checkout")}
 
-    assert continued(
-        continuing, {"a": _session("Checkout")}, {"b": "Fix the total"}, "Codex"
-    ) == ThreadRefusal(
-        "These still need it: “Checkout”, “Fix the total”, an archived thread. "
-        "Delete them and their threads first."
+    assert continued(continuing, using, {"b": "Fix the total"}, "Codex") == (
+        ThreadRefusal(
+            "These still need it: “Checkout”, “Fix the total”. "
+            "Delete them and their threads first."
+        )
     )
+
+
+@pytest.mark.parametrize(
+    ("with_session", "archived", "way_out"),
+    [
+        (False, "", "Delete them first."),
+        (False, "c", "Delete them first. Delete an archived one with Codex."),
+        (
+            True,
+            "c",
+            "Delete them and their threads first. Delete an archived one with Codex.",
+        ),
+    ],
+    ids=["no session", "one archived", "one archived and a session"],
+)
+def test_the_way_out_suits_the_blockers(
+    with_session: bool, archived: str, way_out: str
+) -> None:
+    continuing = [ContinuingThread(key, key in archived) for key in "abc"]
+    using: dict[str | None, SessionRecord] = (
+        {"a": _session("a")} if with_session else {}
+    )
+
+    detail = continued(continuing, using, {}, "Codex").detail
+
+    assert detail.endswith(f". {way_out}")
 
 
 def test_only_three_blockers_are_named() -> None:
     continuing = [ContinuingThread(key, False) for key in "abcde"]
 
     assert continued(continuing, {}, {}, "Codex").detail == (
-        "These still need it: a, b, c and 2 more. Delete them and their threads first."
+        "These still need it: a, b, c and 2 more. Delete them first."
     )
 
 

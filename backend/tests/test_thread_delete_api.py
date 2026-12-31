@@ -68,7 +68,10 @@ async def test_delete_in_use_thread_is_409(tmp_path: Path) -> None:
             headers={"Authorization": f"Bearer {token}"},
         )
     assert resp.status_code == 409  # a live session still resumes from it
-    assert "s1" in resp.json()["detail"]
+    assert resp.json() == {
+        "detail": "The session “t” still uses it. Delete that session first.",
+        "session_id": "s1",
+    }
 
 
 async def test_delete_missing_thread_is_404(tmp_path: Path, monkeypatch: Any) -> None:

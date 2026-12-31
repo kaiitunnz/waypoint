@@ -169,7 +169,7 @@ async def test_remote_rollout_that_cannot_be_read_is_reported(
     with pytest.raises(ThreadCheckError) as excinfo:
         await remote_continuations(_host(tmp_path, tmp_path / "home"), thread_id)
 
-    assert "Box cannot read a rollout" in str(excinfo.value)
+    assert "Box cannot read a thread file" in str(excinfo.value)
     assert path.name in str(excinfo.value)
 
 

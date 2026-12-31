@@ -71,7 +71,7 @@ def _rollouts(stores: Iterable[Path]) -> Iterator[Path]:
                     continue
                 if name.endswith(_COMPRESSED_SUFFIX):
                     raise ThreadCheckError(
-                        f"cannot read the compressed rollout {Path(folder) / name}"
+                        f"cannot read the compressed thread file {Path(folder) / name}"
                     )
                 if name.endswith(_ROLLOUT_SUFFIX):
                     yield Path(folder) / name
@@ -103,7 +103,7 @@ def _remote_command(thread_id: str) -> str:
 for d in {stores}; do
   [ -e "$d" ] || continue
   find -L "$d" -name '{_ROLLOUT_PREFIX}*{_COMPRESSED_SUFFIX}' \\
-    -exec echo "{_UNREADABLE} compressed rollout" {{}} \\;
+    -exec echo "{_UNREADABLE} compressed" {{}} \\;
   find -L "$d" ! -type d -name '{_ROLLOUT_PREFIX}*{_ROLLOUT_SUFFIX}' \\
     -exec awk -v id={thread_id} '{first_record}' {{}} + 2>&1 ||
     echo "{_UNREADABLE}"
@@ -127,7 +127,7 @@ async def remote_continuations(
         path, tab, first = line.partition("\t")
         if line.startswith(_UNREADABLE):
             said = line.removeprefix(_UNREADABLE).strip() or "".join(errors[:1])
-            raise ThreadCheckError(f"{target.name} cannot read a rollout: {said}")
+            raise ThreadCheckError(f"{target.name} cannot read a thread file: {said}")
         if not tab:
             errors.append(line)
         elif _continues(path, first.encode(), thread_id):

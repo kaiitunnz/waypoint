@@ -56,29 +56,33 @@ def continued(
         title = titles.get(other.thread_id)
         return _quoted(title) if title else other.thread_id
 
-    if len(continuing) == 1:
-        [other] = continuing
-        if session := using.get(other.thread_id):
+    match continuing:
+        case [other] if session := using.get(other.thread_id):
             return ThreadRefusal(
                 f"The session {name(other)} still needs it. "
                 "Delete that session and its thread first.",
                 session.id,
             )
-        if other.archived:
+        case [other] if other.archived:
             # No list here shows an archived thread.
             return ThreadRefusal(
                 f"An archived thread still needs it. Delete it with {agent} first."
             )
-        return ThreadRefusal(
-            f"Another thread, {name(other)}, still needs it. Delete that one first."
-        )
-    if all(other.archived and other.thread_id not in using for other in continuing):
+        case [other]:
+            return ThreadRefusal(
+                f"Another thread, {name(other)}, still needs it. Delete that one first."
+            )
+    held = any(other.thread_id in using for other in continuing)
+    # An archived thread with a session is deleted through the session.
+    archived = [other.archived and other.thread_id not in using for other in continuing]
+    if all(archived):
         return ThreadRefusal(
             f"Archived threads still need it. Delete them with {agent} first."
         )
     names = ", ".join(name(other) for other in continuing[:_NAME_LIMIT])
     if (rest := len(continuing) - _NAME_LIMIT) > 0:
         names = f"{names} and {rest} more"
-    return ThreadRefusal(
-        f"These still need it: {names}. Delete them and their threads first."
-    )
+    way_out = "Delete them and their threads first." if held else "Delete them first."
+    if any(archived):
+        way_out = f"{way_out} Delete an archived one with {agent}."
+    return ThreadRefusal(f"These still need it: {names}. {way_out}")

@@ -14,6 +14,7 @@ import contextlib
 import io
 import json
 import subprocess
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -392,6 +393,29 @@ def test_remote_copy_leaves_a_target_written_since_it_was_chosen(
 
     assert dest.read_text() == "written by another"
     assert [path.name for path in dest.parent.iterdir()] == [dest.name]
+
+
+def test_remote_copy_replaces_nothing_once_its_time_limit_has_passed(
+    tmp_path: Path, fake_remote: _FakeRemote, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source, held = tmp_path / "source", tmp_path / "held"
+    source.write_bytes(b"new, longer")
+    held.write_bytes(b"old")
+    copy2 = script_mod.shutil.copy2
+
+    def slow_copy(src: str, staged: str) -> None:
+        copy2(src, staged)
+        time.sleep(0.1)
+
+    monkeypatch.setattr(script_mod.shutil, "copy2", slow_copy)
+
+    with pytest.raises(TranscriptUnavailableError, match="within the time limit"):
+        RemoteTranscriptFilesystem(_launch_target(), timeout_seconds=0.1).copy_file(
+            str(source), str(held), 0o600, len(b"old")
+        )
+
+    assert held.read_bytes() == b"old"
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["held", "source"]
 
 
 def test_remote_size_tells_a_missing_file_from_a_host_that_does_not_answer(

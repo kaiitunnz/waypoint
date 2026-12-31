@@ -58,6 +58,9 @@ log = logging.getLogger("waypoint.backends.transcript_fs_remote")
 
 SENTINEL = "__WP_FS_BEGIN__"
 DEFAULT_TIMEOUT_SECONDS = 20.0
+# The share of a call's time limit in which the host may still replace a file. Its
+# clock starts after the call's, and it runs on once the call has given up.
+_REPLACE_WITHIN = 0.8
 
 
 @dataclass(frozen=True)
@@ -341,7 +344,8 @@ class RemoteTranscriptFilesystem:
 
     def copy_file(self, src: str, dst: str, mode: int, replaces: int | None) -> None:
         held = "none" if replaces is None else str(replaces)
-        self._mutate("copy_file", src, dst, str(mode), held)
+        within = str(self._timeout * _REPLACE_WITHIN)
+        self._mutate("copy_file", src, dst, str(mode), held, within)
 
     def copy_prefix(self, src: str, dst: str, length: int) -> None:
         self._mutate("copy_prefix", src, dst, str(length))

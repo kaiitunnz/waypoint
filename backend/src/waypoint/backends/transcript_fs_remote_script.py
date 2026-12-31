@@ -190,8 +190,9 @@ def op_symlink(path, target):
     emit({"ok": True})
 
 
-def op_copy_file(src, dst, mode, replaces):
+def op_copy_file(src, dst, mode, replaces, within):
     # A copy that fails part way leaves what was at ``dst`` as it was.
+    started = time.monotonic()
     staged = None
     try:
         final = os.path.realpath(_u(dst))
@@ -201,14 +202,17 @@ def op_copy_file(src, dst, mode, replaces):
         os.close(handle)
         shutil.copy2(_u(src), staged)
         os.chmod(staged, int(mode))
-        # Another switch, or an agent, may have written since the choice, and a
-        # call past its time limit goes on here.
+        # Another switch, or an agent, may have written since the choice.
         try:
             held = str(os.stat(final).st_size)
         except FileNotFoundError:
             held = "none"
         if held != replaces:
             emit({"error": dst + " changed while it was being copied"})
+            return
+        # The caller may have given up, and a session started on ``dst``.
+        if time.monotonic() - started > float(within):
+            emit({"error": dst + " was not copied within the time limit"})
             return
         os.replace(staged, final)
     except OSError as exc:

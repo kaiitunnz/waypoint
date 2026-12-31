@@ -21,7 +21,8 @@ waypoint sessions clone <session-id> ["<first message>"] [--title <t>] [--tag k=
   `clone` titled and noted as a fork. A start at a message takes no compaction
   between it and the end, and cannot end `--through compaction`; one after the
   first turn leaves out the model's reasoning. A point the session cannot offer
-  is an error and makes no session. With `--from summary`, a first message
+  is an error and makes no session: a message from before a `/clear`, or, in a
+  fork that started at a compaction, from before that compaction, is one. With `--from summary`, a first message
   follows the summary, and is not sent if there is none.
 - A fork does not revert files: its folder keeps the changes of the turns it
   leaves out.

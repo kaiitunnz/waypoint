@@ -191,8 +191,10 @@ def op_symlink(path, target):
 
 def op_copy_file(src, dst, mode):
     try:
-        shutil.copy2(_u(src), _u(dst))
-        os.chmod(_u(dst), int(mode))
+        staged = _u(dst) + ".waypoint-copy"
+        shutil.copy2(_u(src), staged)
+        os.chmod(staged, int(mode))
+        os.replace(staged, os.path.realpath(_u(dst)))
     except OSError as exc:
         emit({"error": str(exc)})
         return

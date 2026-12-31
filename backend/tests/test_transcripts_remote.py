@@ -43,6 +43,7 @@ from waypoint.backends.transcript_fs_remote import (
 )
 from waypoint.backends.transcript_fs_remote_script import TranscriptFormatError
 from waypoint.backends.transcripts import (
+    ContinuedTranscripts,
     ThreadAvailability,
     TranscriptUnavailableError,
     ensure_symlink_shared,
@@ -463,6 +464,30 @@ def test_remote_switch_refuses_when_no_read_answers(
         _remote_move(agent, a, b)
 
     assert other.read_bytes() == before
+
+
+def test_an_earlier_thread_the_host_cannot_be_asked_for_is_not_reported_missing(
+    tmp_path: Path, fake_remote: _FakeRemote
+) -> None:
+    day = tmp_path / "sessions" / "2026" / "07" / "08"
+    day.mkdir(parents=True)
+    fork = day / f"rollout-2026-07-08T00-00-01-{TID}.jsonl"
+    base = {
+        "thread_id": "22222222-2222-2222-2222-222222222222",
+        "end_byte_offset": 1,
+    }
+    fork.write_text(json.dumps({"payload": {"history_base": base}}) + "\n")
+    plugin = _plugin("codex")
+    assert isinstance(plugin, ContinuedTranscripts)
+    fake_remote.force_error("glob", "ssh: connection reset")
+
+    with pytest.raises(TranscriptUnavailableError, match="connection reset"):
+        plugin.earlier_transcripts(
+            _session("codex"),
+            str(fork),
+            str(tmp_path),
+            RemoteTranscriptFilesystem(_launch_target()),
+        )
 
 
 @pytest.mark.parametrize("agent", ["claude_code", "codex"])

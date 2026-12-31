@@ -675,7 +675,7 @@ class CodexPlugin(DefaultLaunchContract):
                 )
             seen.add(thread_id)
             name = f"rollout-*-{thread_id}.jsonl"
-            found = fs.glob(config_dir, f"sessions/*/*/*/{name}") or fs.glob(
+            found = fs.matches(config_dir, f"sessions/*/*/*/{name}") or fs.matches(
                 config_dir, f"archived_sessions/{name}"
             )
             if not found:

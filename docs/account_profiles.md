@@ -108,7 +108,9 @@ whole chain.
 A target of `copy_thread_on_switch` can already hold a copy of a file, left by an
 earlier switch. A shorter one is brought up to date and a longer one is kept.
 The switch is refused, with nothing copied, where the two copies went different
-ways, or where a file is missing or cannot be read.
+ways, or where a file is missing or cannot be read. A refusal over two different
+copies names the target's file: move it away and switch again to take the current
+profile's.
 
 #### How `symlink_shared` resolves transcripts
 

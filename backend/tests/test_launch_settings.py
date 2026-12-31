@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from waypoint.backends import transcript_fs
 from waypoint.backends.account_profiles import probe_account
 from waypoint.backends.transcripts import ThreadAvailability
 from waypoint.runtime import SessionRuntime
@@ -1235,3 +1236,61 @@ async def test_a_setting_change_keeps_the_read_state(
     session = runtime.storage.get_session("s1")
     assert session is not None
     assert session.unread is (not read)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("second_copy_fails", [False, True], ids=["", "copy fails"])
+async def test_a_profile_switch_takes_what_the_agent_wrote_as_it_ended(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, second_copy_fails: bool
+) -> None:
+    current, target = tmp_path / "current", tmp_path / "target"
+    thread = _write_claude_thread(current)
+    _write_claude_onboarding_complete(target)
+    profile = {
+        "label": "Work",
+        "config_dir": str(target),
+        "transcript_policy": "copy_thread_on_switch",
+        "expected_account_key": "claude:work@co",
+    }
+    runtime = _runtime(tmp_path, claude_code={"account_profiles": {"work": profile}})
+    _session(
+        runtime,
+        backend="claude_code",
+        transport="claude_cli",
+        cwd="/repo/app",
+        launch_env={"CLAUDE_CONFIG_DIR": str(current)},
+    )
+    plugin = runtime.registry.plugin_for(runtime.get_session("s1"))
+    first = thread.read_bytes()
+    copy = target / thread.relative_to(current)
+
+    async def terminate(*_: Any, **__: Any) -> None:
+        # What an agent writes as it ends, after the first copy was taken.
+        with thread.open("a") as handle:
+            handle.write('\n{"type": "cost-state"}\n')
+        if second_copy_fails:
+            monkeypatch.setattr(transcript_fs.shutil, "copy2", half_a_copy)
+
+    def half_a_copy(src: str, dst: Path) -> None:
+        dst.write_bytes(b"ha")
+        raise OSError("no space left")
+
+    async def restore(_self_rt: Any, session: SessionRecord) -> None:
+        runtime.storage.update_session(session.id, status=SessionStatus.IDLE)
+
+    async def probe(*_: Any, **__: Any) -> AccountProbeResult:
+        return AccountProbeResult(account_key="claude:work@co", account_label="w")
+
+    monkeypatch.setattr(plugin, "terminate_session", terminate)
+    monkeypatch.setattr(plugin, "restore_session", restore)
+    monkeypatch.setattr("waypoint.runtime.probe_account", probe)
+    monkeypatch.setattr("waypoint.runtime._AGENT_EXIT_SECONDS", 0)
+
+    updated = await runtime.update_launch_settings(
+        "s1", LaunchSettingsUpdateRequest(account_profile_id="work", restart=True)
+    )
+
+    # A second copy that fails leaves the first, and the session starts on it.
+    assert updated.account_profile_id == "work"
+    assert updated.status == SessionStatus.IDLE
+    assert copy.read_bytes() == (first if second_copy_fails else thread.read_bytes())

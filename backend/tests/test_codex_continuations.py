@@ -392,9 +392,10 @@ async def _delete(app: Any, thread_id: str, where: str = "") -> httpx.Response:
 async def test_delete_reads_the_archive_of_every_home_that_shares_the_sessions(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "default"))
+    default = tmp_path / "default"
+    monkeypatch.setenv("CODEX_HOME", str(default))
     one, two, apart = (tmp_path / name for name in ("one", "two", "apart"))
-    first, fork, unrelated = _ids(3)
+    first, fork, unrelated, unlisted = _ids(4)
     parent = _rollout(one, first)
     two.mkdir()
     (two / "sessions").symlink_to(one / "sessions")
@@ -411,6 +412,17 @@ async def test_delete_reads_the_archive_of_every_home_that_shares_the_sessions(
         f"In use by archived thread {fork}; delete it with Codex first"
     )
     assert parent.exists()
+
+    # The default home is no profile, and can share them too.
+    (two / "archived_sessions").rename(tmp_path / "gone")
+    default.mkdir()
+    (default / "sessions").symlink_to(one / "sessions")
+    _rollout(default, unlisted, continues=first, store="archived_sessions")
+    response = await _delete(app, first, "?account_profile_id=one")
+
+    assert response.json()["detail"] == (
+        f"In use by archived thread {unlisted}; delete it with Codex first"
+    )
 
 
 @pytest.mark.asyncio

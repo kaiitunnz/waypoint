@@ -85,6 +85,10 @@ class TranscriptFilesystem(Protocol):
         """The full paths ``pattern`` matches under ``root``, ``[]`` for none."""
         ...
 
+    def matches(self, root: str, pattern: str) -> list[str]:
+        """``glob``, raising when it cannot be told what is there."""
+        ...
+
     def lines(self, path: str) -> Iterator[bytes]:
         """The lines of the file at ``path``, each with its newline."""
         ...
@@ -152,8 +156,11 @@ class LocalTranscriptFilesystem:
         Path(path).symlink_to(target, target_is_directory=True)
 
     def copy_file(self, src: str, dst: str, mode: int) -> None:
-        shutil.copy2(src, dst)
-        Path(dst).chmod(mode)
+        # A copy that fails part way leaves what was at ``dst`` as it was.
+        staged = Path(f"{dst}.waypoint-copy")
+        shutil.copy2(src, staged)
+        staged.chmod(mode)
+        staged.replace(os.path.realpath(dst))
 
     def expanduser(self, path: str) -> str:
         return os.path.expanduser(path)
@@ -163,6 +170,9 @@ class LocalTranscriptFilesystem:
         if not base.is_dir():
             return []
         return sorted(str(match) for match in base.glob(pattern))
+
+    def matches(self, root: str, pattern: str) -> list[str]:
+        return self.glob(root, pattern)
 
     def lines(self, path: str) -> Iterator[bytes]:
         with Path(path).open("rb") as handle:

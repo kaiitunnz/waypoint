@@ -8,6 +8,7 @@ plugins with temporary config dirs, through the TranscriptFilesystem seam
 
 import json
 import os
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -1162,7 +1163,10 @@ def test_a_switch_refuses_copies_that_went_different_ways(
     other = _own_thread(b, agent, *there)
     before = here.read_bytes(), other.read_bytes()
 
-    with pytest.raises(TranscriptUnavailableError, match="another copy"):
+    # It names the target's file whole, so that a person can move it away.
+    with pytest.raises(
+        TranscriptUnavailableError, match=re.escape(f"another copy of {other},")
+    ):
         _move(agent, a, b)
 
     assert (here.read_bytes(), other.read_bytes()) == before

@@ -17,7 +17,7 @@ the worst outcome is a wrong turn that itself degrades to a clean,
 non-destructive
 :class:`~waypoint.backends.transcripts.TranscriptUnavailableError` further down
 the policy (a stale symlink target compares unequal, a copy finds no source, a
-final re-check reports the thread still unavailable). ``glob_artifacts`` and
+final re-check reports the thread still unavailable). ``matches``, ``glob_artifacts`` and
 ``size`` raise that error instead: a switch that took "cannot tell" for "not
 there" would use or copy over an older thread. ``copy_boundary`` raises it too:
 its caller waits for a copy that is not written yet, and must not wait for a
@@ -177,18 +177,21 @@ class RemoteTranscriptFilesystem:
                     return None
         return found
 
+    def matches(self, root: str, pattern: str) -> list[str]:
+        result = self._run("glob", root, pattern)
+        if not isinstance(paths := result.get("paths"), list):
+            raise TranscriptUnavailableError(
+                f"cannot look for the transcript: {result.get('error', 'no answer')}"
+            )
+        return paths
+
     def glob_artifacts(
         self, session: SessionRecord, plugin: Any, config_dir: str
     ) -> list[str]:
         pattern = plugin.native_thread_artifact_glob(session)
         if pattern is None:
             return []
-        result = self._run("glob", config_dir, pattern)
-        if not isinstance(paths := result.get("paths"), list):
-            raise TranscriptUnavailableError(
-                f"cannot look for the transcript: {result.get('error', 'no answer')}"
-            )
-        return paths
+        return self.matches(config_dir, pattern)
 
     def find_clear_successors(
         self, root: str, pattern: str, parent_id: str, max_age_seconds: float

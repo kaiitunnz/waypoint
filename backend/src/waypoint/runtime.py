@@ -236,6 +236,8 @@ TMUX_TRANSPORT_ID = "tmux"
 _USAGE_PROVIDER_HTTP_TIMEOUT = 15.0
 # How long an event Waypoint adds itself waits for the agent's transcript.
 _SETTLE_TRANSCRIPT_TIMEOUT_SECONDS = 2.0
+# A killed pane's agent is not waited for, and writes on for a moment.
+_AGENT_EXIT_SECONDS = 1.0
 
 
 @dataclass(frozen=True)
@@ -4244,6 +4246,7 @@ class SessionRuntime:
             else caps
         )
         fresh_thread_restarter: FreshThreadRestarting | None = None
+        copy_again: Callable[[], ThreadAvailability] | None = None
         turn_flushed = False
         # A pending approval/question can't be carried to another interface; note
         # its cancellation so the transition is observable in the transcript.
@@ -4511,7 +4514,7 @@ class SessionRuntime:
                         # (~8-15 round-trips), which would freeze the event
                         # loop for every other session; the local fs is fast
                         # but wrapping uniformly keeps one code path.
-                        transcript_availability = await asyncio.to_thread(
+                        copy_thread = partial(
                             ensure_thread_available,
                             plugin,
                             session,
@@ -4522,6 +4525,7 @@ class SessionRuntime:
                             native_thread_store=caps.native_thread_store,
                             fs=fs,
                         )
+                        transcript_availability = await asyncio.to_thread(copy_thread)
                     except TranscriptUnavailableError as exc:
                         await self.broadcast_session_list()
                         raise HTTPException(
@@ -4564,6 +4568,8 @@ class SessionRuntime:
                                 ),
                             )
                         fresh_thread_restarter = plugin
+                    elif profile.transcript_policy == "copy_thread_on_switch":
+                        copy_again = copy_thread
 
         # A cleared profile must not keep stale provenance; null the triple
         # here. A profile change stamps it from the probe above; other edits
@@ -4615,6 +4621,17 @@ class SessionRuntime:
             session.id, plugin.terminate_session(self, session)
         )
         await self._cancel_context_usage_source(session.id)
+        if copy_again is not None:
+            # The agent wrote on until it ended, an interrupted reply included.
+            await asyncio.sleep(_AGENT_EXIT_SECONDS)
+            try:
+                await asyncio.to_thread(copy_again)
+            except Exception:  # the session starts on the first copy
+                log.warning(
+                    "cannot bring the copy of %s's transcript up to date",
+                    session.id,
+                    exc_info=True,
+                )
         # Read again: a source change takes no session lock, so one may have
         # landed since the switch began.
         current_usage = UsageSelection.of(self.get_session(session.id))

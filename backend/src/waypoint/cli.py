@@ -10,7 +10,7 @@ import sqlite3
 import subprocess
 import sys
 import time
-from collections.abc import AsyncIterator, Callable, Iterator, Mapping
+from collections.abc import AsyncIterator, Callable, Collection, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from importlib.metadata import PackageNotFoundError
@@ -6845,6 +6845,19 @@ def maintenance_trim_events(
         storage.close()
 
 
+_SessionsOption = Annotated[
+    list[str] | None,
+    typer.Option("--session", help="Only this session. Repeatable."),
+]
+
+
+def _require_sessions(storage: Storage, session_ids: Collection[str]) -> None:
+    if unknown := [one for one in session_ids if not storage.get_session(one)]:
+        raise typer.BadParameter(
+            f"No session {', '.join(unknown)}.", param_hint="--session"
+        )
+
+
 def _merge_line(stats: MergeStats) -> str:
     line = (
         f"{stats.items:,} items, {stats.rows_before:,} events -> "
@@ -6859,10 +6872,7 @@ def _merge_line(stats: MergeStats) -> str:
 @maintenance_app.command("merge-streamed-events")
 def maintenance_merge_streamed_events(
     ctx: typer.Context,
-    session: Annotated[
-        list[str] | None,
-        typer.Option("--session", help="Only this session. Repeatable."),
-    ] = None,
+    session: _SessionsOption = None,
     yes: Annotated[
         bool,
         typer.Option(
@@ -6917,10 +6927,7 @@ def maintenance_merge_streamed_events(
     session_ids = dict.fromkeys(session or ())
     storage = Storage(settings.database_path)
     try:
-        if unknown := [one for one in session_ids if not storage.get_session(one)]:
-            raise typer.BadParameter(
-                f"No session {', '.join(unknown)}.", param_hint="--session"
-            )
+        _require_sessions(storage, session_ids)
         report = merge_stored_items(
             storage,
             get_registry(),
@@ -6953,18 +6960,22 @@ def maintenance_merge_streamed_events(
     )
 
 
-def _session_cleanup_line(cleanup: SessionCleanup) -> str:
+def _session_cleanup_line(cleanup: SessionCleanup, *, applied: bool) -> str:
     parts = []
     if notes := cleanup.notes:
         parts.append(
-            f"{notes.removed:,} notes removed, {notes.slimmed:,} rewritten, "
+            f"{notes.removed:,} notes {'removed' if applied else 'to remove'}, "
+            f"{notes.slimmed:,} {'rewritten' if applied else 'to rewrite'}, "
             f"{notes.freed / 1e6:.1f} MB"
         )
-    if pictures := cleanup.pictures:
+    if (pictures := cleanup.pictures).events:
         parts.append(
-            f"{pictures.events:,} events without their pictures, "
+            f"{pictures.events:,} events "
+            f"{'without' if applied else 'to lose'} their pictures, "
             f"{pictures.freed / 1e6:.1f} MB"
         )
+    if pictures.left:
+        parts.append(f"{pictures.left:,} events keep their pictures")
     if cleanup.changed:
         parts.append(f"{cleanup.changed:,} changed while read")
     return "; ".join(parts)
@@ -6989,7 +7000,7 @@ def _cleanup_summary(report: CleanupReport, *, applied: bool) -> Iterator[str]:
             f"{'still hold' if applied else 'would keep'} their whole diff, "
             "which their preview shows only part of."
         )
-    if pictures:
+    if pictures.events:
         take = "take" if applied else "would take"
         yield (
             f"Pictures in old events: {pictures.events:,} events in "
@@ -7010,7 +7021,7 @@ def _cleanup_summary(report: CleanupReport, *, applied: bool) -> Iterator[str]:
         if count
     ]
     if left:
-        yield f"  Events left as they are: {', '.join(left)}."
+        yield f"Events that keep their pictures: {', '.join(left)}."
     if report.total.changed:
         yield f"{report.total.changed:,} rows changed while read; run it again."
 
@@ -7056,10 +7067,7 @@ def _vacuum_advice(database: Path, kept_bytes: int) -> str:
 @maintenance_app.command("clean-history")
 def maintenance_clean_history(
     ctx: typer.Context,
-    session: Annotated[
-        list[str] | None,
-        typer.Option("--session", help="Only this session. Repeatable."),
-    ] = None,
+    session: _SessionsOption = None,
     yes: Annotated[
         bool,
         typer.Option(
@@ -7094,10 +7102,7 @@ def maintenance_clean_history(
     session_ids = dict.fromkeys(session or ())
     storage = Storage(settings.database_path, read_only=not yes)
     try:
-        if unknown := [one for one in session_ids if not storage.get_session(one)]:
-            raise typer.BadParameter(
-                f"No session {', '.join(unknown)}.", param_hint="--session"
-            )
+        _require_sessions(storage, session_ids)
         attachments = AttachmentStore(settings.attachments_dir)
         registry = get_registry()
         report = clean_history(
@@ -7108,7 +7113,7 @@ def maintenance_clean_history(
             apply=yes,
             session_ids=session_ids,
             on_session=lambda session_id, cleanup: typer.echo(
-                f"{session_id}: {_session_cleanup_line(cleanup)}"
+                f"{session_id}: {_session_cleanup_line(cleanup, applied=yes)}"
             ),
         )
         kept = storage.used_bytes()
@@ -7118,12 +7123,13 @@ def maintenance_clean_history(
     for line in summary or ["Nothing to clean."]:
         typer.echo(line)
     if not yes:
-        if report.total:
-            typer.echo("Dry run: nothing was changed. Run with --yes to clean.")
-            # What the database would hold once cleaned.
-            kept -= report.total.notes.freed + report.total.pictures.freed
-        else:
+        if not report.changes:
+            if summary:
+                typer.echo("Dry run: nothing was changed.")
             return
+        typer.echo("Dry run: nothing was changed. Run with --yes to clean.")
+        # What the database would hold once cleaned.
+        kept -= report.total.notes.freed + report.total.pictures.freed
     typer.echo(_vacuum_advice(settings.database_path, max(kept, 0)))
 
 

@@ -4623,6 +4623,10 @@ class SessionRuntime:
         await self._cancel_context_usage_source(session.id)
         if copy_again is not None:
             # The agent wrote on until it ended, an interrupted reply included.
+            # Each step of a copy has its own bound, and the pane is gone, so a
+            # send has to wait for the restore.
+            self.restores.disarm(session.id)
+            self.storage.update_session(session.id, status=SessionStatus.EXITED)
             await asyncio.sleep(_AGENT_EXIT_SECONDS)
             try:
                 await asyncio.to_thread(copy_again)

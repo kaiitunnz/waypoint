@@ -10,6 +10,7 @@ policy branching.
 
 import os
 import shutil
+import tempfile
 from collections.abc import Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
@@ -157,10 +158,17 @@ class LocalTranscriptFilesystem:
 
     def copy_file(self, src: str, dst: str, mode: int) -> None:
         # A copy that fails part way leaves what was at ``dst`` as it was.
-        staged = Path(f"{dst}.waypoint-copy")
-        shutil.copy2(src, staged)
-        staged.chmod(mode)
-        staged.replace(os.path.realpath(dst))
+        final = os.path.realpath(dst)
+        handle, staged = tempfile.mkstemp(
+            suffix=".waypoint-copy", dir=os.path.dirname(final)
+        )
+        os.close(handle)
+        try:
+            shutil.copy2(src, staged)
+            os.chmod(staged, mode)
+            os.replace(staged, final)
+        finally:
+            Path(staged).unlink(missing_ok=True)
 
     def expanduser(self, path: str) -> str:
         return os.path.expanduser(path)

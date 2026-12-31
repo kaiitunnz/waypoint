@@ -51,6 +51,7 @@ import re
 import shutil
 import stat as _stat
 import sys
+import tempfile
 import time
 from collections.abc import Callable
 
@@ -190,14 +191,23 @@ def op_symlink(path, target):
 
 
 def op_copy_file(src, dst, mode):
+    # A copy that fails part way leaves what was at ``dst`` as it was.
+    staged = None
     try:
-        staged = _u(dst) + ".waypoint-copy"
+        final = os.path.realpath(_u(dst))
+        handle, staged = tempfile.mkstemp(
+            suffix=".waypoint-copy", dir=os.path.dirname(final)
+        )
+        os.close(handle)
         shutil.copy2(_u(src), staged)
         os.chmod(staged, int(mode))
-        os.replace(staged, os.path.realpath(_u(dst)))
+        os.replace(staged, final)
     except OSError as exc:
         emit({"error": str(exc)})
         return
+    finally:
+        if staged is not None and os.path.exists(staged):
+            os.remove(staged)
     emit({"ok": True})
 
 

@@ -7,6 +7,7 @@ GET projection are covered directly.
 """
 
 import json
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -1239,9 +1240,9 @@ async def test_a_setting_change_keeps_the_read_state(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("second_copy_fails", [False, True], ids=["", "copy fails"])
+@pytest.mark.parametrize("second_copy", ["works", "fails", "is slow"])
 async def test_a_profile_switch_takes_what_the_agent_wrote_as_it_ended(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, second_copy_fails: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, second_copy: str
 ) -> None:
     current, target = tmp_path / "current", tmp_path / "target"
     thread = _write_claude_thread(current)
@@ -1268,12 +1269,20 @@ async def test_a_profile_switch_takes_what_the_agent_wrote_as_it_ended(
         # What an agent writes as it ends, after the first copy was taken.
         with thread.open("a") as handle:
             handle.write('\n{"type": "cost-state"}\n')
-        if second_copy_fails:
-            monkeypatch.setattr(transcript_fs.shutil, "copy2", half_a_copy)
+        monkeypatch.setattr(transcript_fs.shutil, "copy2", copy_after_teardown)
 
-    def half_a_copy(src: str, dst: Path) -> None:
-        dst.write_bytes(b"ha")
-        raise OSError("no space left")
+    copy2 = transcript_fs.shutil.copy2
+    seen: list[SessionStatus] = []
+
+    def copy_after_teardown(src: str, dst: str) -> None:
+        # A send made now has to wait: the process is gone.
+        seen.append(runtime.get_session("s1").status)
+        if second_copy == "fails":
+            Path(dst).write_bytes(b"ha")
+            raise OSError("no space left")
+        if second_copy == "is slow":
+            time.sleep(0.6)
+        copy2(src, dst)
 
     async def restore(_self_rt: Any, session: SessionRecord) -> None:
         runtime.storage.update_session(session.id, status=SessionStatus.IDLE)
@@ -1285,6 +1294,8 @@ async def test_a_profile_switch_takes_what_the_agent_wrote_as_it_ended(
     monkeypatch.setattr(plugin, "restore_session", restore)
     monkeypatch.setattr("waypoint.runtime.probe_account", probe)
     monkeypatch.setattr("waypoint.runtime._AGENT_EXIT_SECONDS", 0)
+    # A copy outlasting the restart's deadline must not strand the session.
+    monkeypatch.setattr(runtime.restores, "_timeout", 0.3)
 
     updated = await runtime.update_launch_settings(
         "s1", LaunchSettingsUpdateRequest(account_profile_id="work", restart=True)
@@ -1293,4 +1304,8 @@ async def test_a_profile_switch_takes_what_the_agent_wrote_as_it_ended(
     # A second copy that fails leaves the first, and the session starts on it.
     assert updated.account_profile_id == "work"
     assert updated.status == SessionStatus.IDLE
-    assert copy.read_bytes() == (first if second_copy_fails else thread.read_bytes())
+    assert seen == [SessionStatus.EXITED]
+    assert copy.read_bytes() == (
+        first if second_copy == "fails" else thread.read_bytes()
+    )
+    assert [path.name for path in copy.parent.iterdir()] == [copy.name]

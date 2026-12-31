@@ -151,6 +151,11 @@ class RestoreCoordinator:
                 # Any entry left is a restore this close stopped.
                 self._restoring.pop(session_id, None)
 
+    def disarm(self, session_id: str) -> None:
+        """Lift a restart's deadline: what follows bounds itself."""
+        if deadline := self._restarting.get(session_id):
+            deadline.reschedule(None)
+
     async def tear_down(
         self, session_id: str, teardown: Coroutine[Any, Any, None]
     ) -> None:
@@ -223,9 +228,8 @@ class RestoreCoordinator:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND, detail="session not found"
             )
-        if deadline := self._restarting.get(session.id):
-            # The restore has its own bound.
-            deadline.reschedule(None)
+        # The restore has its own bound.
+        self.disarm(session.id)
         if self._is_bounded(session):
             return await self._run_bounded(session, restore, lane)
         try:

@@ -335,6 +335,28 @@ def test_remote_copy_thread_on_switch_takes_the_thread_a_fork_continues(
     assert "size" in op_names
 
 
+def test_remote_copy_that_fails_part_way_leaves_the_file_as_it_was(
+    tmp_path: Path, fake_remote: _FakeRemote, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source, held = tmp_path / "source", tmp_path / "held"
+    source.write_bytes(b"new, longer")
+    held.write_bytes(b"old")
+
+    def half_a_copy(src: str, dst: str) -> None:
+        Path(dst).write_bytes(b"ne")
+        raise OSError("no space left")
+
+    monkeypatch.setattr(script_mod.shutil, "copy2", half_a_copy)
+
+    with pytest.raises(TranscriptUnavailableError, match="no space left"):
+        RemoteTranscriptFilesystem(_launch_target()).copy_file(
+            str(source), str(held), 0o600
+        )
+
+    assert held.read_bytes() == b"old"
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["held", "source"]
+
+
 def test_remote_size_tells_a_missing_file_from_a_host_that_does_not_answer(
     tmp_path: Path, fake_remote: _FakeRemote
 ) -> None:

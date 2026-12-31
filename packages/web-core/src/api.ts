@@ -456,8 +456,8 @@ export async function getForkOptions(host: string, token: string, sessionId: str
     headers: { Authorization: `Bearer ${token}` },
     cache: "no-store",
   });
-  // A server without the route cannot fork part of a conversation.
-  if (response.status === 404 && (await readErrorDetail(response.clone())) === "Not Found") return NO_FORK_OPTIONS;
+  // A server without the route forks only the whole conversation, and takes any point for that.
+  if (response.status === 404 && (await readErrorDetail(response.clone())) === "Not Found") return { ...NO_FORK_OPTIONS, whole_only: true };
   await ensureOk(response, "failed to read where a fork can start and end");
   return (await response.json()) as ForkOptions;
 }

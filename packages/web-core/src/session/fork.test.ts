@@ -52,6 +52,8 @@ describe("where a fork can start", () => {
   it("is the beginning or nothing where the session offers no other", () => {
     expect(forkStartChoices(none, null, events)).toEqual(["beginning", "nothing"]);
     expect(forkStartChoices(null, null, events)).toEqual(["beginning", "nothing"]);
+    // An older server forks everything whatever it is asked for.
+    expect(forkStartChoices({ ...none, whole_only: true }, null, events)).toEqual(["beginning"]);
   });
 });
 

@@ -112,7 +112,7 @@ export function forkStartChoices(options: ForkOptions | null, end: ForkEnd | nul
     "beginning",
     ...(compaction && reachesCompaction(compaction.at, end, events) ? (["compaction"] as const) : []),
     ...(options?.summary ? (["summary"] as const) : []),
-    "nothing",
+    ...(options?.whole_only ? [] : (["nothing"] as const)),
   ];
 }
 

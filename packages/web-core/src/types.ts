@@ -258,6 +258,8 @@ export interface ForkOptions {
   // The last compaction, which can start a fork and may end one.
   compaction: { at: string | null; ends: boolean } | null;
   summary: { focus: boolean } | null;
+  // Set by the client for a server that takes no fork point.
+  whole_only?: boolean;
 }
 
 export interface SessionRecord {

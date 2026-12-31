@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 
 import { Button } from "./Button";
-import { Dialog } from "./Dialog";
+import { Modal } from "./Dialog";
 import { VisuallyHidden } from "./VisuallyHidden";
 import styles from "./ConfirmDialog.module.css";
 
@@ -69,13 +69,12 @@ export function ConfirmDialog({
   const submit = refused ? (action?.onSelect ?? onClose) : () => void confirm();
 
   return (
-    <Dialog
+    <Modal
       open={open}
       onClose={onClose}
       title={refusal?.title ?? title}
       returnFocus={returnFocus}
       onSubmit={busy ? undefined : submit}
-      footerEnd
       footer={
         refusal ? (
           <>
@@ -106,6 +105,6 @@ export function ConfirmDialog({
       <span aria-live="assertive">
         <VisuallyHidden>{refusal ? `${refusal.title}. ${refusal.detail}` : ""}</VisuallyHidden>
       </span>
-    </Dialog>
+    </Modal>
   );
 }

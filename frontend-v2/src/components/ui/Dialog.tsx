@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, type PointerEvent, type ReactNode, type RefObject } from "react";
+import { useRef, useState, type MouseEvent, type PointerEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 
 import { cx } from "@/lib/cx";
@@ -20,8 +20,6 @@ interface DialogProps {
   subtitle?: ReactNode;
   children: ReactNode;
   footer?: ReactNode;
-  // A sheet's footer buttons at the right, as a modal's are.
-  footerEnd?: boolean;
   // No padding around the body, for content that brings its own (lists, pickers).
   flush?: boolean;
   // Modal only.
@@ -53,7 +51,6 @@ function Surface({
   subtitle,
   children,
   footer,
-  footerEnd,
   flush,
   size = "md",
   header,
@@ -89,6 +86,12 @@ function Surface({
     if (drag > 90) onClose();
   }
 
+  function onScrimDown(event: MouseEvent) {
+    // A modal's press would otherwise take the focus that closing returns to the opener.
+    if (variant === "modal") event.preventDefault();
+    onClose();
+  }
+
   const close = (
     <IconButton label="Close" size="sm" onClick={onClose}>
       <Icon name="close" size={18} />
@@ -98,7 +101,7 @@ function Surface({
   const start = closeAlign === "start";
   return createPortal(
     <div className={cx(styles.root, isSheet ? styles.rootSheet : styles.rootModal)}>
-      <div className={styles.scrim} onMouseDown={onClose} aria-hidden="true" />
+      <div className={styles.scrim} onMouseDown={onScrimDown} aria-hidden="true" />
       <div
         ref={panel}
         role="dialog"
@@ -132,7 +135,7 @@ function Surface({
           {hideClose ? null : start ? <span className={styles.closeSlot}>{close}</span> : close}
         </div>
         <div className={cx(styles.body, flush && styles.flush)}>{children}</div>
-        {footer ? <div className={cx(styles.footer, footerEnd && styles.footerEnd)}>{footer}</div> : null}
+        {footer ? <div className={styles.footer}>{footer}</div> : null}
       </div>
     </div>,
     document.body,

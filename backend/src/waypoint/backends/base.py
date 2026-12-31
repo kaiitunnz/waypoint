@@ -171,6 +171,7 @@ class ThreadCheckError(RuntimeError):
 class ContinuingThread(NamedTuple):
     """A thread that continues another's history."""
 
+    # The agent's native id for it.
     thread_id: str
     # Lists of threads to import leave an archived one out.
     archived: bool

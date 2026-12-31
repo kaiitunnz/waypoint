@@ -231,6 +231,7 @@ def _continued_thread_detail(
     """Why a thread is kept, naming each thread that continues it by its session
     where it has one, else by its title in the list of threads to import."""
     names = []
+    own = titles.get(thread_id)
     for other in continuing:
         if session := using.get(other.thread_id):
             names.append(f"session “{session.title or session.id}”")
@@ -238,12 +239,12 @@ def _continued_thread_detail(
             kind = "archived thread" if other.archived else "thread"
             title = titles.get(other.thread_id)
             # A fork takes its source's title until one of them is renamed.
-            if title and title == titles.get(thread_id):
+            if title and title == own:
                 kind = "another thread"
             name = f"“{title}”" if title else other.thread_id
             names.append(f"{kind} {name}")
     if len(names) == 1:
-        noun = "session" if using.get(continuing[0].thread_id) else "thread"
+        noun = "session" if continuing[0].thread_id in using else "thread"
         first = f"delete that {noun} first"
     else:
         first = "delete those first"

@@ -724,22 +724,27 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"thread deletion is not supported for {backend}",
             )
+
         # Refuse to delete a transcript still backing a Waypoint session — its
         # adapter resumes from that file, so removing it would break the live
         # session. (Discovery already hides imported threads from the list.)
-        using = {
-            plugin.native_thread_id(session): session
-            for session in context.runtime.storage.list_sessions()
-            if session.backend == backend
-        }
-        if session := using.get(thread_id):
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail=(
-                    f"thread {thread_id} is in use by session {session.id}; "
-                    "delete that session first"
-                ),
-            )
+        def refuse_while_in_use() -> dict[str | None, SessionRecord]:
+            using = {
+                plugin.native_thread_id(session): session
+                for session in context.runtime.storage.list_sessions()
+                if session.backend == backend
+            }
+            if session := using.get(thread_id):
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=(
+                        f"thread {thread_id} is in use by session {session.id}; "
+                        "delete that session first"
+                    ),
+                )
+            return using
+
+        using = refuse_while_in_use()
         # Nor one another thread's history continues: it could not resume.
         if isinstance(plugin, ThreadContinuations):
             try:
@@ -771,6 +776,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         thread_id, continuing, using, titles, plugin.label
                     ),
                 )
+        # The check above takes seconds on a large home, time enough for a
+        # session to start on the thread.
+        refuse_while_in_use()
         deleted = await plugin.delete_thread(
             context.runtime, thread_id, launch_target_id, account_profile_id
         )

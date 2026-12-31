@@ -25,6 +25,7 @@ from fastapi import HTTPException, status
 from openai_codex.client import CodexClient
 from pydantic import BaseModel, Field
 
+from waypoint.backends.account_profiles import resolve_account_profiles
 from waypoint.backends.base import (
     CompactionSummary,
     ConfigDirReadiness,
@@ -552,7 +553,11 @@ class CodexPlugin(DefaultLaunchContract):
             return []
         if launch_target_id is None:
             home = await self._local_thread_home(runtime, account_profile_id)
-            return await run_read(local_continuations, home, thread_id)
+            # Profiles that share ``sessions`` each archive into their own folder.
+            profiles = resolve_account_profiles(runtime.settings, self.id).values()
+            others = [local_codex_home(profile.config_dir) for profile in profiles]
+            others.append(await self._local_thread_home(runtime, None))
+            return await run_read(local_continuations, home, thread_id, others)
         target = runtime._resolve_launch_target(launch_target_id, self.id)
         if target is None:
             return []

@@ -363,3 +363,77 @@ async def test_delete_is_checked_where_it_would_delete(
         f"In use by thread {fork}; delete that thread first"
     )
     assert parent.exists()
+
+
+def _app(tmp_path: Path, **homes: Path) -> Any:
+    """An app with a Codex account profile for each of ``homes``, listing no
+    thread to import."""
+    profiles = {
+        name: {"label": name, "config_dir": str(home)} for name, home in homes.items()
+    }
+    return create_app(
+        Settings(
+            data_dir=tmp_path / "data",
+            plugin_configs={"codex": {"account_profiles": profiles}},
+        )
+    )
+
+
+async def _delete(app: Any, thread_id: str, where: str = "") -> httpx.Response:
+    headers = {"Authorization": f"Bearer {app.state.context.tokens.issue().token}"}
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        url = f"/api/backends/codex/threads/{thread_id}{where}"
+        return await client.delete(url, headers=headers)
+
+
+@pytest.mark.asyncio
+async def test_delete_reads_the_archive_of_every_home_that_shares_the_sessions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "default"))
+    one, two, apart = (tmp_path / name for name in ("one", "two", "apart"))
+    first, fork, unrelated = _ids(3)
+    parent = _rollout(one, first)
+    two.mkdir()
+    (two / "sessions").symlink_to(one / "sessions")
+    _rollout(two, fork, continues=first, store="archived_sessions")
+    # A home with sessions of its own cannot continue a thread of these.
+    _rollout(apart, _ids(1)[0])
+    _rollout(apart, unrelated, continues=first, store="archived_sessions")
+    app = _app(tmp_path, one=one, two=two, apart=apart)
+
+    response = await _delete(app, first, "?account_profile_id=one")
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == (
+        f"In use by archived thread {fork}; delete it with Codex first"
+    )
+    assert parent.exists()
+
+
+@pytest.mark.asyncio
+async def test_delete_is_refused_for_a_session_that_starts_during_the_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "codex-home"
+    monkeypatch.setenv("CODEX_HOME", str(home))
+    first = _ids(1)[0]
+    path = _rollout(home, first)
+    app = _app(tmp_path)
+    plugin = app.state.context.runtime.registry.get("codex")
+    check = plugin.continuing_threads
+
+    async def check_while_a_session_starts(*args: Any) -> list[ContinuingThread]:
+        found = await check(*args)
+        app.state.context.storage.create_session(_session(tmp_path, first))
+        return found
+
+    monkeypatch.setattr(plugin, "continuing_threads", check_while_a_session_starts)
+
+    response = await _delete(app, first)
+
+    assert response.status_code == 409
+    assert "delete that session first" in response.json()["detail"]
+    assert path.exists()

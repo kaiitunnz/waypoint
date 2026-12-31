@@ -7,16 +7,17 @@ read every rollout raises ``ThreadCheckError``.
 """
 
 import os
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator, Sequence
 from pathlib import Path
 
 from waypoint.backends.base import ContinuingThread, ThreadCheckError
 from waypoint.backends.codex.forking import RolloutFormatError, history_base
 from waypoint.launch_targets import SshLaunchTargetConfig
 
+_SESSIONS = "sessions"
 _ARCHIVE = "archived_sessions"
 # Where a Codex home keeps rollouts.
-_STORES = ("sessions", _ARCHIVE)
+_STORES = (_SESSIONS, _ARCHIVE)
 _ROLLOUT_PREFIX = "rollout-"
 _ROLLOUT_SUFFIX = ".jsonl"
 # Compressed rollouts, whose first record cannot be read here.
@@ -26,10 +27,23 @@ _UNREADABLE = "__WP_UNREADABLE__"
 _CHECKED = "__WP_CHECKED__"
 
 
-def local_continuations(home: Path, thread_id: str) -> list[ContinuingThread]:
-    """The threads under the Codex ``home`` that continue ``thread_id``. Blocking."""
+def local_continuations(
+    home: Path, thread_id: str, others: Sequence[Path] = ()
+) -> list[ContinuingThread]:
+    """The threads under the Codex ``home`` that continue ``thread_id``, and those
+    archived in any of ``others`` that shares its ``sessions``. Blocking."""
     found: list[ContinuingThread] = []
-    for path in _rollouts(home):
+    stores = {(home / store).resolve(): home / store for store in _STORES}
+    for other in others:
+        try:
+            if not (other / _SESSIONS).samefile(home / _SESSIONS):
+                continue
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            raise ThreadCheckError(f"cannot look into {other}: {exc.strerror}") from exc
+        stores.setdefault((other / _ARCHIVE).resolve(), other / _ARCHIVE)
+    for path in _rollouts(stores.values()):
         try:
             with path.open("rb") as handle:
                 first = handle.readline()
@@ -40,12 +54,11 @@ def local_continuations(home: Path, thread_id: str) -> list[ContinuingThread]:
     return found
 
 
-def _rollouts(home: Path) -> Iterator[Path]:
+def _rollouts(stores: Iterable[Path]) -> Iterator[Path]:
     def fail(exc: OSError) -> None:
         raise ThreadCheckError(f"cannot list {exc.filename}: {exc.strerror}") from exc
 
-    for store in _STORES:
-        top = home / store
+    for top in stores:
         try:
             top.stat()
         except FileNotFoundError:

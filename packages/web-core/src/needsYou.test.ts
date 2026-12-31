@@ -9,6 +9,7 @@ import {
   buildQueue,
   decodeNeedsId,
   gateRouteId,
+  namesPath,
   needsCounts,
   needsHref,
   parseNeedsId,
@@ -307,5 +308,32 @@ describe("an approval titled by the call's summary", () => {
     expect(rowLine(row, askTitle(ask, "/srv/app"))).toBe(command);
     // The ask's own title is not said twice.
     expect(rowLine({ ...row, text: ask.title }, { text: ask.title, marked: false })).toBeNull();
+  });
+});
+
+describe("namesPath", () => {
+  const cwd = "/work/app";
+  const path = "/work/app/src/parser/tokenizer.py";
+
+  it("finds the file in full or from the session's folder", () => {
+    expect(namesPath(`Approve Edit on ${path}`, path, cwd)).toBe(true);
+    expect(namesPath("edit: edit (src/parser/tokenizer.py)", path, cwd)).toBe(true);
+    expect(namesPath("edit: edit (README.md, src/parser/tokenizer.py)", path, `${cwd}/`)).toBe(true);
+    expect(namesPath("Update `src/parser/tokenizer.py`", path, cwd)).toBe(true);
+  });
+
+  it("does not take another file, a longer name or a part of the path for it", () => {
+    expect(namesPath("Approve Edit", path, cwd)).toBe(false);
+    expect(namesPath("edit: edit (*)", path, cwd)).toBe(false);
+    expect(namesPath("edit: edit (tokenizer.py)", path, cwd)).toBe(false);
+    expect(namesPath("edit: edit (src/parser/tokenizer.pyc)", path, cwd)).toBe(false);
+    expect(namesPath("edit: edit (lib/src/parser/tokenizer.py)", path, cwd)).toBe(false);
+    expect(namesPath("Approve Edit on /work/app/src/parser/tokenizer.py.bak", path, cwd)).toBe(false);
+  });
+
+  it("reads a path's own punctuation as text", () => {
+    expect(namesPath("edit: edit (app/(shop)/[id]/page.tsx)", "/work/app/app/(shop)/[id]/page.tsx", cwd)).toBe(true);
+    expect(namesPath("edit: edit (a+b.txt)", "/work/app/a+b.txt", cwd)).toBe(true);
+    expect(namesPath("edit: edit (aab.txt)", "/work/app/a+b.txt", cwd)).toBe(false);
   });
 });

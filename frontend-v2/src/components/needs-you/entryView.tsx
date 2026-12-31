@@ -2,8 +2,9 @@ import type { ReactNode } from "react";
 
 import { gateHeadline, gateView } from "@waypoint/web-core/board";
 import { inboxBlockChips } from "@waypoint/web-core/inbox";
-import { askRow, rowLine, type QueueEntry } from "@waypoint/web-core/needsYou";
+import { askRow, namesPath, rowLine, type QueueEntry } from "@waypoint/web-core/needsYou";
 import { askTitle } from "@waypoint/web-core/pendingAskActions";
+import { plainTitle } from "@waypoint/web-core/session/summary";
 import type { AskSession } from "@waypoint/web-core/session/wholeRequest";
 import { splitPath } from "@waypoint/web-core/workspacePaths";
 
@@ -44,12 +45,13 @@ export function entryView(
         ? { text: ask.question.questions[0].question, marked: false }
         : askTitle(ask, session.cwd);
     const line = rowLine(request, title);
+    const titled = request.path !== null && namesPath(plainTitle(title), request.path, session.cwd);
     return {
       lead: <StatusLamp state="needs" size="sm" flat />,
       name: ask.session_title,
       kind: agentName(ask.session_backend),
       headline: <TitleText title={title} />,
-      detail: request.path ? (
+      detail: titled ? null : request.path ? (
         <PathLabel {...splitPath(request.path)} full={request.path} />
       ) : line !== null ? (
         // Each line of a wrapped command hangs under its own start.

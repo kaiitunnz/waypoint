@@ -168,6 +168,17 @@ export function questionLine(ask: PendingQuestionAsk): string {
   return recommended ? `${count}, ${stripRecommendedSuffix(recommended.label)} recommended` : count;
 }
 
+// What may stand on either side of a path named in a sentence, a list or backticks.
+const BEFORE_PATH = String.raw`(?<![^\s(\[\x60'"])`;
+const AFTER_PATH = String.raw`(?![^\s)\]\x60'",:;])`;
+
+// Whether `text` names the file at `path`, in full or from the session's folder, so a surface shows it once.
+export function namesPath(text: string, path: string, cwd: string): boolean {
+  const folder = `${cwd.replace(/\/+$/, "")}/`;
+  const spellings = cwd && path.startsWith(folder) ? [path, path.slice(folder.length)] : [path];
+  return spellings.some((spelling) => new RegExp(`${BEFORE_PATH}${spelling.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}${AFTER_PATH}`).test(text));
+}
+
 export interface AskLine {
   text: string;
   // A command or path, set in mono.

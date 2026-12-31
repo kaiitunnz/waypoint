@@ -42,14 +42,15 @@ import logging
 import subprocess
 from collections.abc import Iterator
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any, NamedTuple
 
+from waypoint.backends.transcript_fs import LocalTranscriptFilesystem
 from waypoint.backends.transcript_fs_remote_script import TranscriptFormatError
 from waypoint.backends.transcripts import TranscriptUnavailableError
 from waypoint.launch_targets import SshLaunchTargetConfig
 from waypoint.schemas import SessionRecord
 
+_LINES_FIRST_BYTES = 64 * 1024
 _LINES_CHUNK_BYTES = 4 * 1024 * 1024
 log = logging.getLogger("waypoint.backends.transcript_fs_remote")
 
@@ -284,10 +285,10 @@ class RemoteTranscriptFilesystem:
 
     # -- mutating ops: raise on any failure, transport or remote
 
-    def size(self, path: str) -> int:
+    def size(self, path: str) -> int | None:
         result = self._run("size", path)
         size = result.get("size")
-        if not isinstance(size, int):
+        if "size" not in result or not isinstance(size, int | None):
             raise TranscriptUnavailableError(
                 f"remote size lookup failed for {path}: "
                 f"{result.get('error', 'unknown error')}"
@@ -341,19 +342,24 @@ class RemoteTranscriptFilesystem:
         at a time. Raises ``TranscriptUnavailableError`` when it cannot be read."""
         rest = b""
         offset = 0
+        limit = _LINES_FIRST_BYTES
         while True:
-            read = self.read_range(path, offset, _LINES_CHUNK_BYTES)
-            if not isinstance(read, RemoteRead):
-                raise TranscriptUnavailableError("cannot read the remote transcript")
-            if not read.data:
+            if not (data := self.read_bytes(path, offset, limit)):
                 break
-            offset += len(read.data)
-            pieces = (rest + read.data).split(b"\n")
+            offset += len(data)
+            # A reader of the first record alone pays for no more than this.
+            limit = min(limit * 2, _LINES_CHUNK_BYTES)
+            pieces = (rest + data).split(b"\n")
             rest = pieces.pop()
             for piece in pieces:
                 yield piece + b"\n"
         if rest:
             yield rest
+
+    def read_bytes(self, path: str, offset: int, limit: int) -> bytes:
+        if not isinstance(read := self.read_range(path, offset, limit), RemoteRead):
+            raise TranscriptUnavailableError("cannot read the remote transcript")
+        return read.data
 
     def remove(self, path: str) -> None:
         self._mutate("remove", path)
@@ -449,8 +455,9 @@ def transcript_lines(
 ) -> Iterator[bytes]:
     """The lines of a transcript here or on ``launch_target``, each with its
     newline. Blocking."""
-    if launch_target is None:
-        with Path(path).open("rb") as handle:
-            yield from handle
-    else:
-        yield from RemoteTranscriptFilesystem(launch_target).lines(path)
+    fs = (
+        LocalTranscriptFilesystem()
+        if launch_target is None
+        else RemoteTranscriptFilesystem(launch_target)
+    )
+    yield from fs.lines(path)

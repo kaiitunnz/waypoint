@@ -97,14 +97,16 @@ policy decides how:
 - **`symlink_shared`** — make the target profile's native transcript store a
   symlink to a shared directory (requires `shared_transcript_dir`), so every
   profile pointed at that directory reads and writes the same threads. See below.
-- **`copy_thread_on_switch`** — copy just the current thread's artifacts into the
-  target config dir on the switch. Use for fully independent config dirs.
+- **`copy_thread_on_switch`** — copy the current thread's artifacts, and those
+  it continues, into the target config dir on the switch. Use for fully
+  independent config dirs.
 
-A Codex thread forked from another continues that thread's file, so it needs
-that file too, and so on back to the first. Every policy asks for the whole
-chain: `copy_thread_on_switch` copies it, and replaces a file the target already
-holds only when the source's starts with all of it. A switch is refused where an
-earlier file is missing, or where the target's copy is shorter and differs.
+A forked Codex thread can continue its source's file (Codex 0.177 or newer), and
+then needs that file too, and so on back to the first. Every policy asks for the
+whole chain: `copy_thread_on_switch` copies it, and replaces an earlier file the
+target already holds only when the source's starts with all of it. A switch is
+refused where an earlier file is missing or cannot be read, or where the target
+holds a different copy of one.
 
 #### How `symlink_shared` resolves transcripts
 

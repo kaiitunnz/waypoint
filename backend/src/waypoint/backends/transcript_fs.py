@@ -86,9 +86,14 @@ class TranscriptFilesystem(Protocol):
         """The lines of the file at ``path``, each with its newline."""
         ...
 
-    def size(self, path: str) -> int:
-        """The length in bytes of the file at ``path``. Raises when it cannot be
-        told."""
+    def size(self, path: str) -> int | None:
+        """The length in bytes of the file at ``path``, or ``None`` where there is
+        none. Raises when that cannot be told."""
+        ...
+
+    def read_bytes(self, path: str, offset: int, limit: int) -> bytes:
+        """At most ``limit`` bytes of the file at ``path`` from ``offset``. Raises
+        when it cannot be read."""
         ...
 
     def glob_artifacts(
@@ -155,8 +160,16 @@ class LocalTranscriptFilesystem:
         with Path(path).open("rb") as handle:
             yield from handle
 
-    def size(self, path: str) -> int:
-        return Path(path).stat().st_size
+    def size(self, path: str) -> int | None:
+        try:
+            return Path(path).stat().st_size
+        except FileNotFoundError:
+            return None
+
+    def read_bytes(self, path: str, offset: int, limit: int) -> bytes:
+        with Path(path).open("rb") as handle:
+            handle.seek(offset)
+            return handle.read(limit)
 
     def glob_artifacts(
         self, session: SessionRecord, plugin: "BackendPlugin", config_dir: str

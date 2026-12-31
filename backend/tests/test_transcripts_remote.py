@@ -334,6 +334,33 @@ def test_remote_copy_thread_on_switch_takes_the_thread_a_fork_continues(
     assert "size" in op_names
 
 
+def test_remote_size_tells_a_missing_file_from_a_host_that_does_not_answer(
+    tmp_path: Path, fake_remote: _FakeRemote
+) -> None:
+    fs = RemoteTranscriptFilesystem(_launch_target())
+    held = tmp_path / "held"
+    held.write_bytes(b"1234")
+
+    assert fs.size(str(held)) == 4
+    assert fs.size(str(tmp_path / "absent")) is None
+    fake_remote.force_error("size", "ssh: connection reset")
+    with pytest.raises(TranscriptUnavailableError, match="connection reset"):
+        fs.size(str(held))
+
+
+def test_remote_first_line_is_read_without_the_rest(
+    tmp_path: Path, fake_remote: _FakeRemote
+) -> None:
+    path = tmp_path / "rollout"
+    path.write_bytes(b"first\n" + b"x" * (1024 * 1024))
+
+    assert next(RemoteTranscriptFilesystem(_launch_target()).lines(str(path))) == (
+        b"first\n"
+    )
+    [(_, args)] = [call for call in fake_remote.calls if call[0] == "read_range"]
+    assert int(args[-1]) <= 64 * 1024
+
+
 def test_remote_copy_thread_on_switch_reports_unpersisted_source(
     tmp_path: Path, fake_remote: _FakeRemote
 ) -> None:

@@ -243,16 +243,27 @@ def last_compaction(turns: Sequence[Turn]) -> CompactionPoint | None:
     return None
 
 
-def history_base(lines: Iterable[bytes]) -> tuple[str, int] | None:
-    """The thread the rollout with these ``lines`` continues, and how many bytes of
-    that thread's file it continues from. From 0.177 a thread's own fork writes
-    only what follows, and names the rest in its first record. Blocking."""
+class HistoryBase(NamedTuple):
+    """Where a rollout's history goes on from."""
+
+    # The thread whose rollout it continues.
+    thread_id: str
+    # How many of that file's bytes it takes.
+    end: int
+
+
+def history_base(lines: Iterable[bytes]) -> HistoryBase | None:
+    """What the rollout with these ``lines`` continues, if anything. From 0.177 a
+    thread's own fork writes only what follows, and names the rest in its first
+    record. Raises ``RolloutFormatError`` when that record cannot be read.
+    Blocking."""
     first = next(iter(lines), b"")
     try:
-        base = json.loads(first)["payload"].get("history_base")
+        # A record from before rollouts had a payload names no thread.
+        base = json.loads(first).get("payload", {}).get("history_base")
         if base is None:
             return None
-        return str(base["thread_id"]), int(base["end_byte_offset"])
+        return HistoryBase(str(base["thread_id"]), int(base["end_byte_offset"]))
     except (ValueError, TypeError, KeyError, AttributeError) as exc:
         raise RolloutFormatError("its first record is not as expected") from exc
 

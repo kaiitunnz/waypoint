@@ -343,6 +343,7 @@ def _merge_staged_into_shared(
 class EarlierTranscript(NamedTuple):
     """A file that a thread's history continues."""
 
+    # Where it is.
     path: str
     # How many of its bytes the history holds.
     end: int
@@ -387,22 +388,40 @@ def _extends(fs: TranscriptFilesystem, path: str, shorter: str) -> bool:
     return all(next(lines, b"").startswith(line) for line in fs.lines(shorter))
 
 
+# Enough of the history before the point a thread goes on from to tell two copies
+# of it apart.
+_ALIKE_BYTES = 4096
+
+
+def _reads_alike(fs: TranscriptFilesystem, one: str, other: str, end: int) -> bool:
+    """Whether the two files hold the same bytes just before ``end``."""
+    start = max(0, end - _ALIKE_BYTES)
+    length = end - start
+    return fs.read_bytes(one, start, length) == fs.read_bytes(other, start, length)
+
+
 def _holds_thread(
     plugin: "BackendPlugin",
     session: SessionRecord,
     config_dir: str,
     fs: TranscriptFilesystem,
 ) -> bool:
-    """Whether ``config_dir`` holds the thread's files and all they continue."""
+    """Whether ``config_dir`` holds the thread's files and all they continue.
+    Raises ``TranscriptUnavailableError`` when it holds the former and not all of
+    the latter."""
     if not (artifacts := fs.glob_artifacts(session, plugin, config_dir)):
         return False
     try:
-        return all(
-            fs.size(earlier.path) >= earlier.end
-            for earlier in _earlier(plugin, session, artifacts, config_dir, fs)
-        )
-    except (OSError, TranscriptUnavailableError):
-        return False
+        for earlier in _earlier(plugin, session, artifacts, config_dir, fs):
+            if (size := fs.size(earlier.path)) is None or size < earlier.end:
+                raise TranscriptUnavailableError(
+                    f"{earlier.path} is cut short of what this thread continues"
+                )
+    except OSError as exc:
+        raise TranscriptUnavailableError(
+            f"cannot read the thread's history: {exc}"
+        ) from exc
+    return True
 
 
 def _to_copy(
@@ -414,20 +433,22 @@ def _to_copy(
     fs: TranscriptFilesystem,
 ) -> list[str]:
     """The source files the target lacks: the thread's own, and those they
-    continue. A target file is replaced only by one that starts with all of it."""
+    continue. A target file the history continues is replaced only by one that
+    starts with all of it, and used only if it reads like the source's."""
     wanted = []
     for earlier in _earlier(plugin, session, source_artifacts, current, fs):
         relative = PurePosixPath(earlier.path).relative_to(current)
         held = str(PurePosixPath(target) / relative)
-        if not fs.exists(held):
+        size = fs.size(held)
+        if size is None or (size < earlier.end and _extends(fs, earlier.path, held)):
             wanted.append(earlier.path)
-        elif fs.size(held) < earlier.end:
-            if not _extends(fs, earlier.path, held):
-                raise TranscriptUnavailableError(
-                    f"the target account profile holds another copy of {relative}, "
-                    "which this thread continues"
-                )
-            wanted.append(earlier.path)
+        elif size < earlier.end or not _reads_alike(
+            fs, held, earlier.path, earlier.end
+        ):
+            raise TranscriptUnavailableError(
+                f"the target account profile holds another copy of {relative}, "
+                "which this thread continues"
+            )
     if not fs.glob_artifacts(session, plugin, target):
         wanted.extend(source_artifacts)
     return wanted
@@ -486,13 +507,16 @@ def ensure_thread_available(
     default via ``fs`` — goes through the ``TranscriptFilesystem`` seam.
     """
     target = fs.expanduser(target_config_dir)
-    if _holds_thread(plugin, session, target, fs):
-        return ThreadAvailability.PERSISTED
+    lacking = "the target account profile cannot see the native thread transcript"
+    try:
+        if _holds_thread(plugin, session, target, fs):
+            return ThreadAvailability.PERSISTED
+    except TranscriptUnavailableError as exc:
+        lacking = str(exc)
 
     if policy == "require_existing":
         raise TranscriptUnavailableError(
-            "the target account profile cannot see the native thread transcript "
-            "and transcript_policy is 'require_existing'"
+            f"{lacking} and transcript_policy is 'require_existing'"
         )
     if not current_config_dir:
         if policy == "copy_thread_on_switch":

@@ -72,7 +72,7 @@ def _continues(path: str, first: bytes, thread_id: str) -> bool:
         base = history_base([first])
     except RolloutFormatError as exc:
         raise ThreadCheckError(f"cannot read {path}: {exc}") from exc
-    return base is not None and base[0] == thread_id
+    return base is not None and base.thread_id == thread_id
 
 
 def _continuing(rollout: Path) -> ContinuingThread:
@@ -103,8 +103,10 @@ async def remote_continuations(
 ) -> list[ContinuingThread]:
     """``local_continuations`` of the Codex home on ``target``. ``thread_id`` must
     be a UUID, as it goes into the command."""
-    lines = (await target.ssh_capture(_remote_command(thread_id))).splitlines()
-    if not lines or lines[-1] != _CHECKED:
+    output = await target.ssh_capture(_remote_command(thread_id))
+    # A record can hold U+2028, which is not the end of a line here.
+    lines = output.removesuffix("\n").split("\n")
+    if lines[-1] != _CHECKED:
         raise ThreadCheckError(f"{target.name} did not answer")
     found: list[ContinuingThread] = []
     errors: list[str] = []

@@ -10,7 +10,7 @@ from typing import Any
 import httpx
 import pytest
 
-from waypoint.api import create_app
+from waypoint.api import _continued_thread_detail, create_app
 from waypoint.backends.base import ContinuingThread, ThreadCheckError
 from waypoint.backends.codex.continuations import (
     local_continuations,
@@ -282,3 +282,84 @@ async def test_delete_is_refused_while_another_thread_continues_the_one(
     assert unchecked.json()["detail"].startswith("Not deleted, as its forks")
     assert compressed.name in unchecked.json()["detail"]
     assert not parent.exists() and not child.exists()
+
+
+@pytest.mark.asyncio
+async def test_a_symlinked_store_is_searched(tmp_path: Path) -> None:
+    # Profiles that share transcripts hold ``sessions`` as a link.
+    home, shared = tmp_path / "home", tmp_path / "shared"
+    first, fork = _ids(2)
+    _rollout(home, first)
+    _rollout(home, fork, continues=first)
+    (home / "sessions").rename(shared)
+    (home / "sessions").symlink_to(shared)
+    expected = [ContinuingThread(fork, False)]
+
+    assert local_continuations(home, first) == expected
+    assert await remote_continuations(_host(tmp_path, home), first) == expected
+
+
+@pytest.mark.asyncio
+async def test_remote_reads_a_record_that_holds_a_unicode_line_break(
+    tmp_path: Path,
+) -> None:
+    home = tmp_path / "home"
+    first, fork = _ids(2)
+    for path in (
+        _rollout(home, first, cwd="one\u2028two"),
+        _rollout(home, fork, continues=first, cwd="one\u2028two"),
+    ):
+        # Codex writes the character as it is.
+        path.write_text(path.read_text().replace("\\u2028", "\u2028"))
+
+    found = await remote_continuations(_host(tmp_path, home), first)
+
+    assert found == [ContinuingThread(fork, False)]
+
+
+def test_several_continuing_threads_are_all_named() -> None:
+    continuing = [ContinuingThread("b", False), ContinuingThread("c", True)]
+
+    assert _continued_thread_detail("a", continuing, {}, {}) == (
+        "In use by thread b, archived thread c; delete those first"
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("where", ["launch_target_id=box", "account_profile_id=one"])
+async def test_delete_is_checked_where_it_would_delete(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, where: str
+) -> None:
+    # The default home holds nothing: only the named place has the fork.
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "default"))
+    home = tmp_path / "codex-home"
+    first, fork = _ids(2)
+    parent = _rollout(home, first)
+    _rollout(home, fork, continues=first)
+    profile = {"label": "One", "config_dir": str(home)}
+    app = create_app(
+        Settings(
+            data_dir=tmp_path / "data",
+            ssh_targets=[_host(tmp_path, home)],
+            plugin_configs={"codex": {"account_profiles": {"one": profile}}},
+        )
+    )
+
+    async def list_threads(*_: Any) -> list[CodexThreadSummary]:
+        return []
+
+    plugin = app.state.context.runtime.registry.get("codex")
+    monkeypatch.setattr(plugin, "list_threads", list_threads)
+    headers = {"Authorization": f"Bearer {app.state.context.tokens.issue().token}"}
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        url = f"/api/backends/codex/threads/{first}?{where}"
+        response = await client.delete(url, headers=headers)
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == (
+        f"In use by thread {fork}; delete that thread first"
+    )
+    assert parent.exists()

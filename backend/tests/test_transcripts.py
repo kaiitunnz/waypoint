@@ -994,5 +994,89 @@ def test_require_existing_rejects_a_thread_without_its_earlier_one(
     held.parent.mkdir(parents=True)
     held.write_bytes(own.read_bytes())
 
+    # It says which file is lacking, not that the thread is.
+    with pytest.raises(
+        TranscriptUnavailableError, match=f"{MID_TID}.*require_existing"
+    ):
+        _switch(current, target, "require_existing")
+
+
+def test_a_target_with_an_earlier_thread_cut_short_is_not_taken_as_it_is(
+    tmp_path: Path,
+) -> None:
+    current, target = tmp_path / "current", tmp_path / "target"
+    sources = _write_codex_fork_of_fork(current)
+    for source in sources:
+        copy = target / source.relative_to(current)
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        copy.write_bytes(source.read_bytes())
+    short = target / sources[0].relative_to(current)
+    short.write_bytes(sources[0].read_bytes().splitlines(keepends=True)[0])
+
     with pytest.raises(TranscriptUnavailableError, match="require_existing"):
         _switch(current, target, "require_existing")
+    assert _switch(current, target) == ThreadAvailability.PERSISTED
+
+    assert short.read_bytes() == sources[0].read_bytes()
+
+
+def test_copy_refuses_a_longer_earlier_thread_that_went_another_way(
+    tmp_path: Path,
+) -> None:
+    current, target = tmp_path / "current", tmp_path / "target"
+    root, _, own = _write_codex_fork_of_fork(current)
+    other = target / root.relative_to(current)
+    other.parent.mkdir(parents=True)
+    said = root.read_bytes().replace(b"root", b"toor") + b'{"said": "more"}\n'
+    other.write_bytes(said)
+
+    with pytest.raises(TranscriptUnavailableError, match="another copy"):
+        _switch(current, target)
+
+    assert other.read_bytes() == said
+    assert not (target / own.relative_to(current)).exists()
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        "not a record",
+        json.dumps({"payload": {"history_base": {"threadId": MID_TID}}}),
+        json.dumps(
+            {"payload": {"history_base": {"thread_id": TID, "end_byte_offset": 1}}}
+        ),
+    ],
+    ids=["unreadable", "another shape", "a circle"],
+)
+def test_copy_refuses_a_history_it_cannot_follow(tmp_path: Path, record: str) -> None:
+    current, target = tmp_path / "current", tmp_path / "target"
+    _, _, own = _write_codex_fork_of_fork(current)
+    own.write_text(record + "\n")
+
+    with pytest.raises(TranscriptUnavailableError):
+        _switch(current, target)
+
+    assert not target.exists()
+
+
+def test_symlink_shared_refuses_a_thread_whose_earlier_one_is_gone(
+    tmp_path: Path,
+) -> None:
+    current, target, shared = (
+        tmp_path / name for name in ("current", "target", "shared")
+    )
+    root, _, _ = _write_codex_fork_of_fork(current)
+    root.unlink()
+    (current / "sessions").rename(shared)
+    (current / "sessions").symlink_to(shared)
+
+    with pytest.raises(TranscriptUnavailableError, match=ROOT_TID):
+        ensure_thread_available(
+            _plugin("codex"),
+            _session("codex"),
+            current_config_dir=str(current),
+            target_config_dir=str(target),
+            policy="symlink_shared",
+            shared_transcript_dir=str(shared),
+            native_thread_store="sessions",
+        )

@@ -110,6 +110,8 @@ def op_readlink(path):
 def op_size(path):
     try:
         emit({"size": os.stat(_u(path)).st_size})
+    except FileNotFoundError:
+        emit({"size": None})
     except OSError as exc:
         emit({"error": str(exc)})
 

@@ -659,18 +659,15 @@ class CodexPlugin(DefaultLaunchContract):
         while True:
             try:
                 base = forking.history_base(fs.lines(path))
-            except RolloutFormatError:
-                # A first record in another form names no thread.
-                return earlier
-            except OSError as exc:
-                raise TranscriptUnavailableError(
-                    f"cannot read a rollout: {exc}"
-                ) from exc
+            except (OSError, RolloutFormatError) as exc:
+                raise TranscriptUnavailableError(f"cannot read {path}: {exc}") from exc
             if base is None:
                 return earlier
             thread_id, end = base
             if thread_id in seen or not _UUID_RE.match(thread_id):
-                return earlier
+                raise TranscriptUnavailableError(
+                    f"cannot follow the threads that {path} continues"
+                )
             seen.add(thread_id)
             name = f"rollout-*-{thread_id}.jsonl"
             found = fs.glob(config_dir, f"sessions/*/*/*/{name}") or fs.glob(

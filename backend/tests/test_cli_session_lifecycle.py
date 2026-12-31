@@ -509,8 +509,9 @@ def test_fork_of_nothing_takes_no_other_point(
         app, [*prefix, "sessions", "fork", "src", "--from", "nothing", *point]
     )
     assert result.exit_code == 2
-    # The message is boxed and wrapped to the terminal.
-    said = " ".join(re.sub(r"\x1b\[[0-9;]*m|[│╭╮╰╯─]", " ", result.output).split())
+    # The message is boxed and wrapped, and coloured on CI: the codes fall inside words.
+    plain = re.sub(r"\x1b\[[0-9;]*m", "", result.output)
+    said = " ".join(re.sub(r"[│╭╮╰╯─]", " ", plain).split())
     assert f"--from nothing and {point[0]} cannot be combined" in said
     assert calls == []
 

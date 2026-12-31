@@ -40,7 +40,6 @@ from waypoint.backends.account_profiles import (
     redacted_profile_metadata,
 )
 from waypoint.backends.base import (
-    ContinuingThread,
     PaneTypedInput,
     ShellSessionLookup,
     TerminalAppearance,
@@ -185,6 +184,13 @@ from waypoint.telemetry.instance import insights as instance_insights
 from waypoint.telemetry.instance import service as instance_service
 from waypoint.telemetry.nl import NLInsight
 from waypoint.telemetry.query import parse_range_filter
+from waypoint.thread_refusals import (
+    NOT_REMOVED_DETAIL,
+    ThreadRefusal,
+    continued,
+    unchecked,
+    used_by_session,
+)
 from waypoint.usage_dashboard import add_provider_usage, build_dashboard
 from waypoint.workspace_fs import (
     LocalWorkspaceFilesystem,
@@ -220,39 +226,6 @@ def _attachment_headers(spec: AttachmentSpec) -> dict[str, str]:
     if spec.kind == AttachmentKind.IMAGE:
         headers["Cache-Control"] = _IMMUTABLE
     return headers
-
-
-def _continued_thread_detail(
-    thread_id: str,
-    continuing: list[ContinuingThread],
-    using: dict[str | None, SessionRecord],
-    titles: dict[str, str],
-    agent: str,
-) -> str:
-    """Why a thread is kept, naming each thread that continues it."""
-    names = []
-    own = titles.get(thread_id)
-    for other in continuing:
-        if session := using.get(other.thread_id):
-            names.append(f"session “{session.title or session.id}”")
-        else:
-            kind = "archived thread" if other.archived else "thread"
-            title = titles.get(other.thread_id)
-            # A fork takes its source's title until one of them is renamed.
-            if title and title == own:
-                kind = "another thread"
-            name = f"“{title}”" if title else other.thread_id
-            names.append(f"{kind} {name}")
-    if len(names) > 1:
-        first = "delete those first"
-    elif continuing[0].thread_id in using:
-        first = "delete that session first"
-    elif continuing[0].archived:
-        # No list here shows an archived thread.
-        first = f"delete it with {agent} first"
-    else:
-        first = "delete that thread first"
-    return f"In use by {', '.join(names)}; {first}"
 
 
 def _media_type(name: str) -> str:
@@ -724,26 +697,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 detail=f"thread deletion is not supported for {backend}",
             )
 
-        # Refuse to delete a transcript still backing a Waypoint session — its
-        # adapter resumes from that file, so removing it would break the live
-        # session. (Discovery already hides imported threads from the list.)
-        def refuse_while_in_use() -> dict[str | None, SessionRecord]:
-            using = {
+        def refusal(kept: ThreadRefusal) -> JSONResponse:
+            return JSONResponse(
+                {"detail": kept.detail, "session_id": kept.session_id},
+                status_code=status.HTTP_409_CONFLICT,
+            )
+
+        def sessions_by_thread() -> dict[str | None, SessionRecord]:
+            return {
                 plugin.native_thread_id(session): session
                 for session in context.runtime.storage.list_sessions()
                 if session.backend == backend
             }
-            if session := using.get(thread_id):
-                raise HTTPException(
-                    status_code=status.HTTP_409_CONFLICT,
-                    detail=(
-                        f"thread {thread_id} is in use by session {session.id}; "
-                        "delete that session first"
-                    ),
-                )
-            return using
 
-        using = refuse_while_in_use()
+        # Refuse to delete a transcript still backing a Waypoint session — its
+        # adapter resumes from that file, so removing it would break the live
+        # session. (Discovery already hides imported threads from the list.)
+        using = sessions_by_thread()
+        if session := using.get(thread_id):
+            return refusal(used_by_session(session))
         # Nor one another thread's history continues: it could not resume.
         if isinstance(plugin, ThreadContinuations):
             try:
@@ -751,10 +723,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     context.runtime, thread_id, launch_target_id, account_profile_id
                 )
             except ThreadCheckError as exc:
-                raise HTTPException(
-                    status_code=status.HTTP_409_CONFLICT,
-                    detail=f"Not deleted, as its forks cannot be checked: {exc}",
-                ) from exc
+                return refusal(unchecked(exc))
             if continuing:
                 titles: dict[str, str] = {}
                 # The list leaves archived threads out.
@@ -769,21 +738,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         titles = {thread.id: thread.title for thread in listed}
                     except Exception:  # the refusal stands without a title
                         log.warning("could not name %s threads", backend, exc_info=True)
-                raise HTTPException(
-                    status_code=status.HTTP_409_CONFLICT,
-                    detail=_continued_thread_detail(
-                        thread_id, continuing, using, titles, plugin.label
-                    ),
-                )
+                return refusal(continued(continuing, using, titles, plugin.label))
         # A session can start on the thread while it is checked.
-        refuse_while_in_use()
+        if session := sessions_by_thread().get(thread_id):
+            return refusal(used_by_session(session))
         deleted = await plugin.delete_thread(
             context.runtime, thread_id, launch_target_id, account_profile_id
         )
         if not deleted:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"no resumable thread {thread_id} for {backend}",
+                detail=NOT_REMOVED_DETAIL,
             )
         return {"deleted": thread_id}
 

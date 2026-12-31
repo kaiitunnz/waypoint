@@ -11,7 +11,7 @@ from typing import Any
 import httpx
 import pytest
 
-from waypoint.api import _continued_thread_detail, create_app
+from waypoint.api import create_app
 from waypoint.backends.base import ContinuingThread, ThreadCheckError
 from waypoint.backends.codex.continuations import (
     local_continuations,
@@ -257,8 +257,6 @@ async def test_delete_is_refused_while_another_thread_continues_the_one(
         )
     )
     titled = await delete(first)
-    listed.append(listed[0].model_copy(update={"id": first}))
-    namesake = await delete(first)
     listings.append(RuntimeError("no app-server"))
     unlisted = await delete(first)
 
@@ -276,28 +274,33 @@ async def test_delete_is_refused_while_another_thread_continues_the_one(
     assert parent.exists()
     assert (await delete(fork)).status_code == 200
     assert (await delete(first)).status_code == 200
+    gone = await delete(first)
 
-    refused = (named, unnamed, titled, namesake, unlisted, archived, unchecked)
-    assert [response.status_code for response in refused] == [409] * 7
-    assert named.json()["detail"] == (
-        "In use by session “The fork”; delete that session first"
-    )
-    assert unnamed.json()["detail"] == (
-        f"In use by thread {fork}; delete that thread first"
-    )
+    refused = (named, unnamed, titled, unlisted, archived, unchecked)
+    assert [response.status_code for response in refused] == [409] * 6
+    assert named.json() == {
+        "detail": "The session “The fork” still needs it. "
+        "Delete that session and its thread first.",
+        "session_id": "codex-fork",
+    }
+    assert unnamed.json() == {
+        "detail": f"Another thread, {fork}, still needs it. Delete that one first.",
+        "session_id": None,
+    }
     assert titled.json()["detail"] == (
-        "In use by thread “Fix the login”; delete that thread first"
+        "Another thread, “Fix the login”, still needs it. Delete that one first."
     )
-    assert namesake.json()["detail"] == (
-        "In use by another thread “Fix the login”; delete that thread first"
-    )
-    assert unlisted.json()["detail"] == unnamed.json()["detail"]
+    assert unlisted.json() == unnamed.json()
     assert archived.json()["detail"] == (
-        f"In use by archived thread {fork}; delete it with Codex first"
+        "An archived thread still needs it. Delete it with Codex first."
     )
-    assert unchecked.json()["detail"].startswith("Not deleted, as its forks")
+    assert unchecked.json()["detail"].startswith(
+        "Couldn't check whether another thread still needs it: "
+    )
     assert compressed.name in unchecked.json()["detail"]
     assert not parent.exists() and not child.exists()
+    assert gone.status_code == 404
+    assert gone.json() == {"detail": "Couldn't remove it. It may already be gone."}
 
 
 @pytest.mark.asyncio
@@ -333,14 +336,6 @@ async def test_remote_reads_a_record_that_holds_a_unicode_line_break(
     assert found == [ContinuingThread(fork, False)]
 
 
-def test_several_continuing_threads_are_all_named() -> None:
-    continuing = [ContinuingThread("b", False), ContinuingThread("c", True)]
-
-    assert _continued_thread_detail("a", continuing, {}, {}, "Codex") == (
-        "In use by thread b, archived thread c; delete those first"
-    )
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize("where", ["launch_target_id=box", "account_profile_id=one"])
 async def test_delete_is_checked_where_it_would_delete(
@@ -371,7 +366,7 @@ async def test_delete_is_checked_where_it_would_delete(
 
     assert response.status_code == 409
     assert response.json()["detail"] == (
-        f"In use by thread {fork}; delete that thread first"
+        f"Another thread, {fork}, still needs it. Delete that one first."
     )
     assert parent.exists()
 
@@ -397,7 +392,7 @@ async def test_delete_reads_the_archive_of_every_home_that_shares_the_sessions(
 
     assert response.status_code == 409
     assert response.json()["detail"] == (
-        f"In use by archived thread {fork}; delete it with Codex first"
+        "An archived thread still needs it. Delete it with Codex first."
     )
     assert parent.exists()
 
@@ -409,7 +404,7 @@ async def test_delete_reads_the_archive_of_every_home_that_shares_the_sessions(
     response = await _delete(app, first, "?account_profile_id=one")
 
     assert response.json()["detail"] == (
-        f"In use by archived thread {unlisted}; delete it with Codex first"
+        "An archived thread still needs it. Delete it with Codex first."
     )
 
 
@@ -435,5 +430,8 @@ async def test_delete_is_refused_for_a_session_that_starts_during_the_check(
     response = await _delete(app, first)
 
     assert response.status_code == 409
-    assert "delete that session first" in response.json()["detail"]
+    assert response.json() == {
+        "detail": "The session “The fork” still uses it. Delete that session first.",
+        "session_id": "codex-fork",
+    }
     assert path.exists()

@@ -155,14 +155,14 @@ interface ScrollOptions {
 
 // The transcript's scrolling: it follows the end while you are there, keeps its place
 // when content lands above or a fold is toggled, and says when you are away from the end.
-export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: number, { covered, jumps, onFollow }: ScrollOptions) {
+export function useTranscriptScroll(turns: TranscriptTurn[], sendCount: number, { covered, jumps, onFollow }: ScrollOptions) {
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   // `content` stretches to the view, so the messages' own height says whether they changed.
   const messages = useRef<HTMLDivElement>(null);
   const log = useRef<HTMLDivElement>(null);
   const follow = useRef(FOLLOWING);
-  const sends = useRef(pendingCount);
+  const sends = useRef(sendCount);
   // What was in view, as last laid out. The scroller's extent backs it up for when none of it
   // survives, as a merged first turn does not.
   const placed = useRef<(Placed & Extent) | null>(null);
@@ -374,14 +374,14 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
 
   useLayoutEffect(() => {
     const el = scroller.current;
-    const added = pendingCount > sends.current;
-    sends.current = pendingCount;
+    const added = sendCount > sends.current;
+    sends.current = sendCount;
     if (!el || !added) return;
     const next = sent(follow.current);
     if (next === follow.current) return;
     setFollow(next);
     el.scrollTop = el.scrollHeight;
-  }, [pendingCount, setFollow]);
+  }, [sendCount, setFollow]);
 
   // Content that grows after layout (markdown, math, images), or a view that shrinks as
   // the composer grows, keeps the end in view while following. A view that changes width, as a turned

@@ -41,6 +41,7 @@ describe("a toggled fold", () => {
   it("keeps holding through the transcript's own moves", () => {
     const held = moved(settled(atEnd, false, 500, 400), 640);
     expect(scroll(held, at(640), at(600))).toBe(held);
+    expect(sent(held)).toEqual(FOLLOWING);
     expect(moved(FOLLOWING, 640)).toBe(FOLLOWING);
   });
 

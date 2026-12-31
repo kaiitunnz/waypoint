@@ -68,7 +68,7 @@ import { MessageForkProvider } from "./fork/MessageFork";
 import { useNewSession } from "./newSession/useNewSession";
 import { panelToggle, type PanelControl } from "./PanelButton";
 import { screenMenus } from "./screenMenus";
-import { AskControllerProvider, SessionContextProvider } from "./SessionContext";
+import { AskControllerProvider, NoteSendProvider, SessionContextProvider } from "./SessionContext";
 import { SessionBar } from "./SessionBar";
 import { SessionFooter } from "./SessionFooter";
 import { SessionHeader } from "./SessionHeader";
@@ -599,6 +599,7 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
         jumps={shown.jumps}
         onFollow={stream.setFollowing}
         pending={optimistic.pending}
+        sends={optimistic.sends}
         runningTurn={busy ? { ...(summarizing ? { word: "Summarizing", step: null } : { step }), startedAt: turnStartedAt } : null}
         reveal={reveal}
         onRevealed={onRevealed}
@@ -615,6 +616,7 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
 
   return (
     <SessionContextProvider value={context}>
+      <NoteSendProvider value={optimistic.noteSend}>
       <AskControllerProvider value={askController}>
         <WorkspaceProvider
           host={host}
@@ -770,6 +772,7 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
           </PaneWidthProvider>
         </WorkspaceProvider>
       </AskControllerProvider>
+      </NoteSendProvider>
     </SessionContextProvider>
   );
 }

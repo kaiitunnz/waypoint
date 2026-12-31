@@ -7,7 +7,7 @@ import type { MessageSchedule } from "@waypoint/web-core/types";
 import { useToast } from "@/components/ui/Toast";
 import { useFailureToast } from "@/lib/useFailureToast";
 
-import { useSessionContext } from "../SessionContext";
+import { useNoteSend, useSessionContext } from "../SessionContext";
 import type { QueueHandlers } from "./QueueList";
 
 export interface ScheduledMessages {
@@ -19,6 +19,7 @@ export interface ScheduledMessages {
 
 export function useQueueHandlers(scheduled: ScheduledMessages): QueueHandlers {
   const { host, token, sessionId } = useSessionContext();
+  const noteSend = useNoteSend();
   const report = useFailureToast();
   const { toast } = useToast();
 
@@ -29,21 +30,30 @@ export function useQueueHandlers(scheduled: ScheduledMessages): QueueHandlers {
       report(error, fallback);
     }
   };
+  const release = (target: Parameters<typeof releaseHeldMessages>[2], fallback: string) =>
+    run(async () => {
+      await releaseHeldMessages(host, token, target);
+      noteSend();
+    }, fallback);
   const onAction = async (item: QueueItem, action: QueueAction) => {
     if (item.kind === "scheduled") {
       if (action === "cancel") await run(() => scheduled.cancel(item.id), "Could not cancel the message");
       if (action === "sendNow") {
-        await run(async () => toast({ message: sendNowOutcome(await scheduled.sendNow(item.id)) }), "Could not send the message");
+        await run(async () => {
+          const held = await scheduled.sendNow(item.id);
+          if (!held) noteSend();
+          toast({ message: sendNowOutcome(held) });
+        }, "Could not send the message");
       }
       return;
     }
     const target = { heldId: item.id };
-    if (action === "release") await run(() => releaseHeldMessages(host, token, target), "Could not release the message");
+    if (action === "release") await release(target, "Could not release the message");
     if (action === "cancel") await run(() => cancelHeldMessages(host, token, target), "Could not cancel the message");
   };
   return {
     onAction,
-    onReleaseAll: () => run(() => releaseHeldMessages(host, token, { sessionId }), "Could not release the messages"),
+    onReleaseAll: () => release({ sessionId }, "Could not release the messages"),
     onCancelAll: () => run(() => cancelHeldMessages(host, token, { sessionId }), "Could not cancel the messages"),
   };
 }

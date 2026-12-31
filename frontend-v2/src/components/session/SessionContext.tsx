@@ -70,6 +70,15 @@ export function useAskController(): AskQuestionController {
   return controller;
 }
 
+// Tells the transcript the person sent something that shows no message at once.
+const NoteSendContext = createContext<() => void>(() => {});
+
+export const NoteSendProvider = NoteSendContext.Provider;
+
+export function useNoteSend() {
+  return useContext(NoteSendContext);
+}
+
 // Keeps the transcript's view still when something in it changes size without an
 // aria-expanded control. Call it before the change.
 const TranscriptHoldContext = createContext<(element: Element, closing: boolean) => void>(() => {});

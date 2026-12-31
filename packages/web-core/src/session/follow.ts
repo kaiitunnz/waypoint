@@ -19,7 +19,9 @@ export interface Follow {
 
 export const FOLLOWING: Follow = { following: true, hold: null };
 
-const held = (scrollTop: number, resumeOnSend = false): Follow => ({ following: false, hold: { scrollTop }, ...(resumeOnSend && { resumeOnSend }) });
+const away = (resumeOnSend: boolean, down = 0): Follow => ({ following: false, hold: null, ...(down > 0 && { down }), ...(resumeOnSend && { resumeOnSend }) });
+
+const held = (scrollTop: number, resumeOnSend = false): Follow => ({ ...away(resumeOnSend), hold: { scrollTop } });
 
 // A fold was toggled and has yet to lay out.
 export function toggled(state: Follow, scrollTop: number): Follow {
@@ -47,8 +49,6 @@ const gapOf = ({ top, height, view }: Extent) => height - view - top;
 export function leftEnd(now: Extent, seen: Extent): boolean {
   return now.top < seen.top && now.height >= seen.height && now.view === seen.view && gapOf(seen) > -1 && gapOf(now) > 0.5;
 }
-
-const away = (resumeOnSend: boolean, down = 0): Follow => ({ following: false, hold: null, ...(down > 0 && { down }), ...(resumeOnSend && { resumeOnSend }) });
 
 // The view held where the person's move up left it.
 export const lifted = (now: Extent): Follow => away(gapOf(now) <= FOLLOW_PX);

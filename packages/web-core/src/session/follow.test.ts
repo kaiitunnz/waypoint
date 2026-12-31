@@ -53,7 +53,7 @@ describe("a toggled fold", () => {
 
 describe("a move up off the end", () => {
   it("lets go of the end however short it is", () => {
-    for (const lift of [1, 20, 60, 150, 400]) expect(scroll(FOLLOWING, at(600 - lift), at(600))).toEqual({ following: false, hold: null });
+    for (const lift of [1, 20, 60, 150, 400]) expect(scroll(FOLLOWING, at(600 - lift), at(600))).toMatchObject({ following: false, hold: null });
   });
 
   it("is still the person's when content grew below at the same time", () => {
@@ -74,6 +74,19 @@ describe("a move up off the end", () => {
 
   it("is none that stops at the end", () => {
     expect(leftEnd(at(599.5), at(600))).toBe(false);
+  });
+});
+
+describe("a message sent from a view that let go", () => {
+  const nudged = scroll(FOLLOWING, at(580), at(600));
+
+  it("takes a person who moved up a little to the end, however much has streamed in since", () => {
+    expect(sent(nudged)).toEqual(FOLLOWING);
+    expect(sent(scroll(nudged, at(580, 2000), at(580, 2000)))).toEqual(FOLLOWING);
+  });
+
+  it("leaves a person who went further up where they are", () => {
+    for (const far of [scroll(FOLLOWING, at(200), at(600)), scroll(nudged, at(100), at(580))]) expect(sent(far)).toBe(far);
   });
 });
 

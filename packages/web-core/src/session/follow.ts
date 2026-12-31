@@ -13,6 +13,8 @@ export interface Follow {
   hold: { scrollTop: number; resumeOnSend: boolean } | null;
   // How far the view has moved back down since it last moved up.
   down?: number;
+  // The person's own scroll left the view within FOLLOW_PX of the end, so what they send takes them there.
+  near?: boolean;
 }
 
 export const FOLLOWING: Follow = { following: true, hold: null };
@@ -44,10 +46,15 @@ export function leftEnd(now: Extent, seen: Extent): boolean {
   return now.top < seen.top && now.height >= seen.height && now.view === seen.view && gapOf(seen) > -1 && gapOf(now) > 0.5;
 }
 
+const away = (near: boolean, down = 0): Follow => ({ following: false, hold: null, ...(down > 0 && { down }), ...(near && { near }) });
+
+// The view held where the person's move up left it.
+export const lifted = (now: Extent): Follow => away(gapOf(now) <= FOLLOW_PX);
+
 export function scrolled(state: Follow, now: Extent, seen: Extent): Follow {
   // A scroll that leaves the held view where it was put is not the person's.
   if (state.hold?.scrollTop === now.top) return state;
-  if (leftEnd(now, seen)) return { following: false, hold: null };
+  if (leftEnd(now, seen)) return lifted(now);
   // Nothing but the person's move up lets go of the end.
   if (state.following) return state;
   // Content that lands above pushes the view down, and so does a view that changes height.
@@ -55,7 +62,9 @@ export function scrolled(state: Follow, now: Extent, seen: Extent): Follow {
   const down = now.top < seen.top ? 0 : (state.down ?? 0) + Math.max(0, moved);
   const gap = gapOf(now);
   if (gap < FOLLOW_PX && (down >= REJOIN_PX || (now.top > seen.top && gap <= 1))) return FOLLOWING;
-  return down > 0 ? { following: false, hold: null, down } : { following: false, hold: null };
+  // A move further up forgets that the person was close; content that only moves the view does not.
+  const up = now.top < seen.top && now.height >= seen.height && now.view === seen.view;
+  return away(gap <= FOLLOW_PX || (!up && state.near === true), down);
 }
 
 // The view changed width and the transcript put it back. One left at its end follows again, as after a scroll
@@ -72,7 +81,7 @@ export function moved(state: Follow, scrollTop: number): Follow {
 }
 
 export function sent(state: Follow): Follow {
-  return state.hold?.resumeOnSend ? FOLLOWING : state;
+  return state.hold?.resumeOnSend || state.near ? FOLLOWING : state;
 }
 
 // The view as something full-screen covered it.

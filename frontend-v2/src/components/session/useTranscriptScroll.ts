@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import { arrivedUnder, FOLLOWING, leftEnd, moved, regained, resized, scrolled, sent, settled, toggled, uncovered, type CoveredView, type Extent, type Follow } from "@waypoint/web-core/session/follow";
+import { arrivedUnder, FOLLOWING, leftEnd, lifted, moved, regained, resized, scrolled, sent, settled, toggled, uncovered, type CoveredView, type Extent, type Follow } from "@waypoint/web-core/session/follow";
 import type { TranscriptTurn } from "@waypoint/web-core/session/turns";
 
 // How many turns in view are remembered, so one that is replaced or hidden leaves another to hold by.
@@ -245,7 +245,7 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
     (el: Element) => {
       const last = placed.current;
       if (!last || !follow.current.following || !leftEnd(extentOf(el), last)) return;
-      setFollow({ following: false, hold: null });
+      setFollow(lifted(extentOf(el)));
       setAway(true);
     },
     [setFollow],
@@ -423,7 +423,9 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
     // The input moved nothing, or nothing that let go: the end comes back into view.
     const release = () => {
       handsOn.current = null;
-      if (!follow.current.following || under.current) return;
+      if (under.current) return;
+      heed(el);
+      if (!follow.current.following) return;
       el.scrollTop = el.scrollHeight;
       remember();
     };

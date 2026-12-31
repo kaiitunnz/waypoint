@@ -5,7 +5,7 @@ Both Claude interfaces write the same transcript, and a copy of its first bytes
 resumes as the conversation stood there, so a turn or a compaction is a cut at
 the byte after it. A turn opens at a prompt, a task notification, another
 session's message, a ``!`` command or a ``/compact``; tool results, injected
-records and command output continue it.
+records, command output and the answers to a question continue it.
 """
 
 import json
@@ -21,7 +21,10 @@ from waypoint.backends.claude_code.normalize import (
     shell_input_command,
 )
 from waypoint.backends.claude_code.threads import parse_iso_timestamp
-from waypoint.backends.claude_code.turn_boundaries import is_interrupt_marker
+from waypoint.backends.claude_code.turn_boundaries import (
+    is_answers_message,
+    is_interrupt_marker,
+)
 
 # The module, not its names: it imports this package, so either can be imported first.
 from waypoint.backends.claude_tty import normalize as tty_normalize
@@ -60,6 +63,8 @@ class ClaudeTranscript:
     # The byte after each turn's last record.
     ends: tuple[int, ...]
     compactions: tuple[ClaudeCompaction, ...]
+    # The byte after the last record read.
+    length: int
 
 
 @dataclass
@@ -86,6 +91,8 @@ class _Compaction:
 class _Record:
     ids: tuple[str, ...]
     prompt: str | None
+    # Whether it is a message of the conversation.
+    message: bool
 
 
 def prompt_matches(message: str, prompt: str) -> bool:
@@ -140,7 +147,9 @@ def scan_transcript(lines: Iterable[bytes]) -> ClaudeTranscript:
             )
             continue
         ids, prompt, opens = _read(record, uuid)
-        records[uuid] = _Record(ids, prompt)
+        records[uuid] = _Record(
+            ids, prompt, record.get("type") in {"user", "assistant"}
+        )
         if compaction is not None and compaction.open:
             if record.get("isCompactSummary"):
                 compaction.summary = _shown_summary(_text_of(record))
@@ -175,6 +184,7 @@ def scan_transcript(lines: Iterable[bytes]) -> ClaudeTranscript:
         ),
         tuple(turn.end for turn in turns),
         tuple(_finished(compaction, records) for compaction in compactions),
+        offset,
     )
 
 
@@ -191,7 +201,7 @@ def _finished(compaction: _Compaction, records: dict[str, _Record]) -> ClaudeCom
     kept: set[str] = set()
     prompts: list[str] = []
     for uuid in compaction.preserved:
-        if (record := records.get(uuid)) is not None:
+        if (record := records.get(uuid)) is not None and record.message:
             kept.update(record.ids)
             if record.prompt is not None:
                 prompts.append(record.prompt)
@@ -239,6 +249,8 @@ def _read(
     if record.get("isMeta") or record.get("isCompactSummary"):
         return tuple(ids), None, False
     if _content_blocks(record, "tool_result") or is_interrupt_marker(content):
+        return tuple(ids), None, False
+    if is_answers_message(content if isinstance(content, str) else _text_of(record)):
         return tuple(ids), None, False
     if isinstance(content, str):
         if content.lstrip().startswith(_OUTPUT_PREFIXES):

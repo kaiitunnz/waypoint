@@ -812,8 +812,8 @@ def last_compaction(path, chunk_bytes=4 * 1024 * 1024):
     return None
 
 
-def compacted_message(path, chunk_bytes=4 * 1024 * 1024, limit=None):
-    """What the last ``compacted`` record of the Codex rollout at ``path`` says,
+def last_compacted(path, chunk_bytes=4 * 1024 * 1024, limit=None):
+    """What the last ``compacted`` record of the Codex rollout at ``path`` holds,
     else None, reading back from its end, or from ``limit`` bytes into it, only as
     far as that record."""
     for line in _lines_from_end(path, chunk_bytes, limit):
@@ -825,8 +825,8 @@ def compacted_message(path, chunk_bytes=4 * 1024 * 1024, limit=None):
             continue
         if not isinstance(record, dict) or record.get("type") != "compacted":
             continue
-        message = (record.get("payload") or {}).get("message")
-        return message if isinstance(message, str) else None
+        payload = record.get("payload")
+        return payload if isinstance(payload, dict) else None
     return None
 
 
@@ -866,10 +866,10 @@ def op_last_compaction(path):
         emit({"error": str(exc)})
 
 
-def op_compacted_message(path, limit=None):
+def op_last_compacted(path, limit=None):
     try:
         end = None if limit is None else int(limit)
-        emit({"message": compacted_message(_u(path), limit=end)})
+        emit({"payload": last_compacted(_u(path), limit=end)})
     except OSError as exc:
         emit({"error": str(exc)})
 
@@ -906,7 +906,7 @@ OPS: dict[str, Callable[..., None]] = {
     "copy_range": op_copy_range,
     "remove": op_remove,
     "last_compaction": op_last_compaction,
-    "compacted_message": op_compacted_message,
+    "last_compacted": op_last_compacted,
     "expanduser": op_expanduser,
 }
 

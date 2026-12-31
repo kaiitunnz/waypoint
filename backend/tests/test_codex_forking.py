@@ -10,7 +10,7 @@ import pytest
 from fastapi import HTTPException
 from openai_codex.generated.v2_all import Turn
 
-from waypoint.backends.base import ForkPlan
+from waypoint.backends.base import CompactionSummary, ForkPlan
 from waypoint.backends.codex import forking
 from waypoint.backends.codex.forking import CodexCut, CodexStart
 from waypoint.backends.codex.plugin import CodexPlugin
@@ -96,7 +96,9 @@ def test_the_summary_is_the_last_compactions_without_its_handoff(
     handoff = "You can use this to assist with your own analysis:"
     rollout = _rollout(tmp_path, f"{handoff}\nfirst", f"{handoff}\nsecond")
 
-    assert forking.read_summary([forking.RolloutPart(rollout)], None) == "second"
+    assert forking.read_summary(
+        [forking.RolloutPart(rollout)], None
+    ) == CompactionSummary("second")
 
 
 def test_a_rollout_that_cannot_be_read_has_no_summary(tmp_path: Path) -> None:
@@ -211,8 +213,8 @@ async def _plan(
         for number in range(1, given + 1)
     ]
 
-    async def summary(*args: Any) -> str:
-        return "The summary."
+    async def summary(*args: Any) -> CompactionSummary:
+        return CompactionSummary("The summary.")
 
     async def takes(*args: Any) -> bool:
         return takes_a_cut
@@ -572,7 +574,7 @@ def test_a_summary_is_looked_for_only_in_the_history_that_is_the_threads(
 
     parts = [forking.RolloutPart(before, end), forking.RolloutPart(str(own))]
 
-    assert forking.read_summary(parts, None) == "before the fork"
+    assert forking.read_summary(parts, None) == CompactionSummary("before the fork")
 
 
 @pytest.mark.asyncio
@@ -633,3 +635,32 @@ def test_what_codex_wrote_about_its_thread_stays_behind() -> None:
     ]
 
     assert _said(forking.carried_items(lines, ["t"])) == ["user: hello"]
+
+
+@pytest.mark.parametrize(
+    ("history", "keeps"),
+    [
+        (["asked", "SUMMARY"], True),
+        # Only the summary, and what Codex wrote of the session itself.
+        (["<environment_context>…", "SUMMARY"], False),
+        ([], False),
+    ],
+)
+def test_a_compaction_says_whether_it_kept_messages(
+    tmp_path: Path, history: list[str], keeps: bool
+) -> None:
+    items = [
+        {
+            "type": "message",
+            "role": "user",
+            "content": [{"type": "input_text", "text": text}],
+        }
+        for text in history
+    ]
+    rollout = tmp_path / "rollout.jsonl"
+    record = {"message": "SUMMARY", "replacement_history": items}
+    rollout.write_text(json.dumps({"type": "compacted", "payload": record}) + "\n")
+
+    made = forking.read_summary([forking.RolloutPart(str(rollout))], None)
+
+    assert made == CompactionSummary("SUMMARY", keeps)

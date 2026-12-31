@@ -714,6 +714,8 @@ class SessionRuntime:
         self.fork_summaries = ForkSummaries(self)
         # Forks being made, which outlive the requests for them.
         self._forks: set[asyncio.Task[SessionRecord]] = set()
+        # The titles of forks whose sessions are not yet made.
+        self._fork_titles: set[str] = set()
         self.questions = PendingQuestionTracker(self)
         self.asks = PendingAskFeed(self)
         self.session_presence = SessionPresenceRegistry()
@@ -3004,6 +3006,12 @@ class SessionRuntime:
         if not plugin.capabilities.supports_fork or not isinstance(plugin, ForkPoints):
             return ForkOptions()
         options = await plugin.fork_options(self, session)
+        if options.messages is not None:
+            kept = await asyncio.to_thread(self.storage.kept_through, session_id)
+            if kept is not None:
+                options.messages.from_sequence = max(
+                    options.messages.from_sequence, kept + 1
+                )
         if (compaction := resolve_compaction(self, session)) is not None:
             options.summary = ForkSummaryOption(focus=compaction.takes_focus)
         return options
@@ -3064,7 +3072,7 @@ class SessionRuntime:
                     shutil.copy2(src, dst)
 
         base_title = session.title or session.id
-        new_title = fork_notes.fork_title(session, overrides)
+        new_title = self._claim_fork_title(session, overrides)
 
         try:
             new_session = await plugin.fork_session(
@@ -3084,6 +3092,8 @@ class SessionRuntime:
         except BaseException:
             await self._discard_fork(new_session_id)
             raise
+        finally:
+            self._fork_titles.discard(new_title)
         if summary_command is not None:
             assert plan is not None
             await self.fork_summaries.begin(
@@ -3103,12 +3113,13 @@ class SessionRuntime:
     ) -> SessionRecord:
         """A fork that takes none of the conversation: a new session with the
         source's launch settings."""
-        created = await self.clone_session_launch(
-            source.id,
-            overrides.model_copy(
-                update={"title": fork_notes.fork_title(source, overrides)}
-            ),
-        )
+        title = self._claim_fork_title(source, overrides)
+        try:
+            created = await self.clone_session_launch(
+                source.id, overrides.model_copy(update={"title": title})
+            )
+        finally:
+            self._fork_titles.discard(title)
         try:
             await self._record_system_event(
                 created.id,
@@ -3119,6 +3130,16 @@ class SessionRuntime:
             await self._discard_fork(created.id)
             raise
         return self._launched_read(self.get_session(created.id))
+
+    def _claim_fork_title(
+        self, source: SessionRecord, overrides: SessionDeriveRequest
+    ) -> str:
+        """The new fork's title, held until its session is made so that no other
+        fork takes its number."""
+        taken = [s.title for s in self.storage.list_sessions() if s.title]
+        title = fork_notes.fork_title(source, overrides, [*taken, *self._fork_titles])
+        self._fork_titles.add(title)
+        return title
 
     async def _plan_fork(
         self,

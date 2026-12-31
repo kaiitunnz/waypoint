@@ -5,6 +5,7 @@ conversation does. Each agent reads its own record into ``AgentTurn``s; this
 module places the session's events among them and names the events a cut keeps.
 """
 
+from collections import defaultdict
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -15,6 +16,7 @@ from waypoint.attachments import without_listing
 from waypoint.backends.base import ForkPlan
 from waypoint.events import (
     FORK_COMPACTED_AT_KEY,
+    FORK_KEPT_THROUGH_KEY,
     NOT_DELIVERED_KEY,
     USER_SHELL_REFUSED_KEY,
 )
@@ -40,6 +42,15 @@ _RUNNING = frozenset(
 # A compaction's note is its own when it was written this close to it.
 _COMPACTION_NOTE_SECONDS = 600.0
 _EXCERPT_LENGTH = 60
+# The events that are what was said and done in a conversation.
+_SAID = frozenset(
+    {
+        EventKind.USER_INPUT,
+        EventKind.AGENT_OUTPUT,
+        EventKind.TOOL_CALL,
+        EventKind.TOOL_RESULT,
+    }
+)
 # Starts the note older servers left on a message the agent did not take.
 _NOT_DELIVERED_TEXT = "Message not delivered"
 
@@ -116,6 +127,13 @@ class TurnMap:
     # The ids an event is placed by.
     keys_of: EventKeys = event_keys
     matches: PromptMatcher = same_prompt
+    # Events the agent's conversation does not hold.
+    unheld: frozenset[int] = frozenset()
+    # Where those after the last one it places begin, which a running turn may
+    # not have written yet.
+    unwritten: int | None = None
+    # The sequence up to which the session's page starts at a compaction.
+    kept_through: int | None = None
 
     def index_of(self, sequence: int) -> int | None:
         for index, event in enumerate(self.events):
@@ -126,23 +144,25 @@ class TurnMap:
     def turns_through(self, end: ForkThrough | ForkBefore, *, running: bool) -> int:
         """The last turn a fork ending at ``end`` keeps, ``-1`` when it keeps
         none. Raises a 409 naming the event when it cannot end there."""
-        turn = self._taken_turn(end.sequence)
+        turn = self._taken_turn(end.sequence, running=running)
         if isinstance(end, ForkBefore):
             return turn - 1
         if running and turn == self.last_turn:
-            raise refused(
-                f"the turn holding {self._named(end.sequence)} is still running; "
-                "fork through an earlier one, or once it ends"
-            )
+            raise self._still_running(end.sequence)
         return turn
 
     def turn_from(
-        self, sequence: int, *, end_turn: int, compacted: Iterable[int]
+        self,
+        sequence: int,
+        *,
+        end_turn: int,
+        compacted: Iterable[int],
+        running: bool = False,
     ) -> int:
         """The turn a fork starting at ``sequence`` starts with, for one that ends
         with ``end_turn`` over a conversation compacted in the turns
         ``compacted``. Raises a 409 naming the event when it cannot start there."""
-        turn = self._taken_turn(sequence)
+        turn = self._taken_turn(sequence, running=running)
         if turn > end_turn:
             raise refused(
                 f"the fork would end before {self._named(sequence)}, where it starts"
@@ -169,6 +189,15 @@ class TurnMap:
     def through(self, turn: int) -> list[int]:
         """The positions of the events up to and including ``turn``."""
         return [] if turn < 0 else self._without_exit(self._up_to(turn))
+
+    def floor_turn(self, compacted: Iterable[int]) -> int | None:
+        """The turn of the compaction the session's page starts at: no fork ends
+        before it."""
+        if self.kept_through is None:
+            return None
+        index = self.index_of(self.kept_through)
+        kept = BEFORE if index is None else self.turns[index]
+        return min((turn for turn in compacted if turn >= kept), default=None)
 
     def before_first_turn(self) -> list[int]:
         """The positions of the events that came before the first turn."""
@@ -216,7 +245,7 @@ class TurnMap:
         return {
             position
             for position, turn in enumerate(self.turns)
-            if position not in self.never_taken
+            if self._held(position)
             and (
                 turn > compaction.turn
                 or (turn == compaction.turn and first is not None and position >= first)
@@ -228,13 +257,31 @@ class TurnMap:
         text = "" if index is None else self.events[index].text
         return f"“{excerpt(text)}”" if text.strip() else f"{sequence}"
 
-    def _taken_turn(self, sequence: int) -> int:
+    def _held(self, position: int) -> bool:
+        return position not in self.never_taken and position not in self.unheld
+
+    def _still_running(self, sequence: int) -> HTTPException:
+        return refused(
+            f"the turn holding {self._named(sequence)} is still running; "
+            "fork through an earlier one, or once it ends"
+        )
+
+    def _taken_turn(self, sequence: int, *, running: bool) -> int:
         index = self.index_of(sequence)
         if index is None:
             raise refused(f"the session has no event {sequence}")
         if index in self.never_taken:
             raise refused(f"the agent never took the message {self._named(sequence)}")
+        if self.kept_through is not None and sequence <= self.kept_through:
+            raise refused(
+                f"{self._named(sequence)} is from before the compaction this session "
+                "starts at"
+            )
         turn = self.turns[index]
+        if index in self.unheld:
+            if running and self.unwritten is not None and index >= self.unwritten:
+                raise self._still_running(sequence)
+            turn = BEFORE
         if turn == BEFORE:
             raise refused(
                 f"the agent's conversation does not hold {self._named(sequence)}"
@@ -253,7 +300,7 @@ class TurnMap:
         kept = [
             position
             for position in range(cut)
-            if position not in self.never_taken and self.turns[position] <= turn
+            if self._held(position) and self.turns[position] <= turn
         ]
         if cut < len(self.events):
             kept = self._until_turn_end(kept, turn)
@@ -304,11 +351,20 @@ class TurnMap:
             for prompt in compaction.kept_prompts
         ):
             first = opener
-        return [
-            position
-            for position in range(first, last + 1)
-            if position not in self.never_taken
+        return [position for position in range(first, last + 1) if self._held(position)]
+
+    def keeps_more(self, compaction: CompactionPoint, shown: Sequence[int]) -> bool:
+        """Whether ``compaction`` kept messages word for word that are not among
+        the events at ``shown``."""
+        said = [
+            self.events[position].text
+            for position in shown
+            if self.events[position].kind == EventKind.USER_INPUT
         ]
+        return (bool(compaction.kept) and not shown) or any(
+            not any(self.matches(text, prompt) for text in said)
+            for prompt in compaction.kept_prompts
+        )
 
 
 @dataclass(frozen=True)
@@ -351,8 +407,13 @@ def plan_turns(
     last: int | None = None
     positions: list[int] = []
     through_message: str | None = None
+    floor = turn_map.floor_turn(compacted)
     if isinstance(end, ForkThrough | ForkBefore):
         last = turn_map.turns_through(end, running=running)
+        if floor is not None and last < floor:
+            raise refused(
+                "the fork would end before the compaction this session starts at"
+            )
         if last >= 0:
             positions = turn_map.through(last)
             through_message = turn_map.opening_message(last, positions)
@@ -370,7 +431,9 @@ def plan_turns(
         positions = turn_map.until_compaction(compaction)
     if isinstance(start, ForkFromMessage):
         until = turn_map.last_turn if last is None else last
-        first = turn_map.turn_from(start.sequence, end_turn=until, compacted=compacted)
+        first = turn_map.turn_from(
+            start.sequence, end_turn=until, compacted=compacted, running=running
+        )
         positions = turn_map.between(first, until)
         message_plan = ForkPlan(
             kind="message",
@@ -383,14 +446,18 @@ def plan_turns(
         last, compaction
     )
     summary, compacted_at = None, None
+    keeps_more, kept_through = False, None
     if start is not None:
         assert compaction is not None
         summary, compacted_at = compaction.summary, compaction.at
+        tail = turn_map.kept_tail(compaction)
         positions = (
-            turn_map.kept_tail(compaction)
+            tail
             if isinstance(end, ForkAtCompaction)
             else turn_map.from_compaction(compaction, end_turn=last)
         )
+        keeps_more = turn_map.keeps_more(compaction, tail)
+        kept_through = turn_map.events[tail[-1]].sequence if tail else None
     kept_plan = ForkPlan(
         kind="through" if start is None else "compaction",
         sequences=turn_map.sequences(positions),
@@ -398,6 +465,8 @@ def plan_turns(
         to_compaction=at_compaction,
         summary=summary,
         compacted_at=compacted_at,
+        keeps_more=keeps_more,
+        kept_through=kept_through,
     )
     return TurnPlan(kept_plan, last=last)
 
@@ -462,12 +531,19 @@ def map_events(
     compaction: CompactionCommand | None = None,
     matches: PromptMatcher = same_prompt,
     keys_of: EventKeys = event_keys,
+    conversation_from: int | None = None,
+    carried: bool = False,
 ) -> TurnMap:
     """Place ``events``, in sequence order, among ``turns``.
 
     An event is placed by an id it carries; a compaction's note and command by
     the compaction turn nearest in time; a message by its text, taking prompts in
     order; anything else with its neighbour.
+
+    ``conversation_from`` is the sequence the session's conversation starts at,
+    and ``carried`` says it was given what stands before that. What was said after
+    the last event placed, or before a start it was given nothing of, the agent's
+    conversation does not hold.
     """
     never_taken = _never_taken(events)
     by_key: dict[str, int] = {}
@@ -488,6 +564,29 @@ def map_events(
             events, turns, placed, used, never_taken, compaction, matches
         )
     queued = _place_messages(events, turns, placed, used, never_taken, matches)
+    started = next(
+        (
+            position
+            for position, event in enumerate(events)
+            if conversation_from is None or event.sequence >= conversation_from
+        ),
+        len(events),
+    )
+    last_placed = max(
+        (position for position, turn in enumerate(placed) if turn is not None),
+        default=-1,
+    )
+    unwritten = next(
+        (
+            position
+            for position in range(max(last_placed + 1, started), len(events))
+            if events[position].kind in _SAID and position not in never_taken
+        ),
+        None,
+    )
+    unheld = set() if unwritten is None else set(range(unwritten, len(events)))
+    if not carried:
+        unheld.update(range(started))
     return TurnMap(
         events,
         _fill(events, placed, queued, never_taken),
@@ -496,6 +595,21 @@ def map_events(
         len(turns) - 1,
         keys_of,
         matches,
+        frozenset(unheld),
+        unwritten,
+        _kept_through(events),
+    )
+
+
+def _kept_through(events: Sequence[EventRecord]) -> int | None:
+    return max(
+        (
+            sequence
+            for event in events
+            if event.kind == EventKind.SYSTEM_NOTE
+            and isinstance(sequence := event.metadata.get(FORK_KEPT_THROUGH_KEY), int)
+        ),
+        default=None,
     )
 
 
@@ -609,15 +723,17 @@ def _place_messages(
     never_taken: set[int],
     matches: PromptMatcher,
 ) -> set[int]:
-    """Give each message the turn whose prompt it is, latest first, so that a
-    message sent again takes the later turn."""
+    """Give each message the turn whose prompt it is, and name those taken after
+    a later turn had begun. Prompts are claimed latest first, so that a message
+    sent again takes the later turn, and messages alike then take their turns in
+    the order they were sent."""
     floors: list[int] = []
     floor = 0
     for turn in placed:
         floors.append(floor)
         if turn is not None:
             floor = max(floor, turn)
-    queued: set[int] = set()
+    keyed = {position for position, turn in enumerate(placed) if turn is not None}
     ceiling = len(turns) - 1
     for position in range(len(events) - 1, -1, -1):
         turn = placed[position]
@@ -637,8 +753,38 @@ def _place_messages(
             for index in range(ceiling + 1, len(turns)):
                 if _claim_prompt(turns, index, used, event.text, matches):
                     placed[position] = index
-                    queued.add(position)
                     break
+    alike: defaultdict[str, list[int]] = defaultdict(list)
+    for position, event in enumerate(events):
+        if position not in keyed and placed[position] is not None:
+            alike[event.text.strip()].append(position)
+    for positions in alike.values():
+        taken = sorted(turn for p in positions if (turn := placed[p]) is not None)
+        for position, turn in zip(positions, taken, strict=True):
+            placed[position] = turn
+    return _queued(placed, floors, keyed, len(turns) - 1)
+
+
+def _queued(
+    placed: Sequence[int | None],
+    floors: Sequence[int],
+    keyed: set[int],
+    last_turn: int,
+) -> set[int]:
+    """The positions of the messages sent during one turn and taken in a later
+    one."""
+    queued: set[int] = set()
+    ceiling = last_turn
+    for position in range(len(placed) - 1, -1, -1):
+        if (turn := placed[position]) is None:
+            continue
+        if position in keyed:
+            if turn >= floors[position]:
+                ceiling = min(ceiling, turn)
+        elif turn > ceiling:
+            queued.add(position)
+        else:
+            ceiling = turn
     return queued
 
 

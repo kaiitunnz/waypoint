@@ -240,6 +240,15 @@ class ContextUsageRebasing(Protocol):
 
 
 @dataclass(frozen=True)
+class CompactionSummary:
+    """What an agent's compaction wrote."""
+
+    text: str
+    # Whether it also kept messages word for word.
+    keeps_messages: bool = False
+
+
+@dataclass(frozen=True)
 class ForkPlan:
     """What a fork takes from its source when it does not take everything."""
 
@@ -264,6 +273,10 @@ class ForkPlan:
     summary: str | None = None
     # When that compaction ran.
     compacted_at: datetime | None = None
+    # Whether that compaction also kept messages the fork's page does not show.
+    keeps_more: bool = False
+    # The sequence up to which a fork starting at it cannot be forked again.
+    kept_through: int | None = None
 
 
 @runtime_checkable
@@ -292,7 +305,7 @@ class ForkPoints(Protocol):
 
     async def compaction_summary(
         self, runtime: "SessionRuntime", session: SessionRecord
-    ) -> str | None:
+    ) -> "CompactionSummary | None":
         """The summary the session's last compaction wrote, if it can be read."""
         ...
 

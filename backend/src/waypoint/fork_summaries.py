@@ -12,13 +12,14 @@ from typing import TYPE_CHECKING
 
 from fastapi import HTTPException
 
+from waypoint import fork_notes
 from waypoint.asyncio_tasks import cancel_and_wait
-from waypoint.backends.base import ForkPoints
+from waypoint.backends.base import CompactionSummary, ForkPoints
 from waypoint.backends.events import mark_important
 from waypoint.context_watch.capabilities import resolve_compaction
 from waypoint.events import (
     FORK_FAILED_METHOD,
-    FORK_SUMMARY_METHOD,
+    FORK_KEPT_THROUGH_KEY,
     NOT_DELIVERED_KEY,
 )
 from waypoint.schemas import (
@@ -100,12 +101,12 @@ class ForkSummaries:
         holds: str,
         command: str,
         events: asyncio.Queue[EventRecord],
-        earlier: str | None,
+        earlier: CompactionSummary | None,
     ) -> None:
         try:
-            why = await self._outcome(session_id, command, events)
+            why, sent_at = await self._outcome(session_id, command, events)
             if why is None:
-                await self._note_summary(session_id, earlier)
+                await self._note_summary(session_id, earlier, sent_at)
             else:
                 await self._note_failure(session_id, holds, why)
         finally:
@@ -114,13 +115,14 @@ class ForkSummaries:
 
     async def _outcome(
         self, session_id: str, command: str, events: asyncio.Queue[EventRecord]
-    ) -> str | None:
+    ) -> tuple[str | None, int | None]:
         """``None`` once the compaction ran, else why it did not (``""`` where
-        nothing says)."""
+        nothing says), with the sequence the command was taken at."""
         session = self._runtime.get_session(session_id)
         compaction = resolve_compaction(self._runtime, session)
         assert compaction is not None
-        sent = ending = False
+        sent_at: int | None = None
+        ending = False
         why = ""
         loop = asyncio.get_running_loop()
         deadline = loop.time() + SUMMARY_DEADLINE_SECONDS
@@ -130,19 +132,20 @@ class ForkSummaries:
                     event = await events.get()
                     status = event.metadata.get("status")
                     if event.kind == EventKind.USER_INPUT:
-                        sent = sent or event.text == command
+                        if sent_at is None and event.text == command:
+                            sent_at = event.sequence
                         continue
                     if event.kind == EventKind.SYSTEM_NOTE:
                         if event.text.startswith(compaction.note):
-                            return None
+                            return None, sent_at
                         if NOT_DELIVERED_KEY in event.metadata:
-                            return event.text.partition(": ")[2]
+                            return event.text.partition(": ")[2], sent_at
                         why = _reason(event.text) or why
                     if status in _GONE:
-                        return why or "the session ended"
+                        return why or "the session ended", sent_at
                     # A pane can report itself idle before it takes the command,
                     # or between taking it and starting the compaction.
-                    if sent and not ending and status in _ENDED:
+                    if sent_at is not None and not ending and status in _ENDED:
                         if status == SessionStatus.INTERRUPTED:
                             why = "it was interrupted"
                         ending = True
@@ -151,14 +154,18 @@ class ForkSummaries:
                         ending = False
                         bound.reschedule(deadline)
         except TimeoutError:
-            return why if ending else "it took too long"
+            return why if ending else "it took too long", sent_at
 
-    async def _note_summary(self, session_id: str, earlier: str | None) -> None:
-        summary = await self._read_summary(session_id, earlier)
+    async def _note_summary(
+        self, session_id: str, earlier: CompactionSummary | None, sent_at: int | None
+    ) -> None:
+        made = await self._read_summary(session_id, earlier)
+        metadata = fork_notes.summary_metadata(made is not None and made.keeps_messages)
+        # The page starts at this compaction: nothing up to its command is cut at.
+        if sent_at is not None:
+            metadata[FORK_KEPT_THROUGH_KEY] = sent_at
         await self._runtime._record_system_event(
-            session_id,
-            summary or _UNREAD,
-            metadata=mark_important({"method": FORK_SUMMARY_METHOD}),
+            session_id, made.text if made else _UNREAD, metadata=metadata
         )
 
     async def _note_failure(self, session_id: str, holds: str, why: str) -> None:
@@ -169,17 +176,19 @@ class ForkSummaries:
             metadata=mark_important({"method": FORK_FAILED_METHOD}),
         )
 
-    async def _read_summary(self, session_id: str, earlier: str | None) -> str | None:
+    async def _read_summary(
+        self, session_id: str, earlier: CompactionSummary | None
+    ) -> CompactionSummary | None:
         """The summary of the compaction just made, which is not ``earlier``."""
         for wait in (*_READ_RETRY_SECONDS, None):
-            summary = await self._compaction_summary(session_id)
-            if summary and summary != earlier:
-                return summary
+            made = await self._compaction_summary(session_id)
+            if made and (earlier is None or made.text != earlier.text):
+                return made
             if wait is not None:
                 await asyncio.sleep(wait)
         return None
 
-    async def _compaction_summary(self, session_id: str) -> str | None:
+    async def _compaction_summary(self, session_id: str) -> CompactionSummary | None:
         session = self._runtime.storage.get_session(session_id)
         if session is None:
             return None

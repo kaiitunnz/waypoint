@@ -21,12 +21,13 @@ from typing import Any, NamedTuple
 from openai_codex.client import CodexConfig, _resolve_codex_bin
 from openai_codex.generated.v2_all import Turn, TurnStatus
 
+from waypoint.backends.base import CompactionSummary
 from waypoint.backends.codex.history import user_message_text
 from waypoint.backends.transcript_fs_remote import (
     RemoteTranscriptFilesystem,
     transcript_lines,
 )
-from waypoint.backends.transcript_fs_remote_script import compacted_message
+from waypoint.backends.transcript_fs_remote_script import last_compacted
 from waypoint.backends.transcripts import TranscriptUnavailableError
 from waypoint.fork_points import AgentTurn, CompactionPoint, event_keys
 from waypoint.launch_targets import SshLaunchTargetConfig
@@ -356,24 +357,46 @@ def _is_codex_context(message: dict[str, Any]) -> bool:
 
 def read_summary(
     parts: Sequence[RolloutPart], launch_target: SshLaunchTargetConfig | None
-) -> str | None:
-    """The summary of the thread's last compaction, from the files that hold its
+) -> CompactionSummary | None:
+    """What the thread's last compaction wrote, from the files that hold its
     history. Blocking."""
-    message = None
+    record = None
     try:
         for part in reversed(parts):
-            message = (
-                compacted_message(part.path, limit=part.end)
+            record = (
+                last_compacted(part.path, limit=part.end)
                 if launch_target is None
-                else RemoteTranscriptFilesystem(launch_target).compacted_message(
+                else RemoteTranscriptFilesystem(launch_target).last_compacted(
                     part.path, part.end
                 )
             )
-            if message is not None:
+            if record is not None:
                 break
     except (OSError, TranscriptUnavailableError):
         return None
-    if message is None:
+    if record is None or not isinstance(message := record.get("message"), str):
         return None
     _, handoff, summary = message.partition(_HANDOFF_END)
-    return (summary if handoff else message).strip() or None
+    if not (text := (summary if handoff else message).strip()):
+        return None
+    return CompactionSummary(text, _keeps_messages(record, message))
+
+
+def _keeps_messages(record: dict[str, Any], summary: str) -> bool:
+    """Whether a ``compacted`` record keeps messages besides its ``summary``,
+    which it holds as a message too."""
+    return any(
+        isinstance(item, dict)
+        and item.get("type") == "message"
+        and not _is_codex_context(item)
+        and _message_text(item) != summary
+        for item in record.get("replacement_history") or ()
+    )
+
+
+def _message_text(message: dict[str, Any]) -> str:
+    return "".join(
+        str(part.get("text") or "")
+        for part in message.get("content") or ()
+        if isinstance(part, dict)
+    )

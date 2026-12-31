@@ -1682,7 +1682,8 @@ class SessionForkRequest(SessionDeriveRequest):
 class ForkMessagesOption(BaseModel):
     """Messages can start and end the fork."""
 
-    # A message before this sequence is in no turn of the agent's conversation.
+    # No fork is cut at a message before this sequence: it is in no turn of the
+    # agent's conversation, or from before the compaction the page starts at.
     from_sequence: int
 
 

@@ -1,6 +1,8 @@
 """Reading a Claude transcript's turns, and cutting one for a fork."""
 
+import asyncio
 import json
+import threading
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -10,13 +12,14 @@ from typing import Any
 import pytest
 from fastapi import HTTPException
 
-from waypoint.backends.base import ForkPlan
+from waypoint.backends.base import CompactionSummary, ForkPlan
 from waypoint.backends.claude_code import forking
 from waypoint.backends.claude_code.transcript_turns import (
     ClaudeTranscript,
     prompt_matches,
     scan_transcript,
 )
+from waypoint.backends.claude_code.turn_boundaries import answers_message
 from waypoint.backends.transcript_fs_remote_script import (
     TranscriptFormatError,
     copy_prefix,
@@ -356,7 +359,10 @@ def _planner(
     scanned = transcript.scan()
     monkeypatch.setattr(forking, "_scan", lambda *args: scanned)
     runtime: Any = SimpleNamespace(
-        storage=SimpleNamespace(list_events=lambda session_id: events)
+        storage=SimpleNamespace(
+            list_events=lambda session_id: events,
+            conversation_from=lambda session_id: None,
+        )
     )
     session: Any = SimpleNamespace(
         id="s", status=SessionStatus.IDLE, awaiting_answer=False
@@ -392,12 +398,15 @@ _FROM = ForkFromCompaction(kind="compaction")
 _AT = ForkAtCompaction(kind="compaction")
 
 
-def test_a_fork_from_the_compaction_to_now_copies_the_whole_transcript(
+def test_a_fork_from_the_compaction_to_now_copies_the_transcript_as_it_was_read(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    plan = _planner(monkeypatch, *_compacted())(_FROM, None)
+    transcript, events = _compacted()
+    plan = _planner(monkeypatch, transcript, events)(_FROM, None)
 
-    assert (plan.kind, plan.cut, plan.summary) == ("compaction", None, "First summary")
+    # What is written after the plan is read stays out of the copy.
+    assert plan.cut == forking.ClaudeCut(transcript.scan().length)
+    assert (plan.kind, plan.summary) == ("compaction", "First summary")
     assert sorted(plan.sequences) == [7, 8]
 
 
@@ -574,7 +583,7 @@ def test_a_start_at_a_message_copies_from_its_turn(
 
     later = plan(at(7), None)
     assert (later.kind, later.from_message) == ("message", "three")
-    assert later.cut == forking.ClaudeCut(None, scanned.ends[2])
+    assert later.cut == forking.ClaudeCut(scanned.length, scanned.ends[2])
     assert sorted(later.sequences) == [7, 8]
 
     early = plan(at(3), ForkThrough(kind="through", sequence=3))
@@ -593,3 +602,143 @@ def test_a_start_at_a_message_copies_from_its_turn(
         with pytest.raises(HTTPException) as excinfo:
             plan(at(sequence), end)
         assert why in excinfo.value.detail
+
+
+def _from_a_compaction() -> tuple[Transcript, list[EventRecord]]:
+    """A fork that started from a compaction, which kept the second exchange: its
+    transcript still holds the first, and its page starts at what was kept."""
+    transcript = Transcript()
+    transcript.prompt("one")
+    transcript.say("m1", "ok")
+    kept = [transcript.prompt("two"), transcript.say("m2", "ok")]
+    transcript.compact("Summary of one", preserved=kept)
+    transcript.prompt("three")
+    transcript.say("m3", "ok")
+    said, reply = EventKind.USER_INPUT, EventKind.AGENT_OUTPUT
+    events = _events(
+        (EventKind.SYSTEM_NOTE, "Forked from “A”", {"kept_through": 4}),
+        (EventKind.SYSTEM_NOTE, "Summary of one", {}),
+        (said, "two", {}),
+        (reply, "ok", {"item_id": "m2"}),
+        (said, "three", {}),
+        (reply, "ok", {"item_id": "m3"}),
+    )
+    return transcript, events
+
+
+@pytest.mark.parametrize(
+    ("start", "end"),
+    [
+        (None, ForkThrough(kind="through", sequence=3)),
+        (None, ForkThrough(kind="through", sequence=4)),
+        (None, ForkBefore(kind="before", sequence=3)),
+        (ForkFromMessage(kind="message", sequence=3), None),
+    ],
+)
+def test_nothing_before_the_compaction_a_fork_started_at_is_cut(
+    monkeypatch: pytest.MonkeyPatch, start: Any, end: Any
+) -> None:
+    plan = _planner(monkeypatch, *_from_a_compaction())
+
+    with pytest.raises(HTTPException) as excinfo:
+        plan(start, end)
+
+    assert "from before the compaction" in excinfo.value.detail
+
+
+def test_what_followed_that_compaction_can_still_be_cut(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    transcript, events = _from_a_compaction()
+    plan = _planner(monkeypatch, transcript, events)
+    scanned = transcript.scan()
+
+    up_to = plan(None, ForkThrough(kind="through", sequence=5))
+    assert up_to.cut == forking.ClaudeCut(scanned.ends[3])
+    assert sorted(up_to.sequences) == [1, 2, 3, 4, 5, 6]
+
+    # Before the first message since is at the compaction.
+    edit = plan(None, ForkBefore(kind="before", sequence=5))
+    assert edit.cut == forking.ClaudeCut(scanned.ends[2])
+    assert sorted(edit.sequences) == [1, 2, 3, 4]
+
+    later = plan(ForkFromMessage(kind="message", sequence=5), None)
+    assert later.cut == forking.ClaudeCut(scanned.length, scanned.ends[2])
+
+
+def test_the_answers_to_a_question_continue_its_turn() -> None:
+    """What a claude_tty session writes: the popup is dismissed, and the answers
+    are typed as a message of their own."""
+    transcript = Transcript()
+    transcript.prompt("ask me")
+    transcript.add(
+        "assistant",
+        message={
+            "id": "m1",
+            "content": [{"type": "tool_use", "id": "q1", "name": "AskUserQuestion"}],
+        },
+    )
+    transcript.result("q1")
+    transcript.add(
+        "user",
+        message={
+            "content": [
+                {"type": "text", "text": "[Request interrupted by user for tool use]"}
+            ]
+        },
+    )
+    transcript.prompt(answers_message("One"))
+    transcript.say("m2", "noted")
+
+    scanned = transcript.scan()
+
+    assert [turn.prompts for turn in scanned.turns] == [("ask me",)]
+    assert {"m1", "q1", "m2"} <= scanned.turns[0].keys
+
+
+@pytest.mark.parametrize(
+    ("preserve", "keeps"), [("reply", True), ("attachment", False), (None, False)]
+)
+@pytest.mark.asyncio
+async def test_a_compaction_says_whether_it_kept_messages(
+    monkeypatch: pytest.MonkeyPatch, preserve: str | None, keeps: bool
+) -> None:
+    transcript = Transcript()
+    transcript.prompt("one")
+    records = {
+        "reply": transcript.say("m1", "ok"),
+        "attachment": transcript.add("attachment", attachment={"type": "file"}),
+    }
+    transcript.compact("Summary", preserved=[records[preserve]] if preserve else [])
+    monkeypatch.setattr(forking, "_scan", lambda *args: transcript.scan())
+    nothing: Any = None
+
+    made = await forking.compaction_summary(nothing, nothing, nothing)
+
+    assert made == CompactionSummary("Summary", keeps)
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_copy_is_removed(monkeypatch: pytest.MonkeyPatch) -> None:
+    started, release = threading.Event(), threading.Event()
+    removed: list[str] = []
+
+    class Source:
+        def copy_as(self, thread_id: str, cut: forking.ClaudeCut) -> Any:
+            started.set()
+            release.wait(5)
+            return SimpleNamespace(remove=lambda: removed.append(thread_id))
+
+    monkeypatch.setattr(forking, "locate_transcript", lambda *args: Source())
+    nothing: Any = None
+    writing = asyncio.create_task(
+        forking.write_cut(nothing, nothing, nothing, "new", forking.ClaudeCut(None))
+    )
+    await asyncio.to_thread(started.wait, 5)
+
+    writing.cancel()
+    release.set()
+
+    with pytest.raises(asyncio.CancelledError):
+        await writing
+    assert removed == ["new"]

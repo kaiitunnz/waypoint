@@ -1,12 +1,16 @@
 """What a fork is called, and the notes that say where it came from."""
 
 import re
+from collections.abc import Iterable
 from datetime import UTC, datetime
+from typing import Any
 
 from waypoint.backends.base import ForkPlan
 from waypoint.backends.events import mark_important
 from waypoint.events import (
     FORK_COMPACTED_AT_KEY,
+    FORK_KEEPS_MORE_KEY,
+    FORK_KEPT_THROUGH_KEY,
     FORK_ORIGIN_METHOD,
     FORK_SUMMARY_COMING_KEY,
     FORK_SUMMARY_METHOD,
@@ -19,14 +23,22 @@ from waypoint.schemas import (
 )
 
 
-def fork_title(source: SessionRecord, overrides: SessionDeriveRequest) -> str:
-    """The title asked for, else the source's with the next fork number."""
+def fork_title(
+    source: SessionRecord, overrides: SessionDeriveRequest, taken: Iterable[str]
+) -> str:
+    """The title asked for, else the source's, numbered one above the highest
+    fork of it among the titles ``taken``."""
     if overrides.title is not None:
         return overrides.title
     title = source.title or source.id
-    if match := re.match(r"^(.+) \(fork #(\d+)\)$", title):
-        return f"{match.group(1)} (fork #{int(match.group(2)) + 1})"
-    return f"{title} (fork #1)"
+    if match := re.match(r"^(.+) \(fork #\d+\)$", title):
+        title = match.group(1)
+    numbered = re.compile(rf"{re.escape(title)} \(fork #(\d+)\)")
+    highest = max(
+        (int(found[1]) for other in taken if (found := numbered.fullmatch(other))),
+        default=0,
+    )
+    return f"{title} (fork #{highest + 1})"
 
 
 def forked_from(source: SessionRecord) -> str:
@@ -58,6 +70,15 @@ def origin_note(source: SessionRecord, plan: ForkPlan) -> str:
     return " · ".join(part for part in (name, start, end_words(plan)) if part)
 
 
+def summary_metadata(keeps_more: bool) -> dict[str, Any]:
+    """The metadata of a summary note. ``keeps_more`` says the compaction also
+    kept messages that the fork's page does not show."""
+    metadata = mark_important({"method": FORK_SUMMARY_METHOD})
+    if keeps_more:
+        metadata[FORK_KEEPS_MORE_KEY] = True
+    return metadata
+
+
 def preamble(source: SessionRecord, plan: ForkPlan) -> list[EventRecord]:
     """The notes that head a fork which does not start at the beginning, not yet
     numbered."""
@@ -68,9 +89,11 @@ def preamble(source: SessionRecord, plan: ForkPlan) -> list[EventRecord]:
         metadata[FORK_SUMMARY_COMING_KEY] = True
     if plan.compacted_at is not None:
         metadata[FORK_COMPACTED_AT_KEY] = plan.compacted_at.isoformat()
+    if plan.kept_through is not None:
+        metadata[FORK_KEPT_THROUGH_KEY] = plan.kept_through
     notes = [(origin_note(source, plan), metadata)]
     if plan.summary:
-        notes.append((plan.summary, mark_important({"method": FORK_SUMMARY_METHOD})))
+        notes.append((plan.summary, summary_metadata(plan.keeps_more)))
     now = datetime.now(UTC)
     return [
         EventRecord(

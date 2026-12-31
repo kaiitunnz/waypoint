@@ -2243,9 +2243,15 @@ def test_a_clone_makes_room_for_its_notes_and_moves_what_points_at_events(
         _noted("sess", 2, "two", not_delivered=1, whole_item_through=2, other=1)
     )
     storage.set_conversation_from("sess", 2)
-    notes = [_noted("sess", 0, "from"), _noted("sess", 0, "summary")]
+    notes = [
+        _noted("sess", 0, "from", kept_through=2),
+        _noted("sess", 0, "summary"),
+    ]
 
     assert storage.clone_events("sess", "fork", None, notes) == 4
+    # A note's own reference moves with the events it names.
+    assert storage.kept_through("fork") == 4
+    assert storage.kept_through("sess") is None
 
     events = storage.list_events("fork")
     assert [(e.sequence, e.text) for e in events] == [

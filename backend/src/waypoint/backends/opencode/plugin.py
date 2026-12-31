@@ -12,7 +12,7 @@ from fastapi import FastAPI, HTTPException, status
 from pydantic import BaseModel, Field
 
 from waypoint.backends.approvals import approval_request_id, open_approval_requests
-from waypoint.backends.base import DefaultLaunchContract, ForkPlan
+from waypoint.backends.base import CompactionSummary, DefaultLaunchContract, ForkPlan
 from waypoint.backends.capabilities import (
     BackendCapabilities,
     ModelSource,
@@ -1596,9 +1596,11 @@ class OpenCodePlugin(DefaultLaunchContract):
 
     async def compaction_summary(
         self, runtime: "SessionRuntime", session: SessionRecord
-    ) -> str | None:
+    ) -> CompactionSummary | None:
         compaction = (await self._read_turns(runtime, session)).compaction
-        return compaction.summary if compaction is not None else None
+        if compaction is None or compaction.summary is None:
+            return None
+        return CompactionSummary(compaction.summary, bool(compaction.kept))
 
     async def _read_turns(
         self, runtime: "SessionRuntime", session: SessionRecord

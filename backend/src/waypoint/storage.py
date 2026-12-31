@@ -20,6 +20,7 @@ from pydantic import BaseModel, TypeAdapter, ValidationError
 from waypoint.context_watch.store import ContextWatchStore
 from waypoint.events import (
     FORK_COMPACTED_AT_KEY,
+    FORK_KEPT_THROUGH_KEY,
     ITEM_EVENT_KINDS,
     SEQUENCE_REFERENCE_KEYS,
     WHOLE_ITEM_KEY,
@@ -313,6 +314,18 @@ _ANCHOR_KINDS: frozenset[EventKind] = frozenset(
 # the message counter. Capping here keeps the page payload bounded; the
 # caller still gets ``has_more=True`` and can paginate further.
 _MAX_EVENTS_PER_PAGE: int = 2000
+
+
+def _shifted(metadata: dict[str, Any], shift: int) -> dict[str, Any]:
+    """``metadata`` with the sequences it names moved by ``shift``."""
+    return {
+        key: (
+            value + shift
+            if key in SEQUENCE_REFERENCE_KEYS and isinstance(value, int)
+            else value
+        )
+        for key, value in metadata.items()
+    }
 
 
 def _is_message_anchor(event: EventRecord) -> bool:
@@ -2621,6 +2634,7 @@ class Storage:
                         update={
                             "session_id": target_session_id,
                             "sequence": start + offset,
+                            "metadata": _shifted(event.metadata, shift),
                         }
                     )
                 )
@@ -2801,6 +2815,17 @@ class Storage:
         query += " ORDER BY sequence ASC, id ASC"
         rows = self.connection.execute(query, params).fetchall()
         return [self._event_from_row(row) for row in rows]
+
+    @_synchronized
+    def kept_through(self, session_id: str) -> int | None:
+        """The sequence up to which a session whose page starts at a compaction
+        cannot be forked, or ``None`` for any other."""
+        row = self.connection.execute(
+            "SELECT MAX(json_extract(metadata, ?)) FROM events "
+            "WHERE session_id = ? AND kind = ?",
+            (f"$.{FORK_KEPT_THROUGH_KEY}", session_id, EventKind.SYSTEM_NOTE),
+        ).fetchone()
+        return row[0]
 
     @_synchronized
     def compaction_trace(self, session_id: str, note: str) -> list[EventRecord]:

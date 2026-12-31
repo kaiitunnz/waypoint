@@ -12,7 +12,12 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from waypoint.backends.base import BackendPlugin, ForkPlan, config_dir_for
+from waypoint.backends.base import (
+    BackendPlugin,
+    CompactionSummary,
+    ForkPlan,
+    config_dir_for,
+)
 from waypoint.backends.claude_code.session_folder import launch_folder
 from waypoint.backends.claude_code.transcript_turns import (
     ClaudeTranscript,
@@ -206,6 +211,7 @@ def _plan(
         compaction=command,
         matches=prompt_matches,
         keys_of=_claude_keys,
+        conversation_from=runtime.storage.conversation_from(session.id),
     )
     compaction = scanned.compactions[-1] if scanned.compactions else None
     turns = plan_turns(
@@ -220,15 +226,16 @@ def _plan(
     plan = turns.plan
     if plan.kind == "nothing":
         return plan
-    cut: ClaudeCut | None = None
+    # Where nothing ends the fork, the conversation as it was read does: more
+    # may be written before the copy is made.
+    until = scanned.length
     if isinstance(end, ForkAtCompaction):
         assert compaction is not None
-        cut = ClaudeCut(compaction.end)
+        until = compaction.end
     elif turns.last is not None and turns.last >= 0:
-        cut = ClaudeCut(scanned.ends[turns.last])
-    if turns.first:
-        cut = ClaudeCut(cut.end if cut else None, scanned.ends[turns.first - 1])
-    return replace(plan, cut=cut)
+        until = scanned.ends[turns.last]
+    start_at = scanned.ends[turns.first - 1] if turns.first else 0
+    return replace(plan, cut=ClaudeCut(until, start_at))
 
 
 def _scan(
@@ -243,11 +250,14 @@ def _scan(
 
 async def compaction_summary(
     runtime: "SessionRuntime", session: SessionRecord, plugin: BackendPlugin
-) -> str | None:
+) -> CompactionSummary | None:
     scanned = await asyncio.to_thread(_scan, runtime, session, plugin)
     if scanned is None or not scanned.compactions:
         return None
-    return scanned.compactions[-1].summary
+    made = scanned.compactions[-1]
+    if made.summary is None:
+        return None
+    return CompactionSummary(made.summary, bool(made.kept))
 
 
 async def copy_for_fork(

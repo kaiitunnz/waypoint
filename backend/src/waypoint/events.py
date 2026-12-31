@@ -14,12 +14,16 @@ USER_SHELL_REFUSED_KEY = "user_shell_refused"
 # On the note of a command that was sent but whose output the agent's stream does
 # not show: the sequence of its message.
 USER_SHELL_UNSEEN_KEY = "user_shell_unseen"
+# On a note of a fork whose page starts at a compaction: the last sequence of
+# what the compaction kept or covered, up to which no fork can be cut.
+FORK_KEPT_THROUGH_KEY = "kept_through"
 # Metadata that names a sequence of the same session, which moves with it.
 SEQUENCE_REFERENCE_KEYS = (
     WHOLE_ITEM_KEY,
     NOT_DELIVERED_KEY,
     USER_SHELL_REFUSED_KEY,
     USER_SHELL_UNSEEN_KEY,
+    FORK_KEPT_THROUGH_KEY,
 )
 # The methods of the notes on a fork's page: where it came from, the summary it
 # starts with, and why a new summary could not be made.
@@ -30,6 +34,8 @@ FORK_FAILED_METHOD = "waypoint.fork_failed"
 FORK_COMPACTED_AT_KEY = "compacted_at"
 # On the origin note of a fork whose summary is still to come.
 FORK_SUMMARY_COMING_KEY = "summary_coming"
+# On a summary note whose compaction also kept messages the page does not show.
+FORK_KEEPS_MORE_KEY = "keeps_more"
 # The kinds whose events a client coalesces by ``item_id``.
 ITEM_EVENT_KINDS = (EventKind.AGENT_OUTPUT, EventKind.TOOL_RESULT)
 

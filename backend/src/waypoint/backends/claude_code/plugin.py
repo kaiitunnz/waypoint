@@ -24,6 +24,7 @@ from pydantic import BaseModel, Field, model_validator
 
 from waypoint.asyncio_tasks import cancel_and_wait
 from waypoint.backends.base import (
+    CompactionSummary,
     ConfigDirNotReadyError,
     ConfigDirReadiness,
     DefaultLaunchContract,
@@ -444,6 +445,7 @@ class ClaudeCodePlugin(DefaultLaunchContract):
         self.adapter = ClaudeCliAdapter(
             runtime._emit_adapter_event,
             on_init=runtime.handle_completion_source_init,
+            on_new_thread=partial(_follow_new_thread, runtime),
             on_session_update=runtime.session_update_callback(),
             on_token_usage=runtime.token_usage_callback(),
             on_model_switch=partial(record_model_switch, runtime),
@@ -1377,7 +1379,7 @@ class ClaudeCodePlugin(DefaultLaunchContract):
 
     async def compaction_summary(
         self, runtime: "SessionRuntime", session: SessionRecord
-    ) -> str | None:
+    ) -> CompactionSummary | None:
         return await forking.compaction_summary(runtime, session, self)
 
     async def restore_session(
@@ -1981,6 +1983,24 @@ class ClaudeCodePlugin(DefaultLaunchContract):
             metadata={"imported_thread_id": info.id},
         )
         return runtime.get_session(session.id)
+
+
+async def _follow_new_thread(
+    runtime: "SessionRuntime", session_id: str, thread_id: str
+) -> None:
+    """Move the session to the thread its ``/clear`` started, so that a restart
+    resumes it and a fork places the events that follow among its turns."""
+    session = runtime.storage.get_session(session_id)
+    if session is None:
+        return
+    runtime.storage.set_conversation_from(
+        session_id, runtime.storage.next_sequence(session_id)
+    )
+    await runtime.update_session_fields(
+        session_id,
+        transport_state={**session.transport_state, "thread_id": thread_id},
+        context_usage=None,
+    )
 
 
 def _claude_effort_swap_message(effort: str | None) -> str:

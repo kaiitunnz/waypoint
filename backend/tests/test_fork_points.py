@@ -26,6 +26,7 @@ from waypoint.schemas import (
     ForkAtCompaction,
     ForkBefore,
     ForkCompactionOption,
+    ForkFromCompaction,
     ForkFromMessage,
     ForkThrough,
     SessionStatus,
@@ -621,3 +622,210 @@ def test_the_kept_tail_is_found_by_the_agents_own_keys() -> None:
     tail = turn_map.kept_tail(CompactionPoint(0, frozenset({"m1"}), ("first",)))
 
     assert sorted(turn_map.sequences(tail)) == [1, 2]
+
+
+def _cleared() -> list[EventRecord]:
+    """Two messages, then a ``/clear`` and what the record read does not hold."""
+    return [
+        said(2, "first"),
+        reply(3, "m1"),
+        done(4),
+        said(5, "/clear"),
+        said(6, "second"),
+        reply(7, "x9"),
+        done(8),
+    ]
+
+
+@pytest.mark.parametrize("end", [through(6), before(6), through(7), before(5)])
+def test_what_follows_the_last_event_placed_is_not_in_the_conversation(
+    end: ForkThrough | ForkBefore,
+) -> None:
+    turn_map = map_events(_cleared(), [turn("first", "m1")])
+
+    with pytest.raises(HTTPException) as excinfo:
+        turn_map.turns_through(end, running=False)
+
+    assert "does not hold" in excinfo.value.detail
+
+
+def test_a_fork_takes_nothing_the_conversation_does_not_hold() -> None:
+    turn_map = map_events(_cleared(), [turn("first", "m1")])
+
+    # A held end, and a held start that runs to now.
+    assert kept(turn_map, 3) == [2, 3, 4]
+    plan = plan_turns(
+        turn_map,
+        ForkFromMessage(kind="message", sequence=2),
+        None,
+        compaction=None,
+        compacted=[],
+        running=False,
+    ).plan
+    assert sorted(plan.sequences) == [2, 3, 4]
+    with pytest.raises(HTTPException) as excinfo:
+        turn_map.turn_from(6, end_turn=0, compacted=[])
+    assert "does not hold" in excinfo.value.detail
+
+
+def test_what_a_running_turn_has_not_written_is_refused_as_running() -> None:
+    events = [said(2, "first"), reply(3, "m1"), done(4), said(5, "second")]
+    turn_map = map_events(events, [turn("first", "m1")])
+
+    for refused_end in (through(5), before(5)):
+        with pytest.raises(HTTPException) as excinfo:
+            turn_map.turns_through(refused_end, running=True)
+        assert "still running" in excinfo.value.detail
+
+
+def test_what_came_before_the_conversation_is_left_out_unless_it_was_given() -> None:
+    events = [said(2, "old"), reply(3, "g1"), said(5, "new"), reply(6, "m1")]
+    turns = [turn("new", "m1")]
+
+    cleared = map_events(events, turns, conversation_from=4)
+    assert kept(cleared, 6) == [5, 6]
+    with pytest.raises(HTTPException):
+        cleared.turns_through(through(2), running=False)
+
+    given = map_events(events, turns, conversation_from=4, carried=True)
+    assert kept(given, 6) == [2, 3, 5, 6]
+    # A thread that was given everything and has said nothing yet keeps it all.
+    silent = map_events(events[:2], [], conversation_from=4, carried=True)
+    assert sorted(silent.sequences(silent.before_first_turn())) == [2, 3]
+
+
+def test_messages_alike_take_their_turns_in_the_order_sent() -> None:
+    events = [
+        said(1, "start"),
+        reply(2, "k0"),
+        done(3),
+        said(4, "go on"),
+        said(5, "go on"),
+        reply(6, "k1"),
+        done(7),
+        reply(8, "k2"),
+        done(9),
+    ]
+    turns = [turn("start", "k0"), turn("go on", "k1"), turn("go on", "k2")]
+
+    turn_map = map_events(events, turns)
+
+    assert (placed(turn_map)[3], placed(turn_map)[4]) == (1, 2)
+    assert turn_map.queued == {4}
+    assert kept(turn_map, 4) == [1, 2, 3, 4, 6, 7]
+
+
+def _page_from_a_compaction() -> tuple[list[EventRecord], list[AgentTurn]]:
+    """A fork's page that starts at a compaction: its notes, what the compaction
+    kept, and what followed; and the turns its record holds."""
+    events = [
+        note(1, "Forked from “A”", kept_through=4),
+        note(2, "The summary."),
+        said(3, "second"),
+        reply(4, "m2"),
+        done(5),
+        said(6, "after"),
+        reply(7, "m3"),
+    ]
+    turns = [
+        turn("first", "m1"),
+        turn("second", "m2"),
+        AgentTurn(keys=frozenset({"c1"}), compaction=True),
+        turn("after", "m3"),
+    ]
+    return events, turns
+
+
+@pytest.mark.parametrize("end", [through(3), before(3), through(4)])
+def test_no_fork_ends_before_the_compaction_a_page_starts_at(
+    end: ForkThrough | ForkBefore,
+) -> None:
+    turn_map = map_events(*_page_from_a_compaction())
+
+    with pytest.raises(HTTPException) as excinfo:
+        turn_map.turns_through(end, running=False)
+
+    assert "from before the compaction this session starts at" in excinfo.value.detail
+
+
+def test_a_fork_can_be_cut_after_the_compaction_its_page_starts_at() -> None:
+    turn_map = map_events(*_page_from_a_compaction())
+    compaction = CompactionPoint(2)
+
+    def made(end: ForkThrough | ForkBefore) -> list[int]:
+        return sorted(
+            plan_turns(
+                turn_map,
+                None,
+                end,
+                compaction=compaction,
+                compacted=[2],
+                running=False,
+            ).plan.sequences
+        )
+
+    assert made(before(6)) == [1, 2, 3, 4, 5]
+    assert made(through(6)) == [1, 2, 3, 4, 5, 6, 7]
+    with pytest.raises(HTTPException) as excinfo:
+        turn_map.turn_from(3, end_turn=3, compacted=[2])
+    assert "from before the compaction" in excinfo.value.detail
+
+
+def test_a_fork_cannot_end_before_that_compaction_by_way_of_a_later_message() -> None:
+    # A message that joined the turn an automatic compaction ran in.
+    events = [
+        note(1, "Forked from “A”", kept_through=2),
+        said(2, "second"),
+        reply(3, "after"),
+        said(4, "also"),
+        reply(5, "later"),
+    ]
+    turns = [
+        turn("first", "m1"),
+        AgentTurn(keys=frozenset({"after", "later"}), prompts=("second", "also")),
+    ]
+    turn_map = map_events(events, turns)
+
+    with pytest.raises(HTTPException) as excinfo:
+        plan_turns(
+            turn_map,
+            None,
+            before(4),
+            compaction=CompactionPoint(1, after=frozenset({"after"})),
+            compacted=[1],
+            running=False,
+        )
+
+    assert "end before the compaction" in excinfo.value.detail
+
+
+@pytest.mark.parametrize(
+    ("compaction", "kept_through", "keeps_more"),
+    [
+        # The page shows what was kept.
+        (CompactionPoint(1, frozenset({"m1"}), ("first",)), 3, False),
+        # Messages kept that no event on the page holds.
+        (CompactionPoint(1, frozenset({"gone"})), None, True),
+        (CompactionPoint(1, frozenset({"m1"}), ("first", "unseen")), 3, True),
+        (CompactionPoint(1), None, False),
+    ],
+)
+def test_a_fork_from_a_compaction_says_what_it_kept_that_the_page_lacks(
+    compaction: CompactionPoint, kept_through: int | None, keeps_more: bool
+) -> None:
+    events = [said(2, "first"), reply(3, "m1"), done(4), said(5, "next")]
+    turn_map = map_events(
+        events,
+        [turn("first", "m1"), AgentTurn(compaction=True), turn("next")],
+    )
+
+    plan = plan_turns(
+        turn_map,
+        ForkFromCompaction(kind="compaction"),
+        None,
+        compaction=compaction,
+        compacted=[1],
+        running=False,
+    ).plan
+
+    assert (plan.kept_through, plan.keeps_more) == (kept_through, keeps_more)

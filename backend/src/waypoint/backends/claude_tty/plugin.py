@@ -39,6 +39,7 @@ from pydantic import BaseModel, Field, model_validator
 
 from waypoint.asyncio_tasks import cancel_and_wait
 from waypoint.backends.base import (
+    CompactionSummary,
     ForkPlan,
     PaneTypingSpec,
     TerminalAppearance,
@@ -100,7 +101,10 @@ from waypoint.backends.claude_code.threads import (
     list_local_claude_threads,
     local_claude_thread_artifacts,
 )
-from waypoint.backends.claude_code.turn_boundaries import ExpectedInterrupt
+from waypoint.backends.claude_code.turn_boundaries import (
+    ExpectedInterrupt,
+    answers_message,
+)
 from waypoint.backends.claude_code.version import (
     detect_claude_cli_version,
     probe_remote_claude_cli_version,
@@ -1662,7 +1666,7 @@ class ClaudeTtyPlugin:
 
     async def compaction_summary(
         self, runtime: "SessionRuntime", session: SessionRecord
-    ) -> str | None:
+    ) -> CompactionSummary | None:
         return await forking.compaction_summary(runtime, session, self)
 
     # ── Control swaps (restart-with-resume) ──────────────────────────────────
@@ -2050,11 +2054,7 @@ class ClaudeTtyPlugin:
             )
         with runtime.questions.operation(session.id, tool_use_id):
             transport = runtime.transport_for(session)
-            await transport.send_input(
-                session,
-                f"User has answered your questions: {answer}. "
-                "You can now continue with the user's answers in mind.",
-            )
+            await transport.send_input(session, answers_message(answer))
 
             updated = await runtime.questions.record_answer(
                 session.id, tool_use_id, answer, answers

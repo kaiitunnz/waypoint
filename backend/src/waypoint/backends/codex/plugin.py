@@ -26,6 +26,7 @@ from openai_codex.client import CodexClient
 from pydantic import BaseModel, Field
 
 from waypoint.backends.base import (
+    CompactionSummary,
     ConfigDirReadiness,
     DefaultLaunchContract,
     ForkPlan,
@@ -1255,15 +1256,18 @@ class CodexPlugin(DefaultLaunchContract):
         turns = thread.turns
         point = forking.last_compaction(turns)
         events = await asyncio.to_thread(runtime.storage.list_events, session.id)
+        # What a thread was given stands before its first turn (see ``fork_session``).
+        given = runtime.storage.conversation_from(session.id)
         turn_map = await asyncio.to_thread(
             map_events,
             events,
             forking.agent_turns(turns),
             compaction=CompactionCommand(self.compact_command, self.compaction_note),
             keys_of=forking.codex_keys,
+            conversation_from=given,
+            carried=True,
         )
-        # What a thread was given stands before its first turn (see ``fork_session``).
-        carries_over = runtime.storage.conversation_from(session.id) is not None
+        carries_over = given is not None
         planned = plan_turns(
             turn_map,
             start,
@@ -1290,8 +1294,13 @@ class CodexPlugin(DefaultLaunchContract):
             cut = CodexCut(turns[planned.last].id)
         if plan.kind != "compaction":
             return replace(plan, cut=cut)
-        summary = await self._read_summary(runtime, session, thread)
-        return replace(plan, cut=cut, summary=summary)
+        made = await self._read_summary(runtime, session, thread)
+        return replace(
+            plan,
+            cut=cut,
+            summary=made.text if made else None,
+            keeps_more=bool(made and made.keeps_messages),
+        )
 
     async def _read_items(
         self,
@@ -1341,7 +1350,7 @@ class CodexPlugin(DefaultLaunchContract):
 
     async def _read_summary(
         self, runtime: "SessionRuntime", session: SessionRecord, thread: Any
-    ) -> str | None:
+    ) -> CompactionSummary | None:
         if not thread.path:
             return None
         try:
@@ -1356,7 +1365,7 @@ class CodexPlugin(DefaultLaunchContract):
 
     async def compaction_summary(
         self, runtime: "SessionRuntime", session: SessionRecord
-    ) -> str | None:
+    ) -> CompactionSummary | None:
         thread = await self._read_session_thread(runtime, session, include_turns=False)
         return await self._read_summary(runtime, session, thread)
 

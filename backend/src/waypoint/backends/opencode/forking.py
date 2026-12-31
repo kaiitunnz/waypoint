@@ -25,6 +25,8 @@ class OpenCodeCut:
 
 # How much of an id a copy keeps: its prefix and time, which its order follows.
 _ID_STEM = 16
+# The kinds of message that hold what was said and done.
+_MESSAGES = frozenset({"user", "shell", "assistant"})
 
 
 class ExportFormatError(ValueError):
@@ -70,7 +72,7 @@ def read_turns(messages: Sequence[Any]) -> OpenCodeTurns:
     prompts: list[list[str]] = []
     openers: list[str] = []
     marks: list[tuple[bool, datetime | None]] = []
-    seen: list[tuple[str, set[str], str | None]] = []
+    seen: list[tuple[str, set[str], str | None, Any]] = []
     replies: set[str] = set()
     compaction: tuple[int, dict[str, Any]] | None = None
     first_said: int | None = None
@@ -97,9 +99,9 @@ def read_turns(messages: Sequence[Any]) -> OpenCodeTurns:
             prompts[-1].append(prompt)
         if kind == "compaction":
             compaction = (len(openers) - 1, message)
-        if first_said is None and kind in {"user", "shell", "assistant", "compaction"}:
+        if first_said is None and kind in _MESSAGES | {"compaction"}:
             first_said = len(openers) - 1
-        seen.append((message_id, ids, prompt))
+        seen.append((message_id, ids, prompt, kind))
         if kind == "assistant":
             replies.add(message_id)
     turns = tuple(
@@ -118,7 +120,7 @@ def _compaction(
     found: tuple[int, dict[str, Any]] | None,
     turns: Sequence[AgentTurn],
     openers: Sequence[str],
-    seen: Sequence[tuple[str, set[str], str | None]],
+    seen: Sequence[tuple[str, set[str], str | None, Any]],
     replies: set[str],
 ) -> CompactionPoint | None:
     if found is None:
@@ -126,18 +128,20 @@ def _compaction(
     turn, message = found
     metadata = message.get("metadata")
     keep_id = metadata.get("keepID") if isinstance(metadata, dict) else None
-    ids = [message_id for message_id, _, _ in seen]
+    ids = [message_id for message_id, _, _, _ in seen]
     kept: set[str] = set()
     kept_prompts: list[str] = []
     if keep_id in ids:
-        for message_id, found_ids, prompt in seen[ids.index(keep_id) :]:
+        for message_id, found_ids, prompt, kind in seen[ids.index(keep_id) :]:
             if message_id == message.get("id"):
                 break
+            if kind not in _MESSAGES:
+                continue
             kept.update(found_ids)
             if prompt is not None:
                 kept_prompts.append(prompt)
     after: set[str] = set()
-    for later_id, later_ids, _ in seen[ids.index(message["id"]) + 1 :]:
+    for later_id, later_ids, _, _ in seen[ids.index(message["id"]) + 1 :]:
         if later_id in openers:
             break
         # Only a reply shows that the turn went on; a switch or a system message
@@ -205,13 +209,10 @@ def started_export(
         raise ExportFormatError("a turn of the conversation is not in it")
     first = ids.index(first_opener)
     end = len(ids) if end_opener is None else ids.index(end_opener)
-    # What OpenCode told the model just before the message goes with it.
-    while first and messages[first - 1]["type"] == "synthetic":
-        first -= 1
     token = secrets.token_hex(4)
     renamed: dict[str, str] = {}
     copied: list[dict[str, Any]] = []
-    for index, message in enumerate(messages[first:end]):
+    for index, message in enumerate(_told_for(messages, first) + messages[first:end]):
         if (kept := _without_reasoning(message)) is None:
             continue
         renamed[message["id"]] = f"{message['id'][:_ID_STEM]}{token}{index:06d}"
@@ -230,6 +231,20 @@ def started_export(
     return OpenCodeStart(
         {"info": new, "messages": copied, "location": info["location"]}, renamed
     )
+
+
+def _told_for(messages: list[dict[str, Any]], first: int) -> list[dict[str, Any]]:
+    """What OpenCode told the model for the message at ``first``, which goes with
+    it: the notes it wrote just before. A result it passed on there, of a command
+    or a background task, is of an earlier turn and names its source."""
+    start = first
+    while start and messages[start - 1]["type"] == "synthetic":
+        start -= 1
+    return [
+        message
+        for message in messages[start:first]
+        if not (message.get("metadata") or {}).get("source")
+    ]
 
 
 def _exported(export: Any) -> tuple[dict[str, Any], list[dict[str, Any]]]:

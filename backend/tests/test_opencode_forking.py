@@ -143,9 +143,10 @@ async def _plan(
     start: Any,
     end: Any,
     status: SessionStatus = SessionStatus.IDLE,
+    events: list[EventRecord] | None = None,
 ) -> ForkPlan:
     said, reply = EventKind.USER_INPUT, EventKind.AGENT_OUTPUT
-    events = _events(
+    events = events or _events(
         (said, "first", {}),
         (reply, "ok", {"item_id": "p1"}),
         (EventKind.SYSTEM_NOTE, "Context compacted", {}),
@@ -439,3 +440,83 @@ async def test_an_export_that_cannot_be_copied_from_is_named() -> None:
     with pytest.raises(HTTPException) as excinfo:
         await copy({"info": {}})
     assert "newer OpenCode" in excinfo.value.detail
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("start", "end"),
+    [
+        (None, ForkThrough(kind="through", sequence=3)),
+        (None, ForkThrough(kind="through", sequence=4)),
+        (None, ForkBefore(kind="before", sequence=3)),
+        (_starting_at(3), None),
+    ],
+)
+async def test_nothing_before_the_compaction_a_fork_started_at_is_cut(
+    start: Any, end: Any
+) -> None:
+    """A fork that started from a compaction holds the messages it kept, and its
+    record still holds those before them."""
+    with pytest.raises(HTTPException) as excinfo:
+        await _plan_from_a_compaction(start, end)
+
+    assert "from before the compaction" in excinfo.value.detail
+
+
+@pytest.mark.asyncio
+async def test_what_followed_that_compaction_can_still_be_cut() -> None:
+    up_to = await _plan_from_a_compaction(None, ForkThrough(kind="through", sequence=5))
+    assert sorted(up_to.sequences) == [1, 2, 3, 4, 5, 6]
+
+    # Before the first message since is at the compaction.
+    edit = await _plan_from_a_compaction(None, ForkBefore(kind="before", sequence=5))
+    assert edit.cut == forking.OpenCodeCut("m7")
+    assert sorted(edit.sequences) == [1, 2, 3, 4]
+
+
+async def _plan_from_a_compaction(start: Any, end: Any) -> ForkPlan:
+    said, reply = EventKind.USER_INPUT, EventKind.AGENT_OUTPUT
+    return await _plan(
+        [
+            _user("m1", "first"),
+            _reply("m2", "p1"),
+            _user("m3", "second"),
+            _reply("m4", "p2"),
+            _compaction("m6", "m3"),
+            _user("m7", "after"),
+            _reply("m8", "p9"),
+        ],
+        start,
+        end,
+        events=_events(
+            (EventKind.SYSTEM_NOTE, "Forked from “A”", {"kept_through": 4}),
+            (EventKind.SYSTEM_NOTE, "The summary.", {}),
+            (said, "second", {}),
+            (reply, "ok", {"item_id": "p2"}),
+            (said, "after", {}),
+            (reply, "ok", {"item_id": "p9"}),
+        ),
+    )
+
+
+def test_only_what_opencode_told_the_model_for_a_message_goes_with_it() -> None:
+    export = {
+        "info": _EXPORT["info"],
+        "messages": [
+            {"id": "msg_1", "type": "user"},
+            {"id": "msg_2", "type": "shell", "command": "echo x"},
+            {"id": "msg_3", "type": "synthetic", "metadata": {"source": "shell"}},
+            {"id": "msg_4", "type": "synthetic", "text": "You are in Plan mode."},
+            {"id": "msg_5", "type": "synthetic", "metadata": {"source": "subagent"}},
+            {"id": "msg_6", "type": "user", "text": "after"},
+        ],
+    }
+
+    start = forking.started_export(export, "msg_6", None)
+
+    messages = start.payload["messages"]
+    assert [message.get("text") for message in messages] == [
+        "You are in Plan mode.",
+        "after",
+    ]
+    assert list(start.renamed) == ["msg_4", "msg_6"]

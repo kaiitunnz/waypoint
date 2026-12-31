@@ -13,9 +13,9 @@ const scroll = (state: Follow, now: Extent, seen: Extent) => scrolled(state, now
 
 describe("a toggled fold", () => {
   it("stops following at once, remembering that the person was at the end", () => {
-    expect(toggled(FOLLOWING, 500)).toEqual({ following: false, hold: { scrollTop: 500, resumeOnSend: true } });
-    expect(toggled(away, 500).hold?.resumeOnSend).toBe(false);
-    expect(toggled(toggled(FOLLOWING, 500), 500).hold?.resumeOnSend).toBe(true);
+    expect(toggled(FOLLOWING, 500)).toEqual({ following: false, hold: { scrollTop: 500 }, resumeOnSend: true });
+    expect(toggled(away, 500).resumeOnSend).toBeUndefined();
+    expect(toggled(toggled(FOLLOWING, 500), 500).resumeOnSend).toBe(true);
   });
 
   it("stays held once opened, even when nothing is below", () => {
@@ -48,6 +48,8 @@ describe("a toggled fold", () => {
     expect(sent(settled(atEnd, false, 500, 400))).toEqual(FOLLOWING);
     expect(sent(settled(notAtEnd, false, 500, 400)).following).toBe(false);
     expect(sent(scroll(settled(atEnd, false, 500, 400), at(100), at(500))).following).toBe(false);
+    // Down as well as up, short of the end.
+    expect(sent(scroll(settled(atEnd, false, 100, 500), at(200), at(100))).following).toBe(false);
   });
 });
 
@@ -83,6 +85,11 @@ describe("a message sent from a view that let go", () => {
   it("takes a person who moved up a little to the end, however much has streamed in since", () => {
     expect(sent(nudged)).toEqual(FOLLOWING);
     expect(sent(scroll(nudged, at(580, 2000), at(580, 2000)))).toEqual(FOLLOWING);
+  });
+
+  it("still takes them there after a fold is toggled or the view changes width", () => {
+    expect(sent(settled(toggled(nudged, 580), false, 580, 20))).toEqual(FOLLOWING);
+    expect(sent(resized(nudged, true, 560, 40))).toEqual(FOLLOWING);
   });
 
   it("leaves a person who went further up where they are", () => {

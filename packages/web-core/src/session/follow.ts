@@ -8,26 +8,28 @@ export const REJOIN_PX = 8;
 
 export interface Follow {
   following: boolean;
-  // Set while a toggled fold holds the view: where the view was last put, and whether
-  // a message the person sends should still bring them to the end.
-  hold: { scrollTop: number; resumeOnSend: boolean } | null;
+  // Set while a toggled fold or a resize holds the view: where the view was last put.
+  hold: { scrollTop: number } | null;
   // How far the view has moved back down since it last moved up.
   down?: number;
-  // The person's own scroll left the view within FOLLOW_PX of the end, so what they send takes them there.
-  near?: boolean;
+  // What the person sends takes a view that let go back to the end: a fold held it there from a followed
+  // view, or their own scroll left it within FOLLOW_PX.
+  resumeOnSend?: boolean;
 }
 
 export const FOLLOWING: Follow = { following: true, hold: null };
 
+const held = (scrollTop: number, resumeOnSend = false): Follow => ({ following: false, hold: { scrollTop }, ...(resumeOnSend && { resumeOnSend }) });
+
 // A fold was toggled and has yet to lay out.
 export function toggled(state: Follow, scrollTop: number): Follow {
-  return { following: false, hold: { scrollTop, resumeOnSend: state.following || (state.hold?.resumeOnSend ?? false) } };
+  return held(scrollTop, state.following || state.resumeOnSend);
 }
 
 // The toggled fold has laid out. Closing one that leaves the view at the end follows again.
 export function settled(state: Follow, closing: boolean, scrollTop: number, fromEnd: number): Follow {
   if (closing && fromEnd <= 1) return FOLLOWING;
-  return { following: false, hold: { scrollTop, resumeOnSend: state.hold?.resumeOnSend ?? false } };
+  return held(scrollTop, state.resumeOnSend);
 }
 
 // The view's offset, its content's height and its own.
@@ -46,7 +48,7 @@ export function leftEnd(now: Extent, seen: Extent): boolean {
   return now.top < seen.top && now.height >= seen.height && now.view === seen.view && gapOf(seen) > -1 && gapOf(now) > 0.5;
 }
 
-const away = (near: boolean, down = 0): Follow => ({ following: false, hold: null, ...(down > 0 && { down }), ...(near && { near }) });
+const away = (resumeOnSend: boolean, down = 0): Follow => ({ following: false, hold: null, ...(down > 0 && { down }), ...(resumeOnSend && { resumeOnSend }) });
 
 // The view held where the person's move up left it.
 export const lifted = (now: Extent): Follow => away(gapOf(now) <= FOLLOW_PX);
@@ -62,9 +64,8 @@ export function scrolled(state: Follow, now: Extent, seen: Extent): Follow {
   const down = now.top < seen.top ? 0 : (state.down ?? 0) + Math.max(0, moved);
   const gap = gapOf(now);
   if (gap < FOLLOW_PX && (down >= REJOIN_PX || (now.top > seen.top && gap <= 1))) return FOLLOWING;
-  // A move further up forgets that the person was close; content that only moves the view does not.
-  const up = now.top < seen.top && now.height >= seen.height && now.view === seen.view;
-  return away(gap <= FOLLOW_PX || (!up && state.near === true), down);
+  // A scroll off a held view is the person's, and forgets what the hold remembered.
+  return away(gap <= FOLLOW_PX || (!state.hold && state.resumeOnSend === true), down);
 }
 
 // The view changed width and the transcript put it back. One left at its end follows again, as after a scroll
@@ -72,16 +73,16 @@ export function scrolled(state: Follow, now: Extent, seen: Extent): Follow {
 // opened fold stays held unless the resize moved the view, so a transcript that fits keeps it.
 export function resized(state: Follow, shifted: boolean, scrollTop: number, fromEnd: number): Follow {
   if (fromEnd <= 1 && (shifted || !state.hold)) return FOLLOWING;
-  return { following: false, hold: { scrollTop, resumeOnSend: state.hold?.resumeOnSend ?? false } };
+  return held(scrollTop, state.resumeOnSend);
 }
 
 // The transcript moved the view to keep its place.
 export function moved(state: Follow, scrollTop: number): Follow {
-  return state.hold ? { ...state, hold: { ...state.hold, scrollTop } } : state;
+  return state.hold ? { ...state, hold: { scrollTop } } : state;
 }
 
 export function sent(state: Follow): Follow {
-  return state.hold?.resumeOnSend || state.near ? FOLLOWING : state;
+  return state.resumeOnSend ? FOLLOWING : state;
 }
 
 // The view as something full-screen covered it.

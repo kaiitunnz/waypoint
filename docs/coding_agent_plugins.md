@@ -422,7 +422,9 @@ continue one another's history implements `ThreadContinuations`
 either: the refusal names each one, by its session's title where it has one.
 The check raises `ThreadCheckError` when it cannot read every record, which
 refuses the delete too. Codex implements it, as a fork's rollout can hold only
-what follows and name the thread it continues.
+what follows and name the thread it continues. For the same reason it implements
+`ContinuedTranscripts` (`earlier_transcripts`): an account-profile switch then
+takes the files the thread's own continues with it.
 
 Each model entry (`BackendModelOption`) carries a three-state
 `supported_efforts`: `null` (the default) means efforts are unknown, so the

@@ -1037,3 +1037,32 @@ def test_a_cut_keeps_what_a_turn_said_after_it_was_sent_on(order: str) -> None:
     held = [words[sequence - 1] for sequence in kept(map_events(events, turns), 1)]
 
     assert [word for word in held if word != "done"] == ["first", "m1", "m1b"]
+
+
+def test_a_fork_of_a_compaction_fork_cannot_end_before_the_compaction() -> None:
+    """Where the compaction kept nothing on the page, the origin note says when it
+    ran."""
+    ran = _START + timedelta(seconds=30)
+    events = [
+        note(1, "Forked from “A”", compacted_at=ran.isoformat()),
+        reply(2, "m3"),
+        said(3, "fourth"),
+        reply(4, "m4"),
+    ]
+    turns = [
+        turn("first", "m1"),
+        turn("second", "m2"),
+        AgentTurn(frozenset({"m3", "m4"}), ("third", "fourth"), at=ran),
+    ]
+
+    with pytest.raises(HTTPException) as excinfo:
+        plan_turns(
+            map_events(events, turns),
+            None,
+            before(3),
+            compaction=None,
+            compacted=[2],
+            running=False,
+        )
+
+    assert "before the compaction this session starts at" in excinfo.value.detail

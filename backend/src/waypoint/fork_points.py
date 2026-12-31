@@ -146,6 +146,10 @@ class TurnMap:
     carries_over: bool = False
     # The events placed before any message was, so not by a message or a neighbour.
     keyed: frozenset[int] = frozenset()
+    # When each turn began, and when the compaction ran that the session's page
+    # starts at, by the agent's clock.
+    began: Sequence[datetime | None] = ()
+    compacted_at: datetime | None = None
 
     def index_of(self, sequence: int) -> int | None:
         for index, event in enumerate(self.events):
@@ -205,11 +209,21 @@ class TurnMap:
     def floor_turn(self, compacted: Iterable[int]) -> int | None:
         """The turn of the compaction the session's page starts at: no fork ends
         before it."""
-        if self.kept_through is None:
+        if self.kept_through is not None:
+            index = self.index_of(self.kept_through)
+            kept = BEFORE if index is None else self.turns[index]
+            return min((turn for turn in compacted if turn >= kept), default=None)
+        # Nothing it kept stands on the page: the last compaction begun by then.
+        if (ran := self.compacted_at) is None:
             return None
-        index = self.index_of(self.kept_through)
-        kept = BEFORE if index is None else self.turns[index]
-        return min((turn for turn in compacted if turn >= kept), default=None)
+        return max(
+            (
+                turn
+                for turn in compacted
+                if (began := self.began[turn]) is not None and began <= ran
+            ),
+            default=None,
+        )
 
     def before_first_turn(self) -> list[int]:
         """The positions of the events that came before the first turn."""
@@ -639,6 +653,8 @@ def map_events(
         _kept_through(events),
         carried and conversation_from is not None,
         keyed,
+        tuple(turn.at for turn in turns),
+        _compacted_at(events),
     )
 
 
@@ -677,6 +693,20 @@ def _kept_through(events: Sequence[EventRecord]) -> int | None:
             for event in events
             if event.kind == EventKind.SYSTEM_NOTE
             and isinstance(sequence := event.metadata.get(FORK_KEPT_THROUGH_KEY), int)
+        ),
+        default=None,
+    )
+
+
+def _compacted_at(events: Sequence[EventRecord]) -> datetime | None:
+    """When the compaction ran that the session's page starts at, as the origin
+    note of a fork from it says."""
+    return max(
+        (
+            datetime.fromisoformat(at)
+            for event in events
+            if event.kind == EventKind.SYSTEM_NOTE
+            and isinstance(at := event.metadata.get(FORK_COMPACTED_AT_KEY), str)
         ),
         default=None,
     )

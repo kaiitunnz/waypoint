@@ -227,6 +227,7 @@ def _continued_thread_detail(
     continuing: list[ContinuingThread],
     using: dict[str | None, SessionRecord],
     titles: dict[str, str],
+    agent: str,
 ) -> str:
     """Why a thread is kept, naming each thread that continues it by its session
     where it has one, else by its title in the list of threads to import."""
@@ -243,11 +244,15 @@ def _continued_thread_detail(
                 kind = "another thread"
             name = f"“{title}”" if title else other.thread_id
             names.append(f"{kind} {name}")
-    if len(names) == 1:
-        noun = "session" if continuing[0].thread_id in using else "thread"
-        first = f"delete that {noun} first"
-    else:
+    if len(names) > 1:
         first = "delete those first"
+    elif continuing[0].thread_id in using:
+        first = "delete that session first"
+    elif continuing[0].archived:
+        # No list here shows an archived thread.
+        first = f"delete it with {agent} first"
+    else:
+        first = "delete that thread first"
     return f"In use by {', '.join(names)}; {first}"
 
 
@@ -763,7 +768,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,
                     detail=_continued_thread_detail(
-                        thread_id, continuing, using, titles
+                        thread_id, continuing, using, titles, plugin.label
                     ),
                 )
         deleted = await plugin.delete_thread(

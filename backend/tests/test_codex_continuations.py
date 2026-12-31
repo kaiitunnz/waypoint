@@ -277,7 +277,7 @@ async def test_delete_is_refused_while_another_thread_continues_the_one(
     )
     assert unlisted.json()["detail"] == unnamed.json()["detail"]
     assert archived.json()["detail"] == (
-        f"In use by archived thread {fork}; delete that thread first"
+        f"In use by archived thread {fork}; delete it with Codex first"
     )
     assert unchecked.json()["detail"].startswith("Not deleted, as its forks")
     assert compressed.name in unchecked.json()["detail"]
@@ -320,7 +320,7 @@ async def test_remote_reads_a_record_that_holds_a_unicode_line_break(
 def test_several_continuing_threads_are_all_named() -> None:
     continuing = [ContinuingThread("b", False), ContinuingThread("c", True)]
 
-    assert _continued_thread_detail("a", continuing, {}, {}) == (
+    assert _continued_thread_detail("a", continuing, {}, {}, "Codex") == (
         "In use by thread b, archived thread c; delete those first"
     )
 

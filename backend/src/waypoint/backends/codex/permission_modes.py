@@ -28,23 +28,6 @@ CODEX_PLAN_MODE = "plan"
 _CODEX_MODE_TEMPLATES_DIR = (
     Path(__file__).resolve().parent / "collaboration_mode_templates"
 )
-# Mirrors `format_mode_names(&TUI_VISIBLE_COLLABORATION_MODES)` in
-# `models-manager/src/collaboration_mode_presets.rs`. The TUI lists Plan
-# and Default; Waypoint renders the same set so the model's view of
-# "known modes" matches Codex's own prompts.
-_KNOWN_MODE_NAMES = "Plan and Default"
-_DEFAULT_MODE_REQUEST_USER_INPUT_AVAILABILITY = (
-    "The `request_user_input` tool is unavailable in Default mode. "
-    "If you call it while in Default mode, it will return an error."
-)
-_DEFAULT_MODE_ASKING_QUESTIONS_GUIDANCE = (
-    "In Default mode, strongly prefer making reasonable assumptions and "
-    "executing the user's request rather than stopping to ask questions. "
-    "If you absolutely must ask a question because the answer cannot be "
-    "discovered from local context and a reasonable assumption would be "
-    "risky, ask the user directly with a concise plain-text question. "
-    "Never write a multiple choice question as a textual assistant message."
-)
 _PLAN_MODE_FALLBACK = (
     "# Plan Mode (Conversational)\n\n"
     "You are in Plan Mode. Do not edit files or run mutating commands. "
@@ -55,8 +38,8 @@ _DEFAULT_MODE_FALLBACK = (
     "# Collaboration Mode: Default\n\n"
     "You are now in Default mode. Any previous instructions for other modes "
     "(e.g. Plan mode) are no longer active.\n\n"
-    f"{_DEFAULT_MODE_REQUEST_USER_INPUT_AVAILABILITY}\n\n"
-    f"{_DEFAULT_MODE_ASKING_QUESTIONS_GUIDANCE}"
+    "In Default mode, strongly prefer making reasonable assumptions and "
+    "executing the user's request rather than stopping to ask questions."
 )
 
 
@@ -84,20 +67,7 @@ def codex_mode_developer_instructions(mode: str) -> str:
 
     if mode == CODEX_PLAN_MODE:
         return _load_mode_template("plan.md") or _PLAN_MODE_FALLBACK
-    template = _load_mode_template("default.md")
-    if template is None:
-        return _DEFAULT_MODE_FALLBACK
-    return (
-        template.replace("{{KNOWN_MODE_NAMES}}", _KNOWN_MODE_NAMES)
-        .replace(
-            "{{REQUEST_USER_INPUT_AVAILABILITY}}",
-            _DEFAULT_MODE_REQUEST_USER_INPUT_AVAILABILITY,
-        )
-        .replace(
-            "{{ASKING_QUESTIONS_GUIDANCE}}",
-            _DEFAULT_MODE_ASKING_QUESTIONS_GUIDANCE,
-        )
-    )
+    return _load_mode_template("default.md") or _DEFAULT_MODE_FALLBACK
 
 
 # Keys mirror Codex's v2 `TurnStartParams` wire format

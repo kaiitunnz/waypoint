@@ -237,14 +237,14 @@ async def test_delete_is_refused_while_another_thread_continues_the_one(
     refused = (named, unnamed, archived, unchecked)
     assert [response.status_code for response in refused] == [409] * 4
     assert named.json()["detail"] == (
-        f'thread {first} is in use by session "The fork"; delete that session first'
+        "In use by session “The fork”; delete that session first"
     )
     assert unnamed.json()["detail"] == (
-        f"thread {first} is in use by thread {fork}; delete that thread first"
+        f"In use by thread {fork}; delete that thread first"
     )
     assert archived.json()["detail"] == (
-        f"thread {first} is in use by archived thread {fork}; delete that thread first"
+        f"In use by archived thread {fork}; delete that thread first"
     )
-    assert unchecked.json()["detail"].startswith(f"thread {first} was not deleted")
+    assert unchecked.json()["detail"].startswith("Not deleted, as its forks")
     assert compressed.name in unchecked.json()["detail"]
     assert not parent.exists() and not child.exists()

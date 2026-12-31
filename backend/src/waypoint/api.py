@@ -223,16 +223,14 @@ def _attachment_headers(spec: AttachmentSpec) -> dict[str, str]:
 
 
 def _continued_thread_detail(
-    thread_id: str,
-    continuing: list[ContinuingThread],
-    using: dict[str | None, SessionRecord],
+    continuing: list[ContinuingThread], using: dict[str | None, SessionRecord]
 ) -> str:
-    """Why ``thread_id`` is kept, naming each thread that continues it by its
-    session where it has one."""
+    """Why a thread is kept, naming each thread that continues it by its session
+    where it has one."""
     names = []
     for other in continuing:
         if session := using.get(other.thread_id):
-            names.append(f'session "{session.title or session.id}"')
+            names.append(f"session “{session.title or session.id}”")
         else:
             kind = "archived thread" if other.archived else "thread"
             names.append(f"{kind} {other.thread_id}")
@@ -241,7 +239,7 @@ def _continued_thread_detail(
         first = f"delete that {noun} first"
     else:
         first = "delete those first"
-    return f"thread {thread_id} is in use by {', '.join(names)}; {first}"
+    return f"In use by {', '.join(names)}; {first}"
 
 
 def _media_type(name: str) -> str:
@@ -737,15 +735,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             except ThreadCheckError as exc:
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,
-                    detail=(
-                        f"thread {thread_id} was not deleted, as whether another "
-                        f"thread continues it cannot be told: {exc}"
-                    ),
+                    detail=f"Not deleted, as its forks cannot be checked: {exc}",
                 ) from exc
             if continuing:
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,
-                    detail=_continued_thread_detail(thread_id, continuing, using),
+                    detail=_continued_thread_detail(continuing, using),
                 )
         deleted = await plugin.delete_thread(
             context.runtime, thread_id, launch_target_id, account_profile_id

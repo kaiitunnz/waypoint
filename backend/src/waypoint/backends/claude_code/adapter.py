@@ -56,6 +56,7 @@ from waypoint.backends.claude_code.turn_boundaries import (
     INTERRUPTED_NOTE,
     ExpectedInterrupt,
     InterruptOrigin,
+    answers_message,
     is_interrupted_result,
     turn_activity_status,
     turn_end_metadata,
@@ -259,6 +260,8 @@ EmitEvent = Callable[
     Coroutine[Any, Any, None],
 ]
 InitCallback = Callable[[str, dict[str, Any]], None]
+# The session, and the thread its process moved to.
+NewThreadCallback = Callable[[str, str], Awaitable[None]]
 SessionUpdateCallback = Callable[[str, dict[str, Any], bool], Awaitable[Any]]
 TokenUsageCallback = Callable[[str, TokenUsageRecord, bool], Awaitable[Any]]
 LaunchFactory = Callable[
@@ -314,6 +317,8 @@ class ClaudeSessionState:
     stdout_task: asyncio.Task[None]
     stderr_task: asyncio.Task[None]
     wait_task: asyncio.Task[None]
+    # A ``/clear`` was reported; the next ``init`` names the thread it started.
+    cleared: bool = False
     pending: dict[str, ClaudePendingApproval] = field(default_factory=dict)
     # AskUserQuestion tool_use_ids this process has asked. A durable open
     # question outside this set was asked by an earlier process (before a
@@ -416,6 +421,7 @@ class ClaudeCliAdapter:
         binary: str | None = None,
         launch_factory: LaunchFactory | None = None,
         on_init: InitCallback | None = None,
+        on_new_thread: NewThreadCallback | None = None,
         on_session_update: SessionUpdateCallback | None = None,
         on_token_usage: TokenUsageCallback | None = None,
         on_model_switch: (
@@ -430,6 +436,7 @@ class ClaudeCliAdapter:
         self._binary = binary
         self._launch_factory = launch_factory
         self._on_init = on_init
+        self._on_new_thread = on_new_thread
         self._on_session_update = on_session_update
         self._on_token_usage = on_token_usage
         self._on_model_switch = on_model_switch
@@ -758,10 +765,7 @@ class ClaudeCliAdapter:
                 if isinstance(pending.payload.get("tool_input"), dict)
                 else None
             ),
-            (
-                f"User has answered your questions: {answer_text}. "
-                "You can now continue with the user's answers in mind."
-            ),
+            answers_message(answer_text),
         )
         state.pending.pop(tool_use_id, None)
         return True
@@ -1656,6 +1660,9 @@ class ClaudeCliAdapter:
             )
             await self._withdraw_approval(state, request_id)
             return
+        if event_type == "conversation_reset":
+            state.cleared = True
+            return
         if event_type == "rate_limit_event":
             await self._emit_event(
                 state.session_id,
@@ -1709,6 +1716,9 @@ class ClaudeCliAdapter:
             await self._handle_model_switch(state, switch)
             return
         if subtype == "init":
+            if state.cleared:
+                state.cleared = False
+                await self._follow_new_thread(state, event.get("session_id"))
             slash_commands = event.get("slash_commands")
             if isinstance(slash_commands, list):
                 state.slash_commands = tuple(
@@ -1808,6 +1818,18 @@ class ClaudeCliAdapter:
             {"method": f"system.{subtype}", "payload": event},
             None,
         )
+
+    async def _follow_new_thread(
+        self, state: ClaudeSessionState, thread_id: Any
+    ) -> None:
+        if not isinstance(thread_id, str) or thread_id == state.claude_session_id:
+            return
+        state.claude_session_id = thread_id
+        # The new conversation holds none of the old one's context.
+        state.context_usage_snapshot = None
+        state.context_usage_signature = None
+        if self._on_new_thread is not None:
+            await self._on_new_thread(state.session_id, thread_id)
 
     async def _handle_assistant(
         self, state: ClaudeSessionState, event: dict[str, Any]

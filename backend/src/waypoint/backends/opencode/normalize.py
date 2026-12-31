@@ -307,7 +307,7 @@ def historical_events_from_messages(
     for message in messages:
         if not isinstance(message, dict):
             continue
-        created = _timestamp(message, "created") or datetime.now(UTC)
+        created = item_timestamp(message, "created") or datetime.now(UTC)
         match message.get("type"):
             case "user":
                 if text := message.get("text"):
@@ -350,7 +350,7 @@ def _historical_shell(
     ]
     # A command that has not ended has no result yet, as live.
     if message.get("status") != "running":
-        finished = _timestamp(message, "completed") or created
+        finished = item_timestamp(message, "completed") or created
         _, result_text, result = _shell_result(
             shell_id, message, message.get("output"), "session.shell.ended"
         )
@@ -362,7 +362,7 @@ def _historical_assistant(
     message: dict[str, Any], created: datetime
 ) -> list[tuple[datetime, EventKind, str, dict[str, Any]]]:
     message_id = str(message.get("id"))
-    finished = _timestamp(message, "completed") or created
+    finished = item_timestamp(message, "completed") or created
     ordinals: Counter[str] = Counter()
     events: list[tuple[datetime, EventKind, str, dict[str, Any]]] = []
     for part in message.get("content") or ():
@@ -391,7 +391,7 @@ def _historical_tool(
         return []
     state = part.get("state")
     state = state if isinstance(state, dict) else {}
-    started = _timestamp(part, "created") or fallback
+    started = item_timestamp(part, "created") or fallback
     events = [(started, *tool_call(call_id, name, state.get("input")))]
     status = state.get("status")
     if status in ("completed", "error"):
@@ -404,7 +404,7 @@ def _historical_tool(
             error=state.get("error") if status == "error" else None,
             files=details.get("files") if isinstance(details, dict) else None,
         )
-        events.append((_timestamp(part, "completed") or fallback, *result))
+        events.append((item_timestamp(part, "completed") or fallback, *result))
     return events
 
 
@@ -476,7 +476,7 @@ def _diff_metadata(phase: DiffPhase, files: Any) -> dict[str, Any]:
     return preview_to_metadata(build_preview(phase, files_from_opencode_diffs(files)))
 
 
-def _timestamp(item: dict[str, Any], key: str) -> datetime | None:
+def item_timestamp(item: dict[str, Any], key: str) -> datetime | None:
     times = item.get("time")
     value = times.get(key) if isinstance(times, dict) else None
     if isinstance(value, bool) or not isinstance(value, int | float):

@@ -3,6 +3,7 @@
 import type { SessionActions } from "@waypoint/web-core/hooks/useSessionActions";
 import type { AssistantSettingsSource, SessionRecord } from "@waypoint/web-core/types";
 
+import { ForkDialog } from "@/components/session/fork/ForkDialog";
 import { SessionSettingsDialog } from "@/components/session/settings/SessionSettingsDialog";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 
@@ -11,11 +12,12 @@ import { RenameDialog } from "./RenameDialog";
 export type HomeDialog =
   | { kind: "rename"; session: SessionRecord }
   | { kind: "settings"; session: SessionRecord }
+  | { kind: "fork"; session: SessionRecord }
   | { kind: "terminate"; session: SessionRecord }
   | { kind: "delete"; session: SessionRecord }
   | { kind: "deleteExited" };
 
-function confirmation(dialog: Exclude<HomeDialog, { kind: "rename" | "settings" }>, actions: SessionActions) {
+function confirmation(dialog: Exclude<HomeDialog, { kind: "rename" | "settings" | "fork" }>, actions: SessionActions) {
   switch (dialog.kind) {
     case "terminate":
       return {
@@ -59,6 +61,9 @@ export function SessionDialogs({ dialog, actions, onClose, assistant }: SessionD
         onClose={onClose}
       />
     );
+  }
+  if (dialog.kind === "fork") {
+    return <ForkDialog session={dialog.session} onClose={onClose} />;
   }
   if (dialog.kind === "settings") {
     return <SessionSettingsDialog session={dialog.session} assistant={assistant} onApplied={actions.recordUpdate} onClose={onClose} />;

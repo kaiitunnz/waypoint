@@ -2,17 +2,31 @@
 
 import { useRef, useState, type PointerEvent } from "react";
 
-// Movement before a drag is told apart from a tap.
-const SLOP = 8;
+import { isLongPress, swipeAxis, swipeOffset, swipePassed } from "../swipe";
+
 // Releasing past this leftward distance acts.
 const SWIPE_THRESHOLD = 96;
 
-// A left swipe (touch or mouse drag) on a row. Vertical drags are left to the
-// list's scrolling, so the row takes `touch-action: pan-y`.
-export function useSwipeAction({ disabled = false, onAction }: { disabled?: boolean; onAction: () => void }) {
+interface SwipeOptions {
+  disabled?: boolean;
+  onAction: () => void;
+  threshold?: number;
+  // How far the row follows the finger.
+  limit?: number;
+  // How many times further sideways than up or down a drag must go to be a swipe.
+  lean?: number;
+  // Whether a press may become a swipe; without it any may.
+  mayStart?: (event: PointerEvent<Element>) => boolean;
+  // A press held longer than this before it moves is a long press, not a swipe.
+  holdMs?: number;
+}
+
+// A left swipe (touch or mouse drag) on a row or a message. Vertical drags are left to
+// scrolling, so what takes it has `touch-action: pan-y`.
+export function useSwipeAction({ disabled = false, onAction, threshold = SWIPE_THRESHOLD, limit = threshold * 1.6, lean, mayStart, holdMs }: SwipeOptions) {
   const [offset, setOffset] = useState(0);
   const [swiping, setSwiping] = useState(false);
-  const start = useRef<{ x: number; y: number } | null>(null);
+  const start = useRef<{ x: number; y: number; at: number } | null>(null);
   const axis = useRef<"none" | "horiz" | "vert">("none");
   const offsetRef = useRef(0);
   const dragged = useRef(false);
@@ -23,11 +37,14 @@ export function useSwipeAction({ disabled = false, onAction }: { disabled?: bool
   }
 
   function onPointerDown(event: PointerEvent<Element>) {
-    if (disabled) return;
-    if (event.pointerType === "mouse" && event.button !== 0) return;
-    start.current = { x: event.clientX, y: event.clientY };
+    // A press that may not start leaves nothing of the one before.
+    start.current = null;
     axis.current = "none";
     dragged.current = false;
+    if (disabled) return;
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+    if (mayStart && !mayStart(event)) return;
+    start.current = { x: event.clientX, y: event.clientY, at: event.timeStamp };
   }
 
   function onPointerMove(event: PointerEvent<Element>) {
@@ -35,8 +52,10 @@ export function useSwipeAction({ disabled = false, onAction }: { disabled?: bool
     const dx = event.clientX - start.current.x;
     const dy = event.clientY - start.current.y;
     if (axis.current === "none") {
-      if (Math.abs(dx) < SLOP && Math.abs(dy) < SLOP) return;
-      axis.current = Math.abs(dx) > Math.abs(dy) ? "horiz" : "vert";
+      const found = swipeAxis(dx, dy, lean);
+      if (found === null) return;
+      const held = isLongPress(event.timeStamp - start.current.at, holdMs);
+      axis.current = found === "swipe" && !held ? "horiz" : "vert";
       if (axis.current === "horiz") {
         setSwiping(true);
         event.currentTarget.setPointerCapture?.(event.pointerId);
@@ -44,13 +63,13 @@ export function useSwipeAction({ disabled = false, onAction }: { disabled?: bool
     }
     if (axis.current !== "horiz") return;
     dragged.current = true;
-    move(Math.max(-SWIPE_THRESHOLD * 1.6, Math.min(0, dx)));
+    move(swipeOffset(dx, limit));
   }
 
   function finish() {
     if (axis.current === "horiz") {
       setSwiping(false);
-      const passed = Math.abs(offsetRef.current) >= SWIPE_THRESHOLD;
+      const passed = swipePassed(offsetRef.current, threshold);
       move(0);
       if (passed) onAction();
     }

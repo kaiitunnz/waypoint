@@ -4,6 +4,8 @@
 
 ```bash
 waypoint sessions fork <session-id> ["<first message>"] [--title <t>] [--tag k=v]
+waypoint sessions fork <session-id> [--from <sequence>|compaction|summary] [--through <sequence>|compaction | --before <sequence>] [--focus "<what to keep>"]
+waypoint sessions fork <session-id> --from nothing
 waypoint sessions clone <session-id> ["<first message>"] [--title <t>] [--tag k=v]
 ```
 
@@ -11,6 +13,19 @@ waypoint sessions clone <session-id> ["<first message>"] [--title <t>] [--tag k=
   conversation (the web `/fork`); it needs `supports_fork` in
   `waypoint backends`. Forking a running session copies the conversation up to
   its in-flight message, without the unfinished reply.
+- `--from` sets where a fork starts (default the beginning) and `--through` or
+  `--before` where it ends (default now). A sequence (`sessions events` shows
+  them) means the turn that holds that event; `--before` stops short of it.
+  `compaction` is the last compaction, `--from summary` a summary made for the
+  fork (with `--focus` where the agent takes one), and `--from nothing` a
+  `clone` titled and noted as a fork. A start at a message takes no compaction
+  between it and the end, and cannot end `--through compaction`; one after the
+  first turn leaves out the model's reasoning. A point the session cannot offer
+  is an error and makes no session: a message from before a `/clear`, or, in a
+  fork that started at a compaction, from before that compaction, is one. With `--from summary`, a first message
+  follows the summary, and is not sent if there is none.
+- A fork does not revert files: its folder keeps the changes of the turns it
+  leaves out.
 - `clone` starts a fresh session with the source's launch settings and no
   conversation (the web `/new`).
 - Both are owned by the calling session, so `sessions list --mine` and

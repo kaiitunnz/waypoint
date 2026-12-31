@@ -9,6 +9,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import time
 from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -41,6 +42,8 @@ from waypoint.client import (
 )
 from waypoint.context_watch.contracts import DEFAULT_FIRST, DEFAULT_SECOND, WatchConfig
 from waypoint.context_watch.texts import PROMPTS
+from waypoint.events import FORK_FAILED_METHOD, FORK_SUMMARY_METHOD
+from waypoint.fork_summaries import SUMMARY_DEADLINE_SECONDS
 from waypoint.item_streams import (
     MERGE_LOCK_BUDGET,
     MERGES_ITEMS_HEALTH_KEY,
@@ -3920,6 +3923,86 @@ _DeriveMessageArgument = Annotated[
 ]
 
 
+# Past the server's own deadline for a new summary.
+_SUMMARY_WAIT_SECONDS = SUMMARY_DEADLINE_SECONDS + 60
+# For the summary's note, once the fork has stopped working.
+_SUMMARY_NOTE_WAIT_SECONDS = 15.0
+_SUMMARY_POLL_SECONDS = 1.0
+
+_AT_COMPACTION = "compaction"
+_FROM_SUMMARY = "summary"
+_FROM_NOTHING = "nothing"
+
+
+def _fork_points(
+    client: WaypointClient,
+    session_id: str,
+    start: str | None,
+    through: str | None,
+    before: int | None,
+    focus: str | None,
+) -> dict[str, dict[str, Any]]:
+    """The fork request's ``start`` and ``end``. The options are read first: a
+    server without that route would take the points and fork everything."""
+    if start is None and through is None and before is None:
+        return {}
+    try:
+        options = client.get_fork_options(session_id)
+    except WaypointError as exc:
+        if exc.status_code == 404 and "Not Found" in str(exc):
+            raise WaypointError(
+                "this server cannot fork part of a session; upgrade it",
+                status_code=404,
+            ) from exc
+        raise
+    points: dict[str, dict[str, Any]] = {}
+    if start == _FROM_NOTHING:
+        points["start"] = {"kind": "nothing"}
+    elif start == _AT_COMPACTION:
+        points["start"] = {"kind": "compaction"}
+    elif start == _FROM_SUMMARY:
+        # The server drops a focus the agent does not take.
+        summary = options.get("summary")
+        if focus and summary is not None and not summary.get("focus"):
+            raise WaypointError("this agent's summary takes no focus")
+        points["start"] = {"kind": "summary", "focus": focus or ""}
+    elif start is not None:
+        points["start"] = {"kind": "message", "sequence": int(start)}
+    if through == _AT_COMPACTION:
+        points["end"] = {"kind": "compaction"}
+    elif through is not None:
+        points["end"] = {"kind": "through", "sequence": int(through)}
+    elif before is not None:
+        points["end"] = {"kind": "before", "sequence": before}
+    return points
+
+
+def _await_summary(client: WaypointClient, session_id: str) -> None:
+    """Wait for a new fork's summary, as its page reports it. Raises when there
+    is none."""
+    deadline = time.monotonic() + _SUMMARY_WAIT_SECONDS
+    rested_at: float | None = None
+    while True:
+        events = client.get_events(session_id, messages=4).get("events", [])
+        for event in events:
+            method = event.get("metadata", {}).get("method")
+            if method == FORK_SUMMARY_METHOD:
+                return
+            if method == FORK_FAILED_METHOD:
+                raise WaypointError(str(event.get("text")))
+        now = time.monotonic()
+        if client.get_session(session_id).get("status") in ("starting", "running"):
+            rested_at = None
+        elif rested_at is None:
+            rested_at = now
+        # A server restarted in the middle notes nothing.
+        if now > deadline or (
+            rested_at is not None and now - rested_at > _SUMMARY_NOTE_WAIT_SECONDS
+        ):
+            raise WaypointError("the server did not report the summary")
+        time.sleep(_SUMMARY_POLL_SECONDS)
+
+
 def _derive_session(
     ctx: typer.Context,
     derive: Callable[[WaypointClient], Callable[..., dict[str, Any]]],
@@ -3928,16 +4011,24 @@ def _derive_session(
     title: str | None,
     tag: list[str] | None,
     spawner_session_id: str | None,
+    points_of: Callable[[WaypointClient], dict[str, dict[str, Any]]] | None = None,
 ) -> None:
     tags = _parse_tags(tag)
 
     def _run(c: WaypointClient) -> dict[str, Any]:
+        points = points_of(c) if points_of is not None else {}
         created = derive(c)(
-            session_id, spawner_session_id=spawner_session_id, title=title, tags=tags
+            session_id,
+            spawner_session_id=spawner_session_id,
+            title=title,
+            tags=tags,
+            **points,
         )
         if message is None:
             return {"session": created}
         try:
+            if points.get("start", {}).get("kind") == "summary":
+                _await_summary(c, created["id"])
             sent = c.send_input(
                 created["id"], message, sender_session_id=spawner_session_id
             )
@@ -3959,13 +4050,65 @@ def sessions_fork(
     title: _DeriveTitleOption = None,
     tag: _DeriveTagOption = None,
     spawner_session_id: _DeriveSpawnerOption = None,
+    start: Annotated[
+        str | None,
+        typer.Option(
+            "--from",
+            help="Where the fork's conversation starts: the last `compaction`, a "
+            "new `summary`, `nothing`, or the turn holding this event sequence. "
+            "The default is the beginning.",
+            metavar="SEQUENCE|compaction|summary|nothing",
+        ),
+    ] = None,
+    through: Annotated[
+        str | None,
+        typer.Option(
+            help="End with the turn holding this event sequence, or `compaction` "
+            "to end with the last compaction. The default is now.",
+            metavar="SEQUENCE|compaction",
+        ),
+    ] = None,
+    before: Annotated[
+        int | None,
+        typer.Option(
+            help="End just before the turn holding this event sequence.",
+            metavar="SEQUENCE",
+        ),
+    ] = None,
+    focus: Annotated[
+        str | None,
+        typer.Option(help="What a new summary should keep, with --from summary."),
+    ] = None,
 ) -> None:
     """Fork a session: a new session that continues a copy of its conversation.
 
-    The web composer's ``/fork``; needs a fork-capable backend. With MESSAGE,
-    sends it to the new session; if it can't be delivered, prints the new
-    session with ``"send": "failed"`` (or ``"unknown"``) and exits 1.
+    The web composer's ``/fork``; needs a fork-capable backend. A fork does not
+    revert files. With MESSAGE, sends it to the new
+    session, after its summary with ``--from summary``; if it can't be
+    delivered, prints the new session with ``"send": "failed"`` (or
+    ``"unknown"``) and exits 1.
     """
+    if through is not None and before is not None:
+        raise typer.BadParameter("--through and --before cannot be combined")
+    if through not in (None, _AT_COMPACTION) and not str(through).isdigit():
+        raise typer.BadParameter("--through takes an event sequence or `compaction`")
+    named = (None, _AT_COMPACTION, _FROM_SUMMARY, _FROM_NOTHING)
+    if start not in named and not str(start).isdigit():
+        raise typer.BadParameter(
+            "--from takes an event sequence, `compaction`, `summary` or `nothing`"
+        )
+    if start == _FROM_NOTHING:
+        for option, value in (
+            ("--through", through),
+            ("--before", before),
+            ("--focus", focus),
+        ):
+            if value is not None:
+                raise typer.BadParameter(
+                    f"--from nothing and {option} cannot be combined"
+                )
+    if focus is not None and start != _FROM_SUMMARY:
+        raise typer.BadParameter("--focus needs --from summary")
     _derive_session(
         ctx,
         lambda c: c.fork_session,
@@ -3974,6 +4117,7 @@ def sessions_fork(
         title,
         tag,
         spawner_session_id,
+        points_of=lambda c: _fork_points(c, session_id, start, through, before, focus),
     )
 
 

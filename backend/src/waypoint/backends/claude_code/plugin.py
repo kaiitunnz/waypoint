@@ -24,9 +24,11 @@ from pydantic import BaseModel, Field, model_validator
 
 from waypoint.asyncio_tasks import cancel_and_wait
 from waypoint.backends.base import (
+    CompactionSummary,
     ConfigDirNotReadyError,
     ConfigDirReadiness,
     DefaultLaunchContract,
+    ForkPlan,
     PaneTypingSpec,
     TerminalAppearance,
     config_dir_for,
@@ -35,6 +37,7 @@ from waypoint.backends.capabilities import (
     BackendCapabilities,
     ModelSource,
 )
+from waypoint.backends.claude_code import forking
 from waypoint.backends.claude_code import side_question as _sq
 from waypoint.backends.claude_code.adapter import (
     ClaudeCliAdapter,
@@ -118,6 +121,7 @@ from waypoint.backends.plugin_config import (
     PluginLaunchTargetConfig,
 )
 from waypoint.backends.tmux.plugin import TmuxPlugin
+from waypoint.fork_points import CompactionCommand
 from waypoint.git_meta import GitMeta
 from waypoint.launch_targets import SshLaunchTargetConfig
 from waypoint.offload import run_read
@@ -129,6 +133,10 @@ from waypoint.schemas import (
     CompletionDispatch,
     EventKind,
     EventRecord,
+    ForkEnd,
+    ForkFromCompaction,
+    ForkFromMessage,
+    ForkOptions,
     LaunchMode,
     SessionContextUsage,
     SessionCreateRequest,
@@ -290,6 +298,7 @@ class ClaudeCodePlugin(DefaultLaunchContract):
     id = "claude_code"
     transport_id = "claude_cli"
     compact_command = "/compact"
+    compact_takes_focus = True
     compaction_note = "Context compacted"
     self_compact_allow_rule: str | None = "Bash({command}:*)"
     # Defaults to the tty-tail driver (the faithful TUI), with the native
@@ -436,6 +445,7 @@ class ClaudeCodePlugin(DefaultLaunchContract):
         self.adapter = ClaudeCliAdapter(
             runtime._emit_adapter_event,
             on_init=runtime.handle_completion_source_init,
+            on_new_thread=partial(adopt_new_conversation, runtime),
             on_session_update=runtime.session_update_callback(),
             on_token_usage=runtime.token_usage_callback(),
             on_model_switch=partial(record_model_switch, runtime),
@@ -1216,6 +1226,7 @@ class ClaudeCodePlugin(DefaultLaunchContract):
         title: str,
         raw_log: Path,
         structured_log: Path,
+        plan: ForkPlan | None = None,
     ) -> SessionRecord:
         if self.adapter is None:
             raise HTTPException(
@@ -1243,77 +1254,133 @@ class ClaudeCodePlugin(DefaultLaunchContract):
             )
 
         new_claude_session_id = self.generate_session_id()
+        # A whole fork is copied too: a native one writes its transcript with its
+        # first turn, and until then cannot be forked at a message.
+        cut_copy = await forking.copy_for_fork(
+            runtime,
+            session,
+            self,
+            new_claude_session_id,
+            None if plan is None else plan.cut,
+        )
         try:
-            process_env = runtime._agent_process_env(
-                self.id,
-                session.launch_env,
-                session_id=new_session_id,
-                launch_target=runtime._find_launch_target(session.launch_target_id),
-            )
-            await self.adapter.start_session(
-                new_session_id,
-                session.cwd,
-                new_claude_session_id,
-                self.launch_factory(runtime, session.launch_target_id),
+            try:
+                process_env = runtime._agent_process_env(
+                    self.id,
+                    session.launch_env,
+                    session_id=new_session_id,
+                    launch_target=runtime._find_launch_target(session.launch_target_id),
+                )
+                start = (
+                    self.adapter.start_session
+                    if cut_copy is None
+                    else self.adapter.restore_session
+                )
+                fork_from = (
+                    {"fork_from_claude_session_id": thread_id}
+                    if cut_copy is None
+                    else {}
+                )
+                await start(
+                    new_session_id,
+                    session.cwd,
+                    new_claude_session_id,
+                    self.launch_factory(runtime, session.launch_target_id),
+                    permission_mode=session.permission_mode,
+                    model=session.model,
+                    effort=session.effort,
+                    custom_args=self._effective_args(
+                        runtime, session.launch_target_id, session.args
+                    ),
+                    launch_env=process_env,
+                    **fork_from,
+                )
+            except Exception as exc:  # noqa: BLE001
+                log.exception(
+                    "claude fork failed",
+                    extra={
+                        "session_id": session.id,
+                        "claude_session_id": thread_id,
+                    },
+                )
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
+                ) from exc
+
+            now = datetime.now(UTC)
+            raw_log.touch(exist_ok=True)
+            new_session = SessionRecord(
+                id=new_session_id,
+                backend=self.id,
+                source=SessionSource.MANAGED,
+                transport=self.transport_id,
+                title=title,
+                cwd=session.cwd,
+                launch_target_id=session.launch_target_id,
+                repo_name=session.repo_name,
+                branch=session.branch,
+                status=SessionStatus.IDLE,
+                created_at=now,
+                updated_at=now,
+                last_event_at=now,
+                raw_log_path=str(raw_log),
+                structured_log_path=str(structured_log),
+                transport_state={"thread_id": new_claude_session_id},
                 permission_mode=session.permission_mode,
                 model=session.model,
                 effort=session.effort,
-                custom_args=self._effective_args(
-                    runtime, session.launch_target_id, session.args
-                ),
-                fork_from_claude_session_id=thread_id,
-                launch_env=process_env,
+                args=session.args,
+                config_overrides=session.config_overrides,
+                launch_env=session.launch_env,
+                account_profile_id=session.account_profile_id,
+                account_profile_label=session.account_profile_label,
             )
-        except Exception as exc:  # noqa: BLE001
-            log.exception(
-                "claude fork failed",
-                extra={
-                    "session_id": session.id,
-                    "claude_session_id": thread_id,
-                },
+            runtime.storage.create_session(new_session)
+            await runtime.clone_transcript(session.id, new_session_id, plan)
+            await self._register_rate_limit_probe(
+                runtime, new_session_id, launch_target
             )
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
-            ) from exc
-
-        now = datetime.now(UTC)
-        raw_log.touch(exist_ok=True)
-        new_session = SessionRecord(
-            id=new_session_id,
-            backend=self.id,
-            source=SessionSource.MANAGED,
-            transport=self.transport_id,
-            title=title,
-            cwd=session.cwd,
-            launch_target_id=session.launch_target_id,
-            repo_name=session.repo_name,
-            branch=session.branch,
-            status=SessionStatus.IDLE,
-            created_at=now,
-            updated_at=now,
-            last_event_at=now,
-            raw_log_path=str(raw_log),
-            structured_log_path=str(structured_log),
-            transport_state={"thread_id": new_claude_session_id},
-            permission_mode=session.permission_mode,
-            model=session.model,
-            effort=session.effort,
-            args=session.args,
-            config_overrides=session.config_overrides,
-            launch_env=session.launch_env,
-            account_profile_id=session.account_profile_id,
-            account_profile_label=session.account_profile_label,
-        )
-        runtime.storage.create_session(new_session)
-        await runtime.clone_transcript(session.id, new_session_id)
-        await self._register_rate_limit_probe(runtime, new_session_id, launch_target)
-        await runtime._record_system_event(
-            new_session_id,
-            self.format_restore_message(runtime, session.cwd, session.launch_target_id)
-            + f" (forked from {session.title or session.id})",
-            status=SessionStatus.IDLE,
-        )
+            await runtime.record_fork_note(
+                new_session_id,
+                session,
+                self.format_restore_message(
+                    runtime, session.cwd, session.launch_target_id
+                )
+                + f" (forked from {session.title or session.id})",
+                plan,
+            )
+        except BaseException:
+            await self.adapter.terminate_session(new_session_id)
+            if cut_copy is not None:
+                await cut_copy.discard(new_session_id)
+            raise
         return runtime.get_session(new_session_id)
+
+    async def fork_options(
+        self, runtime: "SessionRuntime", session: SessionRecord
+    ) -> ForkOptions:
+        return await forking.fork_options(runtime, session, self)
+
+    async def plan_fork(
+        self,
+        runtime: "SessionRuntime",
+        session: SessionRecord,
+        start: ForkFromCompaction | ForkFromMessage | None,
+        end: ForkEnd | None,
+    ) -> ForkPlan:
+        return await forking.plan_fork(
+            runtime,
+            session,
+            start,
+            end,
+            self,
+            CompactionCommand(self.compact_command, self.compaction_note),
+        )
+
+    async def compaction_summary(
+        self, runtime: "SessionRuntime", session: SessionRecord
+    ) -> CompactionSummary | None:
+        return await forking.compaction_summary(runtime, session, self)
 
     async def restore_session(
         self, runtime: "SessionRuntime", session: SessionRecord
@@ -1916,6 +1983,25 @@ class ClaudeCodePlugin(DefaultLaunchContract):
             metadata={"imported_thread_id": info.id},
         )
         return runtime.get_session(session.id)
+
+
+async def adopt_new_conversation(
+    runtime: "SessionRuntime", session_id: str, thread_id: str
+) -> None:
+    """Move the session to the thread ``thread_id``, a new conversation that holds
+    none of the old one, so that a restart resumes it and a fork places the events
+    that follow among its turns."""
+    session = runtime.storage.get_session(session_id)
+    if session is None:
+        return
+    runtime.storage.set_conversation_from(
+        session_id, runtime.storage.next_sequence(session_id)
+    )
+    await runtime.update_session_fields(
+        session_id,
+        transport_state={**session.transport_state, "thread_id": thread_id},
+        context_usage=None,
+    )
 
 
 def _claude_effort_swap_message(effort: str | None) -> str:

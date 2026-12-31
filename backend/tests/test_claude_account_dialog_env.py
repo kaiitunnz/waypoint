@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from waypoint.backends.claude_code import forking
 from waypoint.backends.claude_code.plugin import ClaudeCodePlugin
 from waypoint.backends.claude_code.schemas import ClaudeThreadImportRequest
 from waypoint.backends.claude_code.threads import ClaudeThreadInfo
@@ -106,6 +107,7 @@ def tty(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _Tty:
     runtime.tmux.pipe_output = AsyncMock()
     runtime.tmux.resize_window = AsyncMock()
     runtime._record_system_event = AsyncMock()
+    runtime.record_fork_note = AsyncMock()
     runtime.storage.list_sessions.return_value = []
     runtime.drop_pending_approval = AsyncMock()
     return _Tty(plugin, runtime, commands)
@@ -304,9 +306,7 @@ async def test_tty_control_swap_opts_out(tty: _Tty) -> None:
 async def test_tty_fork_opts_out(
     tty: _Tty, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(
-        tty.plugin, "_materialize_forked_transcript", AsyncMock(return_value=False)
-    )
+    monkeypatch.setattr(forking, "copy_for_fork", AsyncMock(return_value=None))
     source = _session(status=SessionStatus.IDLE, launch_env=dict(TOKEN_ENV))
     tty.runtime.get_session.side_effect = lambda _id: source
     tty.runtime.storage.create_session = MagicMock()

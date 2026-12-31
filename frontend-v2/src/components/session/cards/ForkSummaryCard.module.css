@@ -1,0 +1,26 @@
+.card {
+  align-self: stretch;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--sunken);
+}
+
+.head {
+  margin: 0 0 4px;
+  font-family: var(--serif);
+  font-size: var(--f-head);
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.body {
+  font-size: var(--f-meta);
+  color: var(--text);
+}
+
+.foot {
+  margin: 8px 0 0;
+  font-size: var(--f-meta);
+  color: var(--muted);
+}

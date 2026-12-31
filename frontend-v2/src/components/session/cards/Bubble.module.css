@@ -49,6 +49,9 @@
 }
 
 .lone {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   padding: 0 2px;
   font-size: var(--f-stamp);
   line-height: 18px;
@@ -91,4 +94,100 @@
   .user {
     max-width: 78%;
   }
+}
+
+/* A message with a menu reserves the icon's place beside the time, so showing it moves nothing. */
+.bub.forks :global(.rsv) {
+  width: 81px;
+}
+
+.fork {
+  display: inline-flex;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  opacity: 0;
+}
+
+.user .meta .fork {
+  color: color-mix(in srgb, var(--text) 72%, transparent);
+}
+
+.fork:hover,
+.meta .fork:hover {
+  color: var(--text-strong);
+}
+
+.fork:focus-visible,
+.fork[aria-expanded="true"],
+.fork.forking {
+  opacity: 1;
+}
+
+/* The lamp takes the icon's place, so the time beside it stays put. */
+.fork.forking {
+  align-items: center;
+  align-self: center;
+  justify-content: center;
+  width: 13px;
+  height: 13px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .bub:hover .fork,
+  .stack:hover .lone .fork {
+    opacity: 1;
+  }
+}
+
+/* A touch client swipes; the button stays for a screen reader and a keyboard. */
+@media not all and (hover: hover) and (pointer: fine) {
+  .fork:not(:focus-visible, .forking) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .bub.forks:not(.busy) :global(.rsv) {
+    width: 62px;
+  }
+}
+
+/* Vertical drags stay the transcript's. */
+.swipes {
+  touch-action: pan-y;
+  transition: transform 160ms ease;
+}
+
+.stack.swipes {
+  position: relative;
+}
+
+.swiping {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .swipes {
+    transition: none;
+  }
+}
+
+.reveal {
+  position: absolute;
+  top: calc(50% - 20px);
+  right: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-pill);
+  background: var(--plane);
+  color: var(--text-strong);
 }

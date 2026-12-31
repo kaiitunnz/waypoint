@@ -16,6 +16,8 @@ import json
 import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -25,6 +27,7 @@ from waypoint.backends import transcript_fs_remote as remote_mod
 from waypoint.backends import transcript_fs_remote_script as script_mod
 from waypoint.backends.base import BackendPlugin
 from waypoint.backends.bootstrap import build_default_registry
+from waypoint.backends.claude_code import forking
 from waypoint.backends.claude_tty import plugin as tty_plugin
 from waypoint.backends.claude_tty.approval_hook import HOOK_STATE_KEY
 from waypoint.backends.claude_tty.byte_source import (
@@ -38,6 +41,7 @@ from waypoint.backends.transcript_fs_remote import (
     RemoteRead,
     RemoteTranscriptFilesystem,
 )
+from waypoint.backends.transcript_fs_remote_script import TranscriptFormatError
 from waypoint.backends.transcripts import (
     ThreadAvailability,
     TranscriptUnavailableError,
@@ -61,6 +65,22 @@ def _launch_target() -> SshLaunchTargetConfig:
 
 def _plugin(backend: str) -> BackendPlugin:
     return build_default_registry().get(backend)
+
+
+def _remote_fork(tmp_path: Path) -> tuple[SessionRecord, Any]:
+    """A session on the launch target, and a runtime that forks it."""
+    session = _session("claude_code").model_copy(
+        update={
+            "launch_target_id": "remote-1",
+            "launch_env": {"CLAUDE_CONFIG_DIR": str(tmp_path / "config")},
+            "transport_state": {"thread_id": TID},
+        }
+    )
+    runtime = SimpleNamespace(
+        registry=build_default_registry(),
+        _find_launch_target=lambda _: _launch_target(),
+    )
+    return session, runtime
 
 
 def _session(backend: str) -> SessionRecord:
@@ -619,6 +639,138 @@ def test_remote_script_ops_expand_tilde_against_the_running_host() -> None:
     payload_tilde = _dispatch_script("exists", ("~",))
     line_tilde = payload_tilde.decode().split(script_mod.SENTINEL, 1)[1]
     assert json.loads(line_tilde) == {"exists": True}
+
+
+# ── cutting a fork's copy ─────────────────────────────────────────────
+
+
+def test_remote_copy_range_rechains_on_the_host_and_names_a_new_format(
+    tmp_path: Path, fake_remote: _FakeRemote, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Lines are longer than a read, so they are joined across them.
+    monkeypatch.setattr(remote_mod, "_LINES_CHUNK_BYTES", 8)
+    source, copy = tmp_path / "source.jsonl", tmp_path / "copy.jsonl"
+    before = b'{"type":"user","uuid":"a","parentUuid":null}\n'
+    source.write_bytes(before + b'{"type":"user","uuid":"b","parentUuid":"a"}\n')
+    fs = RemoteTranscriptFilesystem(_launch_target())
+
+    fs.copy_range(str(source), str(copy), len(before), -1)
+
+    assert json.loads(copy.read_bytes()) == {
+        "type": "user",
+        "uuid": "b",
+        "parentUuid": None,
+    }
+    assert b"".join(fs.lines(str(copy))) == copy.read_bytes()
+
+    source.write_bytes(before + b'{"type":"user","uuid":"b"}\n')
+    with pytest.raises(TranscriptFormatError):
+        fs.copy_range(str(source), str(tmp_path / "other.jsonl"), len(before), -1)
+    assert not (tmp_path / "other.jsonl").exists()
+
+
+def test_remote_last_compaction_reads_the_transcript_on_the_host(
+    tmp_path: Path, fake_remote: _FakeRemote
+) -> None:
+    transcript = tmp_path / "transcript.jsonl"
+    record = {
+        "type": "system",
+        "subtype": "compact_boundary",
+        "timestamp": "2026-12-30T10:00:00.000Z",
+    }
+    transcript.write_text(json.dumps(record) + "\n")
+    fs = RemoteTranscriptFilesystem(_launch_target())
+
+    assert fs.last_compaction(str(transcript)) == "2026-12-30T10:00:00.000Z"
+    transcript.write_text('{"type":"user"}\n')
+    assert fs.last_compaction(str(transcript)) is None
+    # A transcript the host cannot read is not one without a compaction.
+    with pytest.raises(TranscriptUnavailableError):
+        fs.last_compaction(str(tmp_path / "none.jsonl"))
+
+
+def test_remote_last_compacted_reads_back_from_the_rollouts_end(
+    tmp_path: Path, fake_remote: _FakeRemote
+) -> None:
+    rollout = tmp_path / "rollout.jsonl"
+    records = [
+        {"type": "compacted", "payload": {"message": "first"}},
+        {"type": "compacted", "payload": {"message": "second"}},
+        {"type": "response_item", "payload": {"text": 'a "compacted" word'}},
+    ]
+    rollout.write_text("".join(json.dumps(record) + "\n" for record in records))
+    fs = RemoteTranscriptFilesystem(_launch_target())
+
+    assert fs.last_compacted(str(rollout)) == {"message": "second"}
+    first = len(json.dumps(records[0])) + 1
+    assert fs.last_compacted(str(rollout), first) == {"message": "first"}
+    # A record split across chunks is read whole.
+    assert script_mod.last_compacted(str(rollout), chunk_bytes=8) == {
+        "message": "second"
+    }
+    rollout.write_text('{"type":"response_item"}\n')
+    assert fs.last_compacted(str(rollout)) is None
+    with pytest.raises(TranscriptUnavailableError):
+        fs.last_compacted(str(tmp_path / "none.jsonl"))
+
+
+@pytest.mark.asyncio
+async def test_a_claude_fork_over_ssh_copies_beside_the_source_on_the_host(
+    tmp_path: Path, fake_remote: _FakeRemote
+) -> None:
+    project = tmp_path / "config" / "projects" / "-repo-app"
+    project.mkdir(parents=True)
+    records = [
+        b'{"type":"user","uuid":"a","parentUuid":null}\n',
+        b'{"type":"assistant","uuid":"b","parentUuid":"a"}\n',
+        b'{"type":"user","uuid":"c","parentUuid":"b"}\n',
+    ]
+    source = project / f"{TID}.jsonl"
+    source.write_bytes(b"".join(records))
+    session, runtime = _remote_fork(tmp_path)
+
+    async def copy(thread_id: str, cut: forking.ClaudeCut) -> bytes:
+        made = await forking.write_cut(
+            runtime, session, _plugin("claude_code"), thread_id, cut
+        )
+        assert made.path == str(project / f"{thread_id}.jsonl")
+        data = Path(made.path).read_bytes()
+        made.remove()
+        assert not Path(made.path).exists()
+        return data
+
+    assert await copy("whole", forking.ClaudeCut(None)) == source.read_bytes()
+    ends = len(records[0] + records[1])
+    assert await copy("prefix", forking.ClaudeCut(ends)) == records[0] + records[1]
+    # From a later byte, the first record it takes starts the chain.
+    ranged = await copy("range", forking.ClaudeCut(None, ends))
+    assert json.loads(ranged) == {"type": "user", "uuid": "c", "parentUuid": None}
+    assert [op for op, _ in fake_remote.calls if op.startswith("copy")] == [
+        "copy_prefix",
+        "copy_prefix",
+        "copy_range",
+    ]
+    # A record the running source is still writing is left out of a whole copy.
+    with source.open("ab") as handle:
+        handle.write(b'{"type":"assistant","uu')
+    assert await copy("whole", forking.ClaudeCut(None)) == b"".join(records)
+
+
+async def test_a_terminal_forks_whole_copy_over_ssh_ends_at_a_line(
+    tmp_path: Path, fake_remote: _FakeRemote
+) -> None:
+    project = tmp_path / "config" / "projects" / "-repo-app"
+    project.mkdir(parents=True)
+    record = b'{"type":"user","uuid":"a","parentUuid":null}\n'
+    (project / f"{TID}.jsonl").write_bytes(record + b'{"type":"assistant","uu')
+    session, runtime = _remote_fork(tmp_path)
+
+    copy = await forking.copy_for_fork(
+        runtime, session, ClaudeTtyPlugin(), "new-thread", None
+    )
+
+    assert copy is not None and copy.path == str(project / "new-thread.jsonl")
+    assert Path(copy.path).read_bytes() == record
 
 
 def _hook_root(tmp_path: Path) -> Path:

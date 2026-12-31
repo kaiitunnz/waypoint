@@ -27,6 +27,7 @@ from waypoint.backends.codex import subagents as subagents_module
 from waypoint.backends.codex.adapter import (
     CodexAppServerAdapter,
     CodexCompactingError,
+    CodexItemsRefusedError,
     CodexSessionState,
     PendingApproval,
     _context_usage_snapshot_from_thread_token_usage,
@@ -3142,3 +3143,112 @@ async def test_other_failures_are_not_retried() -> None:
 
     with pytest.raises(RuntimeError, match="no such thread"):
         await adapter.restore_session("sess", "/tmp/work", "thread-9")
+
+
+class _ForkingClient(FakeCodexClient):
+    """An app server whose fork ends at ``forked_turns``."""
+
+    def __init__(self, forked_turns: list[str]) -> None:
+        super().__init__()
+        self.forked_turns = forked_turns
+
+    def thread_fork(self, thread_id: str, params: dict[str, Any]) -> Any:
+        self.calls.append(("thread_fork", (thread_id, params)))
+        return FakeStartResponse(FakeThread(id="thread-forked"))
+
+    def request(
+        self, method: str, params: dict[str, Any], *, response_model: Any
+    ) -> Any:
+        assert method == "thread/turns/list"
+        assert (params["limit"], params["sortDirection"]) == (1, "desc")
+        newest = [SimpleNamespace(id=turn) for turn in self.forked_turns[-1:]]
+        return SimpleNamespace(data=newest)
+
+    def thread_archive(self, thread_id: str) -> None:
+        self.calls.append(("thread_archive", (thread_id,)))
+
+
+@pytest.mark.asyncio
+async def test_a_fork_through_a_turn_names_it_and_is_read_back() -> None:
+    client = _ForkingClient(["t1", "t2"])
+    adapter = _adapter_for(client)
+
+    thread_id = await adapter.fork_session(
+        "sess", "/tmp/work", "thread-src", last_turn_id="t2"
+    )
+
+    assert thread_id == "thread-forked"
+    assert ("thread_fork", ("thread-src", {"lastTurnId": "t2"})) in client.calls
+    await adapter.terminate_session("sess")
+
+
+@pytest.mark.asyncio
+async def test_a_fork_that_kept_more_than_asked_is_archived_and_fails() -> None:
+    # An app server older than the parameter forks the whole thread.
+    client = _ForkingClient(["t1", "t2", "t3"])
+    adapter = _adapter_for(client)
+
+    with pytest.raises(RuntimeError, match="forked more"):
+        await adapter.fork_session("sess", "/tmp/work", "thread-src", last_turn_id="t2")
+
+    assert ("thread_archive", ("thread-forked",)) in client.calls
+    assert client.closed
+
+
+class _SeededClient(FakeCodexClient):
+    """An app server that is given a new thread's items."""
+
+    def __init__(self, *, refuses: bool = False) -> None:
+        super().__init__()
+        self.refuses = refuses
+
+    def request(
+        self, method: str, params: dict[str, Any], *, response_model: Any
+    ) -> Any:
+        self.calls.append(("request", (method, params)))
+        if self.refuses:
+            raise RuntimeError("invalid item")
+        return response_model.model_validate({})
+
+    def thread_archive(self, thread_id: str) -> None:
+        self.calls.append(("thread_archive", (thread_id,)))
+
+
+@pytest.mark.asyncio
+async def test_a_thread_can_start_with_items() -> None:
+    client = _SeededClient()
+    adapter = _adapter_for(client)
+    item = {"type": "message", "role": "user", "content": []}
+
+    thread_id = await adapter.start_session("sess", "/tmp/work")
+    await adapter.inject_items("sess", [item])
+
+    assert thread_id == "thread-1"
+    assert (
+        "request",
+        ("thread/inject_items", {"threadId": "thread-1", "items": [item]}),
+    ) in client.calls
+    await adapter.terminate_session("sess")
+
+
+@pytest.mark.asyncio
+async def test_a_thread_whose_items_are_refused_is_archived() -> None:
+    client = _SeededClient(refuses=True)
+    adapter = _adapter_for(client)
+
+    await adapter.start_session("sess", "/tmp/work")
+
+    with pytest.raises(CodexItemsRefusedError, match="invalid item"):
+        await adapter.inject_items("sess", [{}])
+
+    assert ("thread_archive", ("thread-1",)) in client.calls
+    assert client.closed
+    assert "sess" not in adapter._sessions
+
+
+@pytest.mark.asyncio
+async def test_discarding_a_session_that_is_gone_does_nothing() -> None:
+    adapter = _adapter_for(_SeededClient())
+
+    # A delete can close it first, and the fork's own error is the one to raise.
+    await adapter.discard_session("sess")

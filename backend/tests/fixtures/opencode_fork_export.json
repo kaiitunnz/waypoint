@@ -1,0 +1,322 @@
+{
+ "info": {
+  "id": "ses_d38043dc5ffea5YH1tIDFp2CE2",
+  "projectID": "3b9a9e229c305a8d04c47c72d2dae6369cd295d9",
+  "agent": "plan",
+  "model": {
+   "id": "stub-model",
+   "providerID": "stub",
+   "variant": "default"
+  },
+  "cost": 0,
+  "tokens": {
+   "input": 500,
+   "output": 50,
+   "reasoning": 0,
+   "cache": {
+    "read": 0,
+    "write": 0
+   }
+  },
+  "outcome": "succeeded",
+  "time": {
+   "created": 1798651494976,
+   "updated": 1798651498250,
+   "busy": 1798651498158,
+   "idle": 1798651498262
+  },
+  "title": "throwaway fork fixture",
+  "location": {
+   "directory": "/home/user/project"
+  }
+ },
+ "messages": [
+  {
+   "id": "msg_2c7fbc244001bOBLDRNuSf5eqD",
+   "time": {
+    "created": 1798651495017
+   },
+   "text": "<system-update>\nYou are in Plan mode. Discuss the plan with the user directly in the conversation. Do not create or upda\u2026",
+   "type": "synthetic"
+  },
+  {
+   "id": "msg_2c7fbc24d001picfzMKZkTFV7N",
+   "time": {
+    "created": 1798651495021
+   },
+   "text": "code word ONE-11",
+   "type": "user"
+  },
+  {
+   "id": "msg_2c7fbc27d001Gp15geMPhFase2",
+   "time": {
+    "created": 1798651495076,
+    "firstToken": 1798651495097,
+    "streamed": 1798651495122,
+    "completed": 1798651495126
+   },
+   "type": "assistant",
+   "agent": "plan",
+   "model": {
+    "id": "stub-model",
+    "providerID": "stub",
+    "variant": "default"
+   },
+   "content": [
+    {
+     "type": "text",
+     "text": "SEEN ONE-11"
+    }
+   ],
+   "finish": "stop",
+   "rawFinish": "stop",
+   "cost": 0,
+   "tokens": {
+    "input": 100,
+    "output": 10,
+    "reasoning": 0,
+    "cache": {
+     "read": 0,
+     "write": 0
+    }
+   }
+  },
+  {
+   "id": "msg_2c7fbc2e0001Cht5llasa7r9YX",
+   "time": {
+    "created": 1798651495136
+   },
+   "type": "idle",
+   "outcome": "succeeded"
+  },
+  {
+   "id": "msg_2c7fbc651001ME1hOpGxqFQ9KX",
+   "time": {
+    "created": 1798651496044
+   },
+   "text": "code word TWO-22 RUNTOOL",
+   "type": "user"
+  },
+  {
+   "id": "msg_2c7fbc6910019r1SZs0fE280e0",
+   "time": {
+    "created": 1798651496113,
+    "firstToken": 1798651496130,
+    "streamed": 1798651496148,
+    "completed": 1798651496315
+   },
+   "type": "assistant",
+   "agent": "plan",
+   "model": {
+    "id": "stub-model",
+    "providerID": "stub",
+    "variant": "default"
+   },
+   "content": [
+    {
+     "type": "tool",
+     "id": "call_0e479b8b458d408993726e5beff4ff06",
+     "name": "shell",
+     "executed": false,
+     "state": {
+      "status": "completed",
+      "input": {
+       "command": "echo TOOLOUT-70"
+      },
+      "content": [
+       {
+        "type": "text",
+        "text": "TOOLOUT-70\n"
+       }
+      ],
+      "metadata": {
+       "status": "completed",
+       "truncated": false,
+       "exit": 0
+      }
+     },
+     "time": {
+      "created": 1798651496133,
+      "ran": 1798651496143,
+      "completed": 1798651496311
+     }
+    }
+   ],
+   "finish": "tool-calls",
+   "rawFinish": "tool_calls",
+   "cost": 0,
+   "tokens": {
+    "input": 100,
+    "output": 10,
+    "reasoning": 0,
+    "cache": {
+     "read": 0,
+     "write": 0
+    }
+   }
+  },
+  {
+   "id": "msg_2c7fbc79b001APjZvj3X1v0tAA",
+   "time": {
+    "created": 1798651496365,
+    "firstToken": 1798651496383,
+    "streamed": 1798651496396,
+    "completed": 1798651496399
+   },
+   "type": "assistant",
+   "agent": "plan",
+   "model": {
+    "id": "stub-model",
+    "providerID": "stub",
+    "variant": "default"
+   },
+   "content": [
+    {
+     "type": "text",
+     "text": "SEEN ONE-11, TWO-22, TOOLOUT-70"
+    }
+   ],
+   "finish": "stop",
+   "rawFinish": "stop",
+   "cost": 0,
+   "tokens": {
+    "input": 100,
+    "output": 10,
+    "reasoning": 0,
+    "cache": {
+     "read": 0,
+     "write": 0
+    }
+   }
+  },
+  {
+   "id": "msg_2c7fbc7d9001GHMm7NAy9mG2N3",
+   "time": {
+    "created": 1798651496409
+   },
+   "type": "idle",
+   "outcome": "succeeded"
+  },
+  {
+   "id": "msg_2c7fbca58001XV7p2mn8l2LGmK",
+   "time": {
+    "created": 1798651497114
+   },
+   "text": "code word THREE-33 THINKHARD",
+   "type": "user"
+  },
+  {
+   "id": "msg_2c7fbcaaa001f5wS6zlF4ulNfA",
+   "time": {
+    "created": 1798651497145,
+    "firstToken": 1798651497161,
+    "streamed": 1798651497180,
+    "completed": 1798651497182
+   },
+   "type": "assistant",
+   "agent": "plan",
+   "model": {
+    "id": "stub-model",
+    "providerID": "stub",
+    "variant": "default"
+   },
+   "content": [
+    {
+     "type": "reasoning",
+     "text": "thought about REASONED-99",
+     "native": {
+      "reasoningField": "reasoning_content"
+     },
+     "time": {
+      "created": 1798651497163,
+      "completed": 1798651497173
+     }
+    },
+    {
+     "type": "text",
+     "text": "SEEN ONE-11, TWO-22, TOOLOUT-70, THREE-33"
+    }
+   ],
+   "finish": "stop",
+   "rawFinish": "stop",
+   "cost": 0,
+   "tokens": {
+    "input": 100,
+    "output": 10,
+    "reasoning": 0,
+    "cache": {
+     "read": 0,
+     "write": 0
+    }
+   }
+  },
+  {
+   "id": "msg_2c7fbcae80016kBdyiZMMzePcp",
+   "time": {
+    "created": 1798651497192
+   },
+   "type": "idle",
+   "outcome": "succeeded"
+  },
+  {
+   "id": "msg_2c7fbce69001RwganK2QHkEaj5",
+   "time": {
+    "created": 1798651498182
+   },
+   "text": "code word FOUR-44",
+   "files": [
+    {
+     "data": "iVBORw0KGgo=",
+     "mime": "image/png",
+     "source": {
+      "type": "inline"
+     },
+     "name": "pic.png"
+    }
+   ],
+   "type": "user"
+  },
+  {
+   "id": "msg_2c7fbced6001gquLYFmgdYytdM",
+   "time": {
+    "created": 1798651498217,
+    "firstToken": 1798651498235,
+    "streamed": 1798651498247,
+    "completed": 1798651498250
+   },
+   "type": "assistant",
+   "agent": "plan",
+   "model": {
+    "id": "stub-model",
+    "providerID": "stub",
+    "variant": "default"
+   },
+   "content": [
+    {
+     "type": "text",
+     "text": "SEEN ONE-11, TWO-22, TOOLOUT-70, THREE-33, REASONED-99, FOUR-44"
+    }
+   ],
+   "finish": "stop",
+   "rawFinish": "stop",
+   "cost": 0,
+   "tokens": {
+    "input": 100,
+    "output": 10,
+    "reasoning": 0,
+    "cache": {
+     "read": 0,
+     "write": 0
+    }
+   }
+  },
+  {
+   "id": "msg_2c7fbcf16001jSdLxbvCHt2w0z",
+   "time": {
+    "created": 1798651498262
+   },
+   "type": "idle",
+   "outcome": "succeeded"
+  }
+ ]
+}

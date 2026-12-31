@@ -239,6 +239,29 @@ export interface AssistantSettingsSource {
   listThreads: (backend: Backend, accountProfileId: string | null) => Promise<AssistantThreadOption[]>;
 }
 
+// Where a fork's conversation starts, when that is not the beginning. "nothing" keeps none of
+// it, and takes no end.
+export type ForkStart = { kind: "compaction" } | { kind: "summary"; focus: string } | { kind: "message"; sequence: number } | { kind: "nothing" };
+
+// Where it ends, when that is not now.
+export type ForkEnd = { kind: "through"; sequence: number } | { kind: "before"; sequence: number } | { kind: "compaction" };
+
+export interface ForkPoints {
+  start?: ForkStart;
+  end?: ForkEnd;
+}
+
+// What a session offers besides the beginning and now; ``null`` is not offered.
+export interface ForkOptions {
+  // Messages can start and end the fork, from this sequence on.
+  messages: { from_sequence: number } | null;
+  // The last compaction, which can start a fork and may end one.
+  compaction: { at: string | null; ends: boolean } | null;
+  summary: { focus: boolean } | null;
+  // Set by the client for a server that takes no fork point.
+  whole_only?: boolean;
+}
+
 export interface SessionRecord {
   id: string;
   backend: Backend;

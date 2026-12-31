@@ -1,0 +1,45 @@
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.rows {
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  overflow: hidden;
+}
+
+/* The rows reach under the box's border, so a list placed on a row is as wide as the box. */
+.rows button {
+  width: calc(100% + 2px);
+  margin-inline: -1px;
+  padding-inline: 15px;
+}
+
+/* The box clips what reaches past it, so the keyboard's ring is drawn inside the row. */
+.rows button:focus-visible {
+  border-radius: var(--r-sm);
+  outline-offset: -3px;
+}
+
+.failed {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.error {
+  min-width: 0;
+  font-size: var(--f-meta);
+  color: var(--error);
+  overflow-wrap: anywhere;
+}
+
+.foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  width: 100%;
+}

@@ -25,9 +25,10 @@ import { renderedPaneWidth } from "@waypoint/web-core/paneResize";
 import { pendingPlanApproval, pendingSessionApprovals } from "@waypoint/web-core/session/approvals";
 import { isAgentBusy } from "@waypoint/web-core/session/connection";
 import { draftStore } from "@waypoint/web-core/session/draftStore";
+import { isSummarizing } from "@waypoint/web-core/session/fork";
 import { canReconnect, inspectorActions, type InspectorActionId } from "@waypoint/web-core/session/inspectorActions";
 import { assistantRedirect, screenChrome } from "@waypoint/web-core/session/screenChrome";
-import { composerAvailability, isExitedSession } from "@waypoint/web-core/session/send";
+import { canFork, composerAvailability, isExitedSession } from "@waypoint/web-core/session/send";
 import { deriveTranscript, TRANSCRIPT_DENSITIES, type TranscriptDensity } from "@waypoint/web-core/session/transcriptView";
 import { workingStep } from "@waypoint/web-core/session/workingRow";
 import { agentLabel, agentModelLabel, sessionStanding } from "@waypoint/web-core/sessionPresentation";
@@ -62,6 +63,8 @@ import { AssistantStrip } from "./AssistantStrip";
 import { AttentionStack } from "./attention/AttentionStack";
 import { useSessionNotices } from "./attention/useSessionNotices";
 import { DensityToggle } from "./DensityToggle";
+import { useForkHandoff } from "./fork/forkHandoff";
+import { MessageForkProvider } from "./fork/MessageFork";
 import { useNewSession } from "./newSession/useNewSession";
 import { panelToggle, type PanelControl } from "./PanelButton";
 import { screenMenus } from "./screenMenus";
@@ -102,6 +105,9 @@ interface SessionScreenProps {
 export function SessionScreen({ id, initialView, onViewChange, assistant }: SessionScreenProps) {
   const chrome = screenChrome(assistant !== undefined);
   const pointer = usePointerUI();
+  // What gives the message box the focus: the assistant's, or that of the fork this screen is new from.
+  const forkHandoff = useForkHandoff(id);
+  const handoff = assistant?.handoff ?? forkHandoff;
   // A wide pane folds the rail's column away; the fold is decided below, once the pane is known.
   const [railFolded, setRailFolded] = useState(false);
   const panels = useSessionPanels(railFolded, chrome.rail);
@@ -268,6 +274,8 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
   const turns = useStableTurnKeys(transcript.turns);
   // A turn runs by the same rule that offers Stop.
   const busy = session !== null && isAgentBusy(session, connection);
+  // A new fork takes no message until its summary is made.
+  const summarizing = useMemo(() => session !== null && isSummarizing(events, session.status), [events, session]);
   const turnStartedAt = useTurnStart({
     host,
     token,
@@ -479,6 +487,7 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
       case "rename":
       case "pin":
       case "unpin":
+      case "fork":
       case "terminate":
       case "delete":
         onAction(action, session);
@@ -500,7 +509,7 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
           threadId: assistant?.threadId,
         };
   const actionsFor = (surface: "pane" | "sheet", target: SessionRecord) =>
-    inspectorActions({ surface, session: target, hasPane, terminalOnly, view: activeView, dormant, hasFiles: openFiles !== null, assistant });
+    inspectorActions({ surface, session: target, hasPane, terminalOnly, view: activeView, dormant, hasFiles: openFiles !== null, canFork: chrome.forks && canFork(target, catalog), assistant });
   const paneInspector = inspector && {
     ...inspector,
     onOpenChange: openChange,
@@ -565,23 +574,25 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
       menu={terminalMenu}
     />
   ) : (
-    <Transcript
-      turns={turns}
-      opening={offerStarters ? <AssistantStarters onSend={sendStarter} /> : undefined}
-      status={session?.status ?? null}
-      loading={stream.loading || rendered !== events}
-      hasOlder={shown.hasOlder}
-      loadingOlder={shown.loadingOlder}
-      onLoadOlder={stream.loadOlder}
-      hiddenCount={transcript.hiddenCount}
-      onShowAll={() => setDensity("full")}
-      jumps={shown.jumps}
-      onFollow={stream.setFollowing}
-      pending={optimistic.pending}
-      runningTurn={busy ? { step, startedAt: turnStartedAt } : null}
-      reveal={reveal}
-      onRevealed={onRevealed}
-    />
+    <MessageForkProvider session={chrome.forks ? session : null} catalog={catalog} events={rendered}>
+      <Transcript
+        turns={turns}
+        opening={offerStarters ? <AssistantStarters onSend={sendStarter} /> : undefined}
+        status={session?.status ?? null}
+        loading={stream.loading || rendered !== events}
+        hasOlder={shown.hasOlder}
+        loadingOlder={shown.loadingOlder}
+        onLoadOlder={stream.loadOlder}
+        hiddenCount={transcript.hiddenCount}
+        onShowAll={() => setDensity("full")}
+        jumps={shown.jumps}
+        onFollow={stream.setFollowing}
+        pending={optimistic.pending}
+        runningTurn={busy ? { ...(summarizing ? { word: "Summarizing", step: null } : { step }), startedAt: turnStartedAt } : null}
+        reveal={reveal}
+        onRevealed={onRevealed}
+      />
+    </MessageForkProvider>
   );
 
   // The explorer reads git and refreshes while something that shows it is on screen.
@@ -666,7 +677,7 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
                         session={session}
                         catalog={catalog}
                         chrome={chrome}
-                        handoff={assistant?.handoff}
+                        handoff={handoff}
                         connection={terminal.state}
                         submit={terminal.submit}
                         refocusPane={() => terminal.term.current?.focus()}
@@ -684,7 +695,8 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
                         catalog={catalog}
                         agentName={agentName}
                         chrome={chrome}
-                        handoff={assistant?.handoff}
+                        handoff={handoff}
+                        summarizing={summarizing}
                         events={events}
                         latestTodo={stream.latestTodo}
                         onSession={stream.setSession}

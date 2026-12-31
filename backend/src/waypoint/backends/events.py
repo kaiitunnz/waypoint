@@ -174,11 +174,6 @@ USER_SHELL_SENT_KEY = "user_shell"
 # On the message of a command another session sent: that session and its title.
 USER_SHELL_SENDER_KEY = "sender_session_id"
 USER_SHELL_SENDER_TITLE_KEY = "sender_title"
-# On the note of a command that did not run: the sequence of its message.
-USER_SHELL_REFUSED_KEY = "user_shell_refused"
-# On the note of a command that was sent but whose output the agent's stream does
-# not show: the sequence of its message.
-USER_SHELL_UNSEEN_KEY = "user_shell_unseen"
 
 
 def user_shell_call(

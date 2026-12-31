@@ -163,7 +163,7 @@ def _item_to_events(
 ) -> list[EventRecord]:
     item_type = getattr(item, "type", None)
     if item_type == "userMessage":
-        text = _user_message_text(item)
+        text = user_message_text(item)
         if not text:
             return []
         replies = parse_reply(text)
@@ -277,7 +277,7 @@ def _envelope(
     return metadata
 
 
-def _user_message_text(item: Any) -> str:
+def user_message_text(item: Any) -> str:
     parts: list[str] = []
     for part in item.content:
         text = getattr(part.root, "text", None)

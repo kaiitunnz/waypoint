@@ -4,6 +4,7 @@ import { attachmentSpecsFor } from "@waypoint/web-core/attachments";
 import { parseTaskNotification, planTextForEvent } from "@waypoint/web-core/events";
 import { cardKindOf, pairCardKindOf } from "@waypoint/web-core/session/cardKind";
 import { modelChangeText } from "@waypoint/web-core/session/cardText";
+import { forkNoteKind, summaryKeepsMore } from "@waypoint/web-core/session/fork";
 import { summarizeNotificationRun } from "@waypoint/web-core/session/taskNotificationView";
 import {
   itemKey,
@@ -21,6 +22,8 @@ import { AnswerCard } from "./cards/AnswerCard";
 import { AskCard } from "./cards/AskCard";
 import { Bubble } from "./cards/Bubble";
 import { ChangesNote } from "./cards/ChangesNote";
+import { ForkNote } from "./cards/ForkNote";
+import { ForkSummaryCard } from "./cards/ForkSummaryCard";
 import { HeuristicCard } from "./cards/HeuristicCard";
 import { PlanCard } from "./cards/PlanCard";
 import { Reasoning } from "./cards/Reasoning";
@@ -73,14 +76,14 @@ function Single({
   if (!structured) return <HeuristicCard event={event} />;
   switch (cardKindOf(event)) {
     case "user_message":
-      return <Bubble tone="user" first={first} text={event.text} ts={event.ts} attachments={attachmentSpecsFor(event)} />;
+      return <Bubble tone="user" first={first} text={event.text} ts={event.ts} sequence={event.sequence} attachments={attachmentSpecsFor(event)} />;
     case "ask_answer":
       return <AnswerCard event={event} first={first} />;
     case "user_shell":
       // The command as sent, until the agent's own record of it replaces it.
       return shell ? <ShellCard view={sentShellView(event, shell.note, !exited)} ts={event.ts} /> : null;
     case "agent_message":
-      return <Bubble tone="agent" first={first} text={event.text} ts={event.ts} attachments={attachmentSpecsFor(event)} />;
+      return <Bubble tone="agent" first={first} text={event.text} ts={event.ts} sequence={event.sequence} attachments={attachmentSpecsFor(event)} />;
     case "status":
       return <Bubble tone="agent" first={first} text={event.text} ts={event.ts} />;
     case "reasoning":
@@ -104,8 +107,12 @@ function Single({
     }
     case "diff_note":
       return <ChangesNote event={event} defaultOpen={full} />;
-    case "rule":
+    case "rule": {
+      const fork = forkNoteKind(event);
+      if (fork === "summary") return <ForkSummaryCard text={event.text} keepsMore={summaryKeepsMore(event)} />;
+      if (fork) return <ForkNote text={event.text} failed={fork === "failed"} />;
       return <SystemRule text={event.text} ts={event.ts} repeat={repeat} />;
+    }
     case "heuristic":
       return <HeuristicCard event={event} />;
     case "none":

@@ -25,7 +25,6 @@ Output is read by a transcript tailer over ``~/.claude/projects/<cwd>/
 import asyncio
 import json
 import logging
-import posixpath
 import shutil
 import uuid
 from collections.abc import Callable, Coroutine, Mapping
@@ -40,11 +39,14 @@ from pydantic import BaseModel, Field, model_validator
 
 from waypoint.asyncio_tasks import cancel_and_wait
 from waypoint.backends.base import (
+    CompactionSummary,
+    ForkPlan,
     PaneTypingSpec,
     TerminalAppearance,
     config_dir_for,
 )
 from waypoint.backends.capabilities import BackendCapabilities, ModelSource
+from waypoint.backends.claude_code import forking
 from waypoint.backends.claude_code import side_question as _sq
 from waypoint.backends.claude_code.adapter import (
     rebase_claude_context_usage,
@@ -69,6 +71,7 @@ from waypoint.backends.claude_code.normalize import split_result_pictures
 from waypoint.backends.claude_code.plugin import (
     ClaudeCodePlugin,
     ClaudeCodePluginConfig,
+    adopt_new_conversation,
     log_extra_model_overrides,
     offered_claude_models,
     raise_for_unsupported_selection,
@@ -80,7 +83,6 @@ from waypoint.backends.claude_code.schemas import (
 from waypoint.backends.claude_code.session_folder import (
     carried_launch_cwd,
     folder_fields,
-    launch_folder,
     leave_removed_folder,
     note_removed_folder,
     relaunch_folder,
@@ -100,7 +102,10 @@ from waypoint.backends.claude_code.threads import (
     list_local_claude_threads,
     local_claude_thread_artifacts,
 )
-from waypoint.backends.claude_code.turn_boundaries import ExpectedInterrupt
+from waypoint.backends.claude_code.turn_boundaries import (
+    ExpectedInterrupt,
+    answers_message,
+)
 from waypoint.backends.claude_code.version import (
     detect_claude_cli_version,
     probe_remote_claude_cli_version,
@@ -118,8 +123,6 @@ from waypoint.backends.claude_tty.byte_source import (
     ClaudeTranscriptSource,
     LocalTranscriptByteSource,
     RemoteClaudeTranscriptByteSource,
-    find_local_transcript,
-    resolve_remote_config_root,
 )
 from waypoint.backends.claude_tty.dialog_watch import (
     UNCONFIRMED_REPLY_NOTE,
@@ -131,8 +134,8 @@ from waypoint.backends.pictures import PictureSplit
 from waypoint.backends.plugin_config import PluginConfig, PluginLaunchTargetConfig
 from waypoint.backends.tmux.adapter import TmuxError
 from waypoint.backends.tmux.plugin import TmuxPlugin
-from waypoint.backends.transcript_fs_remote import RemoteTranscriptFilesystem
 from waypoint.backends.transcripts import TranscriptUnavailableError
+from waypoint.fork_points import CompactionCommand
 from waypoint.git_meta import GitMeta
 from waypoint.launch_targets import SshLaunchTargetConfig
 from waypoint.questions import QuestionDecline, QuestionLiveness
@@ -141,6 +144,10 @@ from waypoint.schemas import (
     CommandCompletion,
     CompletionDispatch,
     EventRecord,
+    ForkEnd,
+    ForkFromCompaction,
+    ForkFromMessage,
+    ForkOptions,
     SessionContextUsage,
     SessionCreateRequest,
     SessionRateLimitUsage,
@@ -236,6 +243,7 @@ class ClaudeTtyPlugin:
     transport_id = "claude_tty"
     compact_command = ClaudeCodePlugin.compact_command
     compaction_note = ClaudeCodePlugin.compaction_note
+    compact_takes_focus = ClaudeCodePlugin.compact_takes_focus
     self_compact_allow_rule = ClaudeCodePlugin.self_compact_allow_rule
     # The Claude agent composed over a single tty-tail transport; it pairs
     # with nothing else.
@@ -997,13 +1005,14 @@ class ClaudeTtyPlugin:
             after=old.task,
             copy=copy,
         )
-        fields: dict[str, Any] = {
-            "transport_state": {**session.transport_state, "thread_id": tip}
-        }
         if copy is None:
+            await adopt_new_conversation(runtime, seen.id, tip)
+        else:
             # A copy carries the conversation, and so its context.
-            fields["context_usage"] = None
-        await runtime.update_session_fields(seen.id, **fields)
+            await runtime.update_session_fields(
+                seen.id,
+                transport_state={**session.transport_state, "thread_id": tip},
+            )
         await runtime.questions.close_open(seen.id, closed)
         if copy is not None:
             await _note_copy(runtime, seen.id, tip)
@@ -1473,6 +1482,7 @@ class ClaudeTtyPlugin:
         title: str,
         raw_log: Path,
         structured_log: Path,
+        plan: ForkPlan | None = None,
     ) -> SessionRecord:
         src_thread_id: str | None = session.transport_state.get("thread_id")
         if not src_thread_id:
@@ -1494,7 +1504,6 @@ class ClaudeTtyPlugin:
             effort=session.effort,
             permission_mode=session.permission_mode,
         )
-        config_dir = self._config_dir(session)
         new_thread_id = str(uuid.uuid4())
         folder = await relaunch_folder(runtime, session)
         # Before the transcript copy, which a refused launch would orphan.
@@ -1507,9 +1516,19 @@ class ClaudeTtyPlugin:
         # renders on creation; the pane re-reads the copied file, so the tailer
         # starts at its end. Without a parent transcript to copy, fall back to
         # the native lazy fork.
-        materialized = await self._materialize_forked_transcript(
-            session, src_thread_id, new_thread_id, config_dir, launch_target
+        copy = await forking.copy_for_fork(
+            runtime,
+            session,
+            self,
+            new_thread_id,
+            None if plan is None else plan.cut,
         )
+        materialized = copy is not None
+        if plan is not None and not materialized:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="cannot copy the conversation's transcript",
+            )
         if materialized:
             launch_args = ["--resume", new_thread_id, *control_flags, *base_args]
         else:
@@ -1522,137 +1541,132 @@ class ClaudeTtyPlugin:
                 *control_flags,
                 *base_args,
             ]
-        launch = await self._pane_command(
-            runtime,
-            new_session_id,
-            launch_args,
-            launch_target,
-            folder,
-            session.launch_env,
-        )
-        raw_log.parent.mkdir(parents=True, exist_ok=True)
-        raw_log.touch(exist_ok=True)
         try:
-            target = await runtime.tmux.start_managed_session(
-                new_session_id, folder, launch.command
+            launch = await self._pane_command(
+                runtime,
+                new_session_id,
+                launch_args,
+                launch_target,
+                folder,
+                session.launch_env,
             )
-            await runtime.tmux.pipe_output(target.pane, raw_log)
-        except TmuxError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
-            ) from exc
-        with suppress(TmuxError):
-            await runtime.tmux.resize_window(target.session, 120, 50)
+            raw_log.parent.mkdir(parents=True, exist_ok=True)
+            raw_log.touch(exist_ok=True)
+            try:
+                target = await runtime.tmux.start_managed_session(
+                    new_session_id, folder, launch.command
+                )
+                await runtime.tmux.pipe_output(target.pane, raw_log)
+            except TmuxError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
+                ) from exc
+            with suppress(TmuxError):
+                await runtime.tmux.resize_window(target.session, 120, 50)
 
-        now = datetime.now(UTC)
-        new_session = SessionRecord(
-            id=new_session_id,
-            # Inherit the source session's agent so a forked claude_code+claude_tty
-            # session stays backend=claude_code, transport=claude_tty.
-            backend=session.backend,
-            source=SessionSource.MANAGED,
-            transport=self.transport_id,
-            title=title,
-            **fields,
-            launch_target_id=session.launch_target_id,
-            status=SessionStatus.STARTING,
-            created_at=now,
-            updated_at=now,
-            last_event_at=now,
-            raw_log_path=str(raw_log),
-            structured_log_path=str(structured_log),
-            transport_state={
-                "tmux_session": target.session,
-                "tmux_window": target.window,
-                "tmux_pane": target.pane,
-                "pid": target.pane_pid,
-                "thread_id": new_thread_id,
-                "launch_args": launch_args,
-                **launch.state(),
-                **_carried_state(session.permission_mode, session.transport_state),
-            },
-            permission_mode=session.permission_mode,
-            model=session.model,
-            effort=session.effort,
-            args=session.args,
-            launch_env=session.launch_env,
-            account_profile_id=session.account_profile_id,
-            account_profile_label=session.account_profile_label,
-        )
-        runtime.storage.create_session(new_session)
-        if materialized:
-            await runtime.clone_transcript(session.id, new_session_id)
-        await note_removed_folder(runtime, new_session_id, session, folder)
-        await runtime._record_system_event(
-            new_session_id,
-            f"Claude TUI forked from {session.title or session.id} (thread {new_thread_id})",
-            status=SessionStatus.IDLE,
-        )
-        self._start_tailer(
-            runtime,
-            new_session_id,
-            new_thread_id,
-            folder,
-            start_at_end=materialized,
-            config_dir=self._config_dir(new_session),
-            launch_target=launch_target,
-        )
-        self._spawn_rate_limit_watcher(runtime, new_session)
+            now = datetime.now(UTC)
+            new_session = SessionRecord(
+                id=new_session_id,
+                # Inherit the source session's agent so a forked
+                # claude_code+claude_tty session stays backend=claude_code,
+                # transport=claude_tty.
+                backend=session.backend,
+                source=SessionSource.MANAGED,
+                transport=self.transport_id,
+                title=title,
+                **fields,
+                launch_target_id=session.launch_target_id,
+                status=SessionStatus.STARTING,
+                created_at=now,
+                updated_at=now,
+                last_event_at=now,
+                raw_log_path=str(raw_log),
+                structured_log_path=str(structured_log),
+                transport_state={
+                    "tmux_session": target.session,
+                    "tmux_window": target.window,
+                    "tmux_pane": target.pane,
+                    "pid": target.pane_pid,
+                    "thread_id": new_thread_id,
+                    "launch_args": launch_args,
+                    **launch.state(),
+                    **_carried_state(session.permission_mode, session.transport_state),
+                },
+                permission_mode=session.permission_mode,
+                model=session.model,
+                effort=session.effort,
+                args=session.args,
+                launch_env=session.launch_env,
+                account_profile_id=session.account_profile_id,
+                account_profile_label=session.account_profile_label,
+            )
+            runtime.storage.create_session(new_session)
+            if materialized:
+                await runtime.clone_transcript(session.id, new_session_id, plan)
+            await note_removed_folder(runtime, new_session_id, session, folder)
+            await runtime.record_fork_note(
+                new_session_id,
+                session,
+                f"Claude TUI forked from {session.title or session.id} "
+                f"(thread {new_thread_id})",
+                plan,
+            )
+            self._start_tailer(
+                runtime,
+                new_session_id,
+                new_thread_id,
+                folder,
+                start_at_end=materialized,
+                config_dir=self._config_dir(new_session),
+                launch_target=launch_target,
+            )
+            self._spawn_rate_limit_watcher(runtime, new_session)
+        except BaseException:
+            await self._discard_fork(runtime, new_session_id, copy, launch_target)
+            raise
         return runtime.get_session(new_session_id)
 
-    async def _materialize_forked_transcript(
+    async def _discard_fork(
         self,
-        session: SessionRecord,
-        src_thread_id: str,
-        new_thread_id: str,
-        config_dir: str | None,
+        runtime: "SessionRuntime",
+        session_id: str,
+        copy: forking.TranscriptFile | None,
         launch_target: SshLaunchTargetConfig | None,
-    ) -> bool:
-        """Copy the parent transcript under ``new_thread_id``, returning ``True``
-        on success. Any failure returns ``False`` for the caller's native-fork
-        fallback; runs off the event loop since filesystem and SSH ops block.
-        """
-        try:
-            return await asyncio.to_thread(
-                self._copy_transcript,
-                session,
-                src_thread_id,
-                new_thread_id,
-                config_dir,
-                launch_target,
-            )
-        except Exception:  # noqa: BLE001
-            log.warning(
-                "failed to materialize forked transcript; falling back to native fork",
-                extra={"session_id": session.id, "thread_id": src_thread_id},
-            )
-            return False
+    ) -> None:
+        """Remove the pane, tailer, approval hook and transcript copy of a fork
+        that failed."""
+        await self._cancel_tailer(session_id)
+        with suppress(TmuxError):
+            await runtime.tmux.kill_session(session_id)
+        await self._remove_hooks(runtime, session_id, launch_target)
+        if copy is not None:
+            await copy.discard(session_id)
 
-    def _copy_transcript(
+    async def fork_options(
+        self, runtime: "SessionRuntime", session: SessionRecord
+    ) -> ForkOptions:
+        return await forking.fork_options(runtime, session, self)
+
+    async def plan_fork(
         self,
+        runtime: "SessionRuntime",
         session: SessionRecord,
-        src_thread_id: str,
-        new_thread_id: str,
-        config_dir: str | None,
-        launch_target: SshLaunchTargetConfig | None,
-    ) -> bool:
-        if launch_target is None:
-            src = find_local_transcript(session.cwd, src_thread_id, config_dir)
-            if src is None:
-                return False
-            # ``--resume`` finds the copy by id from any folder.
-            shutil.copy2(src, src.parent / f"{new_thread_id}.jsonl")
-            return True
-        fs = RemoteTranscriptFilesystem(launch_target)
-        config_root = resolve_remote_config_root(config_dir, launch_folder(session), fs)
-        matches = fs.glob_artifacts(session, self, config_root)
-        if len(matches) != 1:
-            return False
-        dst_remote = posixpath.join(
-            posixpath.dirname(matches[0]), f"{new_thread_id}.jsonl"
+        start: ForkFromCompaction | ForkFromMessage | None,
+        end: ForkEnd | None,
+    ) -> ForkPlan:
+        return await forking.plan_fork(
+            runtime,
+            session,
+            start,
+            end,
+            self,
+            CompactionCommand(self.compact_command, self.compaction_note),
         )
-        fs.copy_file(matches[0], dst_remote, 0o600)
-        return True
+
+    async def compaction_summary(
+        self, runtime: "SessionRuntime", session: SessionRecord
+    ) -> CompactionSummary | None:
+        return await forking.compaction_summary(runtime, session, self)
 
     # ── Control swaps (restart-with-resume) ──────────────────────────────────
 
@@ -2039,11 +2053,7 @@ class ClaudeTtyPlugin:
             )
         with runtime.questions.operation(session.id, tool_use_id):
             transport = runtime.transport_for(session)
-            await transport.send_input(
-                session,
-                f"User has answered your questions: {answer}. "
-                "You can now continue with the user's answers in mind.",
-            )
+            await transport.send_input(session, answers_message(answer))
 
             updated = await runtime.questions.record_answer(
                 session.id, tool_use_id, answer, answers

@@ -40,13 +40,17 @@ import importlib.resources
 import json
 import logging
 import subprocess
+from collections.abc import Iterator
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, NamedTuple
 
+from waypoint.backends.transcript_fs_remote_script import TranscriptFormatError
 from waypoint.backends.transcripts import TranscriptUnavailableError
 from waypoint.launch_targets import SshLaunchTargetConfig
 from waypoint.schemas import SessionRecord
 
+_LINES_CHUNK_BYTES = 4 * 1024 * 1024
 log = logging.getLogger("waypoint.backends.transcript_fs_remote")
 
 SENTINEL = "__WP_FS_BEGIN__"
@@ -209,6 +213,33 @@ class RemoteTranscriptFilesystem:
         offset = result.get("offset")
         return offset if isinstance(offset, int) else None
 
+    def last_compaction(self, path: str) -> str | None:
+        """The timestamp of the transcript's last compaction, or ``None`` without
+        one. Raises ``TranscriptUnavailableError`` when the host could not be
+        asked."""
+        result = self._run("last_compaction", path)
+        if "error" in result:
+            raise TranscriptUnavailableError(
+                f"remote compaction lookup failed: {result['error']}"
+            )
+        stamp = result.get("compaction")
+        return stamp if isinstance(stamp, str) else None
+
+    def last_compacted(
+        self, path: str, limit: int | None = None
+    ) -> dict[str, Any] | None:
+        """What the last ``compacted`` record of a Codex rollout, or of its first
+        ``limit`` bytes, holds, or ``None`` without one. Raises
+        ``TranscriptUnavailableError`` when the host could not be asked."""
+        bound = [] if limit is None else [str(limit)]
+        result = self._run("last_compacted", path, *bound)
+        if "error" in result:
+            raise TranscriptUnavailableError(
+                f"remote compaction lookup failed: {result['error']}"
+            )
+        payload = result.get("payload")
+        return payload if isinstance(payload, dict) else None
+
     def read_range(
         self, path: str, offset: int, limit: int
     ) -> RemoteRead | RemoteMissing | None:
@@ -279,6 +310,43 @@ class RemoteTranscriptFilesystem:
 
     def copy_file(self, src: str, dst: str, mode: int) -> None:
         self._mutate("copy_file", src, dst, str(mode))
+
+    def copy_prefix(self, src: str, dst: str, length: int) -> None:
+        self._mutate("copy_prefix", src, dst, str(length))
+
+    def copy_range(self, src: str, dst: str, start: int, end: int) -> None:
+        """``copy_range`` on the host; raises ``TranscriptFormatError`` for a
+        transcript it cannot read."""
+        result = self._run("copy_range", src, dst, str(start), str(end))
+        if result.get("format"):
+            raise TranscriptFormatError(str(result.get("error")))
+        if not result.get("ok"):
+            raise TranscriptUnavailableError(
+                f"remote transcript fs op 'copy_range' failed: "
+                f"{result.get('error', 'unknown error')}"
+            )
+
+    def lines(self, path: str) -> Iterator[bytes]:
+        """The lines of the file at ``path``, each with its newline, read a chunk
+        at a time. Raises ``TranscriptUnavailableError`` when it cannot be read."""
+        rest = b""
+        offset = 0
+        while True:
+            read = self.read_range(path, offset, _LINES_CHUNK_BYTES)
+            if not isinstance(read, RemoteRead):
+                raise TranscriptUnavailableError("cannot read the remote transcript")
+            if not read.data:
+                break
+            offset += len(read.data)
+            pieces = (rest + read.data).split(b"\n")
+            rest = pieces.pop()
+            for piece in pieces:
+                yield piece + b"\n"
+        if rest:
+            yield rest
+
+    def remove(self, path: str) -> None:
+        self._mutate("remove", path)
 
     def list_folder(self, path: str) -> FolderListing | RemoteMissing | None:
         """A folder's regular files and the host's time. Never raises."""
@@ -364,3 +432,15 @@ class RemoteTranscriptFilesystem:
                 f"remote transcript fs op {op!r} failed: "
                 f"{result.get('error', 'unknown error')}"
             )
+
+
+def transcript_lines(
+    path: str, launch_target: SshLaunchTargetConfig | None
+) -> Iterator[bytes]:
+    """The lines of a transcript here or on ``launch_target``, each with its
+    newline. Blocking."""
+    if launch_target is None:
+        with Path(path).open("rb") as handle:
+            yield from handle
+    else:
+        yield from RemoteTranscriptFilesystem(launch_target).lines(path)

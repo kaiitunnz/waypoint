@@ -187,6 +187,55 @@ def _permission_results(process: Any) -> list[dict[str, Any]]:
 
 
 @pytest.mark.asyncio
+async def test_a_clear_moves_the_adapter_to_the_thread_it_started(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    emitted: list = []
+    adapter = _make_adapter(emitted)
+    moved: list[tuple[str, str]] = []
+
+    async def on_new_thread(session_id: str, thread_id: str) -> None:
+        moved.append((session_id, thread_id))
+
+    adapter._on_new_thread = on_new_thread
+    state, _ = _attach_state(adapter)
+
+    def init(thread_id: str) -> dict[str, Any]:
+        return {"type": "system", "subtype": "init", "session_id": thread_id}
+
+    await adapter._dispatch(state, init("claude-uuid"))
+    # What it names the new conversation is not the thread it then runs on.
+    await adapter._dispatch(
+        state, {"type": "conversation_reset", "new_conversation_id": "named"}
+    )
+    assert moved == []
+    await adapter._dispatch(state, init("new-thread"))
+    await adapter._dispatch(state, init("new-thread"))
+
+    assert moved == [("sess", "new-thread")]
+    assert not [text for _, _, text, _, _ in emitted if "conversation_reset" in text]
+
+    # A change of effort resumes the thread the session is on.
+    resumed: list[str] = []
+
+    async def terminate(session_id: str) -> bool:
+        return True
+
+    async def spawn(session_id: str, cwd: str, thread_id: str, *args: Any) -> Any:
+        resumed.append(thread_id)
+        return state
+
+    async def spawned(*args: Any, **kwargs: Any) -> Any:
+        return await spawn(*args)
+
+    monkeypatch.setattr(adapter, "terminate_session", terminate)
+    monkeypatch.setattr(adapter, "_spawn", spawned)
+    await adapter.set_effort("sess", "high")
+
+    assert resumed == ["new-thread"]
+
+
+@pytest.mark.asyncio
 async def test_send_input_writes_user_message_envelope() -> None:
     emitted: list = []
     adapter = _make_adapter(emitted)

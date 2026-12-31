@@ -117,6 +117,8 @@ class FakeOpenCode:
         self.default_model: dict[str, Any] | None = model_entry()
         self.commands: list[dict[str, Any]] = [{"name": "init"}]
         self.skills: list[dict[str, Any]] = []
+        # How many of an imported session's messages are kept; ``None`` all.
+        self.import_keeps: int | None = None
         self.agents: list[dict[str, Any]] = [
             {"id": "build", "mode": "primary", "hidden": False, "permissions": []},
             {
@@ -215,6 +217,23 @@ class FakeOpenCode:
                 )
             case "GET", ["session"]:
                 return self._list_sessions(dict(request.query))
+            case "GET", ["experimental", "session", session_id, "export"] if (
+                session_id in self.sessions
+            ):
+                return _json(
+                    {
+                        "data": {
+                            "info": self.sessions[session_id],
+                            "messages": self.messages.get(session_id, []),
+                        }
+                    }
+                )
+            case "POST", ["experimental", "session", "import"]:
+                assert isinstance(body, dict)
+                info = self.add_session(body["info"]["id"])
+                info.update(body["info"])
+                self.messages[info["id"]] = body["messages"][: self.import_keeps]
+                return _json({"data": info})
             case "POST", ["session"]:
                 self._created += 1
                 info = self.add_session(f"ses_new{self._created}")

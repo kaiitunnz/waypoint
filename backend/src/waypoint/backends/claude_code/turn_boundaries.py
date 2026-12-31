@@ -23,8 +23,22 @@ _INTERRUPTED_TERMINAL_REASONS = frozenset({"aborted_streaming", "aborted_tools"}
 # Covers a slow remote tail; an interrupt that cancels nothing leaves no trace.
 _EXPECTED_INTERRUPT_SECONDS = 30.0
 
+# Opens the message that gives Claude the answers to a question it asked.
+_ANSWERS_OPENING = "User has answered your questions: "
+
 INTERRUPTED_NOTE = "Interrupted"
 DECLINED_NOTE = "Turn ended — tool use declined"
+
+
+def answers_message(answer: str) -> str:
+    return (
+        f"{_ANSWERS_OPENING}{answer}. "
+        "You can now continue with the user's answers in mind."
+    )
+
+
+def is_answers_message(text: str) -> bool:
+    return text.startswith(_ANSWERS_OPENING)
 
 
 def is_interrupt_marker(content: Any) -> bool:

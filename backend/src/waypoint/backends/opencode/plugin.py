@@ -2,7 +2,9 @@ import asyncio
 import logging
 import os
 from collections.abc import Mapping
+from dataclasses import replace
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -10,7 +12,7 @@ from fastapi import FastAPI, HTTPException, status
 from pydantic import BaseModel, Field
 
 from waypoint.backends.approvals import approval_request_id, open_approval_requests
-from waypoint.backends.base import DefaultLaunchContract
+from waypoint.backends.base import CompactionSummary, DefaultLaunchContract, ForkPlan
 from waypoint.backends.capabilities import (
     BackendCapabilities,
     ModelSource,
@@ -18,12 +20,15 @@ from waypoint.backends.capabilities import (
     SlashCommandSpec,
 )
 from waypoint.backends.completions import static_slash_completions
+from waypoint.backends.opencode import forking
 from waypoint.backends.opencode.adapter import (
     MigrationGate,
     OpenCodeAdapter,
     OpenCodeError,
+    OpenCodeImportError,
 )
 from waypoint.backends.opencode.catalog import Model
+from waypoint.backends.opencode.forking import OpenCodeCut, OpenCodeStart
 from waypoint.backends.opencode.health import AdapterHealth
 from waypoint.backends.opencode.normalize import (
     APPROVAL_DECISIONS,
@@ -34,6 +39,15 @@ from waypoint.backends.opencode.normalize import (
 from waypoint.backends.opencode.pane import composer_ready, composer_submitted
 from waypoint.backends.pictures import PictureSplit
 from waypoint.backends.plugin_config import PluginConfig, PluginLaunchTargetConfig
+from waypoint.fork_points import (
+    CompactionCommand,
+    map_events,
+    noted_compaction,
+    plan_turns,
+    refused,
+    turn_running,
+    unknown_format,
+)
 from waypoint.git_meta import GitMeta
 from waypoint.launch_env import LaunchEnv
 from waypoint.launch_targets import SshLaunchTargetConfig
@@ -48,6 +62,11 @@ from waypoint.schemas import (
     CompletionDispatch,
     EventKind,
     EventRecord,
+    ForkEnd,
+    ForkFromCompaction,
+    ForkFromMessage,
+    ForkMessagesOption,
+    ForkOptions,
     SessionCreateRequest,
     SessionInputRequest,
     SessionRecord,
@@ -191,6 +210,7 @@ class OpenCodePlugin(DefaultLaunchContract):
     id = "opencode"
     transport_id = "opencode_http"
     compact_command = "/compact"
+    compact_takes_focus = False
     compaction_note = "Session compacted"
     self_compact_allow_rule: str | None = None
     # Driven over its native REST + SSE adapter by default, or the generic
@@ -1363,6 +1383,7 @@ class OpenCodePlugin(DefaultLaunchContract):
         title: str,
         raw_log: Path,
         structured_log: Path,
+        plan: ForkPlan | None = None,
     ) -> SessionRecord:
         key = self._session_adapter_key(runtime, session)
         try:
@@ -1373,6 +1394,7 @@ class OpenCodePlugin(DefaultLaunchContract):
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"OpenCode adapter unavailable; cannot fork: {exc}",
             ) from exc
+        cut = plan.cut if plan is not None else None
 
         opencode_session_id = session.transport_state.get("opencode_session_id")
         if not opencode_session_id:
@@ -1383,14 +1405,26 @@ class OpenCodePlugin(DefaultLaunchContract):
 
         agent = session.transport_state.get("agent")
         try:
-            new_opencode_session_id = await adapter.fork_session(
-                new_session_id,
-                opencode_session_id,
-                await _rules_for_mode(adapter, session.permission_mode),
-            )
+            rules = await _rules_for_mode(adapter, session.permission_mode)
+            if isinstance(cut, OpenCodeStart):
+                new_opencode_session_id = await adapter.import_session(
+                    new_session_id, cut.payload, rules
+                )
+            else:
+                new_opencode_session_id = await adapter.fork_session(
+                    new_session_id,
+                    opencode_session_id,
+                    rules,
+                    before=cut.before if isinstance(cut, OpenCodeCut) else None,
+                )
             pre_plan_mode = session.transport_state.get("pre_plan_mode")
             if pre_plan_mode is not None:
                 adapter.set_pre_plan_mode(new_session_id, pre_plan_mode)
+        except OpenCodeImportError as exc:
+            raise refused(
+                "cannot start a fork at that message: OpenCode did not take the "
+                f"copied conversation ({exc}), which a newer OpenCode may have changed"
+            ) from exc
         except Exception as exc:
             self._health_for(key).record_failure()
             log.exception("opencode fork failed", extra={"session_id": session.id})
@@ -1437,14 +1471,152 @@ class OpenCodePlugin(DefaultLaunchContract):
             account_profile_id=session.account_profile_id,
             account_profile_label=session.account_profile_label,
         )
-        runtime.storage.create_session(new_session)
-        await runtime.clone_transcript(session.id, new_session_id)
-        await runtime._record_system_event(
-            new_session_id,
-            f"OpenCode session forked from {session.title or session.id}",
-            status=SessionStatus.IDLE,
-        )
+        try:
+            runtime.storage.create_session(new_session)
+            await runtime.clone_transcript(session.id, new_session_id, plan)
+            if isinstance(cut, OpenCodeStart):
+                await asyncio.to_thread(
+                    runtime.storage.rename_item_ids,
+                    new_session_id,
+                    partial(forking.renamed_item_id, cut.renamed),
+                )
+            else:
+                await self._rename_copied_messages(
+                    runtime,
+                    adapter,
+                    new_session_id,
+                    opencode_session_id,
+                    new_opencode_session_id,
+                )
+            await runtime.record_fork_note(
+                new_session_id,
+                session,
+                f"OpenCode session forked from {session.title or session.id}",
+                plan,
+            )
+        except BaseException:
+            await adapter.delete_session(new_opencode_session_id)
+            await adapter.terminate_session(new_session_id)
+            raise
         return runtime.get_session(new_session_id)
+
+    async def _rename_copied_messages(
+        self,
+        runtime: "SessionRuntime",
+        adapter: OpenCodeAdapter,
+        session_id: str,
+        source_id: str,
+        fork_id: str,
+    ) -> None:
+        """Give the fork's events the ids its copied messages have, so that a
+        later fork can place them. The fork stands without them."""
+        try:
+            source = await adapter.get_session_messages(source_id)
+            copied = await adapter.get_session_messages(fork_id)
+        except Exception:
+            log.warning("cannot read the fork's messages", exc_info=True)
+            return
+        await asyncio.to_thread(
+            runtime.storage.rename_item_ids,
+            session_id,
+            partial(forking.renamed_item_id, forking.renamed_messages(source, copied)),
+        )
+
+    async def fork_options(
+        self, runtime: "SessionRuntime", session: SessionRecord
+    ) -> ForkOptions:
+        events = await asyncio.to_thread(
+            runtime.storage.compaction_trace, session.id, self.compaction_note
+        )
+        return ForkOptions(
+            messages=ForkMessagesOption(from_sequence=1),
+            compaction=noted_compaction(events, self.compaction_note),
+        )
+
+    async def plan_fork(
+        self,
+        runtime: "SessionRuntime",
+        session: SessionRecord,
+        start: ForkFromCompaction | ForkFromMessage | None,
+        end: ForkEnd | None,
+    ) -> ForkPlan:
+        read = await self._read_turns(runtime, session)
+        events = await asyncio.to_thread(runtime.storage.list_events, session.id)
+        turn_map = await asyncio.to_thread(
+            map_events,
+            events,
+            read.turns,
+            compaction=CompactionCommand(self.compact_command, self.compaction_note),
+            keys_of=forking.opencode_keys,
+        )
+        turns = plan_turns(
+            turn_map,
+            start,
+            end,
+            compaction=read.compaction,
+            compacted=read.compacted(),
+            running=turn_running(session),
+        )
+        plan = turns.plan
+        if plan.kind == "nothing":
+            return plan
+        cut: forking.OpenCodeCut | forking.OpenCodeStart | None = None
+        if turns.last is not None and turns.last >= 0:
+            cut = read.cut_after(turns.last)
+        if plan.kind == "message" and not read.begins_at(turns.first):
+            until = len(read.turns) - 1 if turns.last is None else turns.last
+            cut = await self._copy_turns(runtime, session, read, turns.first, until)
+        return replace(plan, cut=cut)
+
+    async def _copy_turns(
+        self,
+        runtime: "SessionRuntime",
+        session: SessionRecord,
+        read: forking.OpenCodeTurns,
+        first: int,
+        last: int,
+    ) -> forking.OpenCodeStart:
+        """The session to import for the turns ``first`` to ``last``."""
+        try:
+            adapter = await self.session_adapter(runtime, session)
+            export = await adapter.export_session(
+                session.transport_state["opencode_session_id"]
+            )
+        except Exception as exc:
+            raise refused(
+                "cannot start a fork at that message: OpenCode did not export the "
+                f"session ({exc}); its version may not be one Waypoint knows"
+            ) from exc
+        try:
+            return forking.started_export(
+                export, read.openers[first], read.opener_after(last)
+            )
+        except forking.ExportFormatError as exc:
+            raise unknown_format("session export", str(exc), "OpenCode") from exc
+
+    async def compaction_summary(
+        self, runtime: "SessionRuntime", session: SessionRecord
+    ) -> CompactionSummary | None:
+        compaction = (await self._read_turns(runtime, session)).compaction
+        if compaction is None or compaction.summary is None:
+            return None
+        return CompactionSummary(compaction.summary, bool(compaction.kept))
+
+    async def _read_turns(
+        self, runtime: "SessionRuntime", session: SessionRecord
+    ) -> forking.OpenCodeTurns:
+        opencode_session_id = session.transport_state.get("opencode_session_id")
+        if not opencode_session_id:
+            raise refused("the session has no OpenCode session")
+        try:
+            adapter = await self.session_adapter(runtime, session)
+            messages = await adapter.get_session_messages(opencode_session_id)
+        except Exception as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"cannot read the OpenCode session: {exc}",
+            ) from exc
+        return forking.read_turns(messages)
 
     async def list_threads(
         self,

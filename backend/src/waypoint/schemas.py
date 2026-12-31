@@ -11,6 +11,7 @@ from pydantic import (
     Field,
     StringConstraints,
     ValidationInfo,
+    model_validator,
 )
 
 from waypoint.launch_env import LaunchEnv
@@ -1603,6 +1604,109 @@ class SessionDeriveRequest(BaseModel):
     spawner_session_id: str | None = Field(default=None, min_length=1)
     title: SessionTitle | None = None
     tags: dict[str, str] = Field(default_factory=dict)
+
+
+class ForkFromCompaction(BaseModel):
+    """Start at the last compaction: its summary, what it kept word for word, and
+    what followed."""
+
+    kind: Literal["compaction"]
+
+
+class ForkFromSummary(BaseModel):
+    """Start from a new summary of everything up to the end."""
+
+    kind: Literal["summary"]
+    focus: str = ""
+
+
+class ForkFromMessage(BaseModel):
+    """Start with the turn that holds one of the session's events."""
+
+    kind: Literal["message"]
+    sequence: int
+
+
+class ForkFromNothing(BaseModel):
+    """Take none of the conversation: the source's launch settings, as a clone
+    has them, in a session named and noted as a fork of it."""
+
+    kind: Literal["nothing"]
+
+
+ForkStart = Annotated[
+    ForkFromCompaction | ForkFromSummary | ForkFromMessage | ForkFromNothing,
+    Field(discriminator="kind"),
+]
+
+
+class ForkThrough(BaseModel):
+    """End with the turn that holds one of the session's events."""
+
+    kind: Literal["through"]
+    sequence: int
+
+
+class ForkBefore(BaseModel):
+    """End just before the turn that holds one of the session's events. Before
+    the first turn nothing is left, as with a start of ``nothing``."""
+
+    kind: Literal["before"]
+    sequence: int
+
+
+class ForkAtCompaction(BaseModel):
+    """End with the last compaction, leaving out what followed it."""
+
+    kind: Literal["compaction"]
+
+
+ForkEnd = Annotated[
+    ForkThrough | ForkBefore | ForkAtCompaction, Field(discriminator="kind")
+]
+
+
+class SessionForkRequest(SessionDeriveRequest):
+    # ``None`` starts at the beginning.
+    start: ForkStart | None = None
+    # ``None`` ends now.
+    end: ForkEnd | None = None
+
+    @model_validator(mode="after")
+    def _nothing_takes_no_end(self) -> Self:
+        if isinstance(self.start, ForkFromNothing) and self.end is not None:
+            raise ValueError("a fork of nothing takes no end")
+        return self
+
+
+class ForkMessagesOption(BaseModel):
+    """Messages can start and end the fork."""
+
+    # No fork is cut at a message before this sequence: it is in no turn of the
+    # agent's conversation, or from before the compaction the page starts at.
+    from_sequence: int
+
+
+class ForkCompactionOption(BaseModel):
+    """The last compaction, which can start the fork."""
+
+    at: datetime | None = None
+    # Whether it can end one too.
+    ends: bool = True
+
+
+class ForkSummaryOption(BaseModel):
+    # Whether the summary takes a focus.
+    focus: bool
+
+
+class ForkOptions(BaseModel):
+    """Where a fork of the session can start and end, besides the beginning and
+    now. A choice the session cannot offer is ``None``."""
+
+    messages: ForkMessagesOption | None = None
+    compaction: ForkCompactionOption | None = None
+    summary: ForkSummaryOption | None = None
 
 
 class SessionTagsUpdateRequest(BaseModel):

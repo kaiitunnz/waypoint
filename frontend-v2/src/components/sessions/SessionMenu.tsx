@@ -4,9 +4,11 @@ import type { ReactNode } from "react";
 
 import { isAssistantAction, type AssistantAction } from "@waypoint/web-core/assistant";
 import { sessionMenuActions, type AssistantRules, type MenuAction, type MenuActionId } from "@waypoint/web-core/session/inspectorActions";
+import { canFork } from "@waypoint/web-core/session/send";
 import type { SessionRecord } from "@waypoint/web-core/types";
 
 import { MenuButton, type MenuButtonItem, type MenuButtonProps } from "@/components/ui/MenuButton";
+import { useShellData } from "@/lib/shell-data";
 
 export type SessionAction = Exclude<MenuActionId, "clear">;
 
@@ -55,6 +57,7 @@ interface SessionMenuProps extends HeldOpen {
 }
 
 export function SessionMenu({ session, subtitle, onAction, header, extra = [], assistant, title = session.title, open, onOpenChange }: SessionMenuProps) {
+  const { catalog } = useShellData();
   const item = ({ id, label, tone }: MenuAction): ScreenAction => ({
     id,
     label,
@@ -65,7 +68,7 @@ export function SessionMenu({ session, subtitle, onAction, header, extra = [], a
       else if (id !== "clear") onAction(id, session);
     },
   });
-  const { lead, tail } = sessionMenuActions(session, assistant);
+  const { lead, tail } = sessionMenuActions(session, canFork(session, catalog), assistant);
   return (
     <ActionMenu
       label={`Actions for ${title}`}

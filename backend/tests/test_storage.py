@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from session_deletion import delete_session
+from waypoint.fork_points import noted_compaction
 from waypoint.schemas import (
     EventKind,
     EventRecord,
@@ -2216,3 +2217,110 @@ def test_events_by_metadata_filters_orders_and_bounds(tmp_path) -> None:
     assert sequences("plan_decision") == [decided]
     assert sequences("missing") == []
     assert storage.events_by_metadata("elsewhere", "item_type", "plan") == []
+
+
+def _noted(
+    session_id: str, sequence: int, text: str, **metadata: object
+) -> EventRecord:
+    return EventRecord(
+        session_id=session_id,
+        ts=datetime(2026, 1, 1, tzinfo=UTC),
+        kind=EventKind.SYSTEM_NOTE,
+        text=text,
+        metadata=metadata,
+        sequence=sequence,
+    )
+
+
+def test_a_clone_makes_room_for_its_notes_and_moves_what_points_at_events(
+    tmp_path,
+) -> None:
+    storage = Storage(tmp_path / "waypoint.db")
+    for session_id in ("sess", "fork", "empty"):
+        _make_session(storage, session_id, session_id)
+    storage.append_event(_noted("sess", 1, "one"))
+    storage.append_event(
+        _noted("sess", 2, "two", not_delivered=1, whole_item_through=2, other=1)
+    )
+    storage.set_conversation_from("sess", 2)
+    notes = [
+        _noted("sess", 0, "from", kept_through=2),
+        _noted("sess", 0, "summary"),
+    ]
+
+    assert storage.clone_events("sess", "fork", None, notes) == 4
+    # A note's own reference moves with the events it names.
+    assert storage.kept_through("fork") == 4
+    assert storage.kept_through("sess") is None
+
+    events = storage.list_events("fork")
+    assert [(e.sequence, e.text) for e in events] == [
+        (1, "from"),
+        (2, "summary"),
+        (3, "one"),
+        (4, "two"),
+    ]
+    moved = events[3].metadata
+    assert (moved["not_delivered"], moved["whole_item_through"]) == (3, 4)
+    assert moved["other"] == 1
+    assert "not_delivered" not in events[2].metadata
+    assert storage.conversation_from("fork") == 4
+    assert storage.next_sequence("fork") == 5
+    # The source's own are as they were.
+    assert [e.sequence for e in storage.list_events("sess")] == [1, 2]
+
+    # With no event copied, nothing says where a conversation starts.
+    assert storage.clone_events("sess", "empty", frozenset(), notes) == 2
+    assert storage.conversation_from("empty") is None
+
+
+def test_renaming_item_ids_changes_those_the_rename_knows(tmp_path) -> None:
+    storage = Storage(tmp_path / "waypoint.db")
+    _make_session(storage, "sess", "sess")
+    for sequence, item_id in enumerate(("old", "other"), start=1):
+        storage.append_event(_noted("sess", sequence, "", item_id=item_id))
+    storage.append_event(_noted("sess", 3, "no id"))
+
+    storage.rename_item_ids("sess", {"old": "new"}.get)
+
+    assert [e.metadata.get("item_id") for e in storage.list_events("sess")] == [
+        "new",
+        "other",
+        None,
+    ]
+
+
+@pytest.mark.parametrize(
+    "kinds",
+    [
+        ["user_input", "agent_output"],
+        ["note"],
+        ["note", "user_input", "agent_output"],
+        ["user_input", "note", "system_note", "tool_call"],
+        ["note", "user_input", "note", "agent_output"],
+        ["origin", "user_input"],
+        ["note", "origin"],
+    ],
+)
+def test_the_compaction_trace_says_what_the_whole_transcript_does(
+    tmp_path, kinds: list[str]
+) -> None:
+    storage = Storage(tmp_path / "waypoint.db")
+    _make_session(storage, "sess", "sess")
+    note = "Context compacted"
+    for sequence, kind in enumerate(kinds, start=1):
+        event = _noted("sess", sequence, "")
+        if kind == "note":
+            event.text = f"{note} (auto)"
+        elif kind == "origin":
+            event.metadata = {"compacted_at": "2026-01-01T00:00:00+00:00"}
+        else:
+            event.kind = EventKind(kind)
+        storage.append_event(event)
+
+    trace = storage.compaction_trace("sess", note)
+
+    assert noted_compaction(trace, note) == noted_compaction(
+        storage.list_events("sess"), note
+    )
+    assert len(trace) <= 2

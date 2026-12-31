@@ -128,6 +128,7 @@ from waypoint.schemas import (
     SessionDeriveRequest,
     SessionEffortRequest,
     SessionEnvelope,
+    SessionForkRequest,
     SessionInputRequest,
     SessionLaunchRequest,
     SessionModelRequest,
@@ -1499,11 +1500,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         session = await context.runtime.resume(session_id)
         return {"session": session.model_dump(mode="json")}
 
+    @app.get("/api/sessions/{session_id}/fork-options")
+    async def session_fork_options(
+        session_id: str,
+        _: Annotated[str, Depends(token_dependency())],
+    ) -> Any:
+        options = await context.runtime.fork_options(session_id)
+        return options.model_dump(mode="json")
+
     @app.post("/api/sessions/{session_id}/fork")
     async def session_fork(
         session_id: str,
         _: Annotated[str, Depends(token_dependency())],
-        request: SessionDeriveRequest | None = None,
+        request: SessionForkRequest | None = None,
     ) -> Any:
         session = await context.runtime.fork_session(session_id, request)
         return {"session": session.model_dump(mode="json")}

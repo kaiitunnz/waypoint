@@ -4,6 +4,7 @@ import { isExitedSession } from "./send";
 export type InspectorActionId =
   | "switch"
   | "new"
+  | "fork"
   | "terminal"
   | "chat"
   | "files"
@@ -25,7 +26,7 @@ export interface InspectorAction {
 }
 
 // The actions a session menu can hold, besides the screen's own.
-export type MenuActionId = Extract<InspectorActionId, "pin" | "unpin" | "rename" | "settings" | "clear" | "terminate" | "delete">;
+export type MenuActionId = Extract<InspectorActionId, "pin" | "unpin" | "rename" | "settings" | "fork" | "clear" | "terminate" | "delete">;
 
 export interface MenuAction extends InspectorAction {
   id: MenuActionId;
@@ -40,6 +41,7 @@ export interface InspectorActionOptions {
   view: "chat" | "terminal";
   dormant: boolean;
   hasFiles: boolean;
+  canFork: boolean;
   // Present on the assistant's screen, which cannot rename, pin or delete its session.
   assistant?: AssistantRules;
 }
@@ -94,12 +96,13 @@ export function assistantOffers(action: InspectorActionId, session: Pick<Session
 const present = <Action extends InspectorAction>(actions: (Action | null)[]): Action[] => actions.filter((action): action is Action => action !== null);
 
 export function inspectorActions(options: InspectorActionOptions): InspectorActions {
-  const { surface, session, hasPane, terminalOnly, view, dormant, hasFiles, assistant } = options;
+  const { surface, session, hasPane, terminalOnly, view, dormant, hasFiles, canFork, assistant } = options;
   const foot = lifecycle(session, dormant, assistant);
   if (surface === "pane") return { tiles: [], foot };
   const tiles: (InspectorAction | null)[] = [
     { id: "switch", label: "Switch" },
     { id: "new", label: "New session" },
+    canFork ? { id: "fork", label: "Fork" } : null,
     hasPane && !terminalOnly ? (view === "terminal" ? { id: "chat", label: "Chat" } : { id: "terminal", label: "Terminal" }) : null,
     hasFiles ? { id: "files", label: "Files" } : null,
     { id: "workspace", label: "Workspace" },
@@ -117,10 +120,12 @@ export function inspectorActions(options: InspectorActionOptions): InspectorActi
 // The ⋯ menu around the screen's own actions (refresh, reconnect): what leads it and what ends it.
 export function sessionMenuActions(
   session: Pick<SessionRecord, "status" | "pinned_at">,
+  canFork: boolean,
   assistant?: AssistantRules,
 ): { lead: MenuAction[]; tail: MenuAction[] } {
   const settings: MenuAction = { id: "settings", label: "Settings…" };
   const pin: MenuAction = session.pinned_at ? { id: "unpin", label: "Unpin" } : { id: "pin", label: "Pin" };
+  const fork: MenuAction | null = canFork ? { id: "fork", label: "Fork…" } : null;
   const { clear, end } = lifecycle(session, false, assistant);
-  return { lead: assistant ? [settings] : [pin, { id: "rename", label: "Rename" }, settings], tail: present([clear, end]) };
+  return { lead: assistant ? [settings] : present([pin, { id: "rename", label: "Rename" }, settings, fork]), tail: present([clear, end]) };
 }

@@ -41,13 +41,40 @@ def _session(backend: str, transport: str) -> SessionRecord:
 
 
 @pytest.mark.parametrize(
-    ("backend", "transport", "note", "rule", "queues", "quiet", "settle"),
+    ("backend", "transport", "note", "rule", "focus", "queues", "quiet", "settle"),
     [
-        ("claude_code", "claude_cli", "Context compacted", CLAUDE_RULE, True, 30, 5),
-        ("claude_code", "claude_tty", "Context compacted", CLAUDE_RULE, True, 30, 5),
-        ("claude_tty", "claude_tty", "Context compacted", CLAUDE_RULE, True, 30, 5),
-        ("codex", "codex_app_server", "Context compacted", None, False, 2, 2),
-        ("opencode", "opencode_http", "Session compacted", None, False, 5, 5),
+        (
+            "claude_code",
+            "claude_cli",
+            "Context compacted",
+            CLAUDE_RULE,
+            True,
+            True,
+            30,
+            5,
+        ),
+        (
+            "claude_code",
+            "claude_tty",
+            "Context compacted",
+            CLAUDE_RULE,
+            True,
+            True,
+            30,
+            5,
+        ),
+        (
+            "claude_tty",
+            "claude_tty",
+            "Context compacted",
+            CLAUDE_RULE,
+            True,
+            True,
+            30,
+            5,
+        ),
+        ("codex", "codex_app_server", "Context compacted", None, False, False, 2, 2),
+        ("opencode", "opencode_http", "Session compacted", None, False, False, 5, 5),
     ],
 )
 def test_each_agent_and_transport_declares_how_it_compacts(
@@ -56,13 +83,14 @@ def test_each_agent_and_transport_declares_how_it_compacts(
     transport: str,
     note: str,
     rule: str | None,
+    focus: bool,
     queues: bool,
     quiet: float,
     settle: float,
 ) -> None:
     found = resolve_compaction(_runtime(tmp_path), _session(backend, transport))
     assert found == Compaction(
-        "/compact", note, rule, CompactionTransport(queues, quiet, settle)
+        "/compact", note, rule, focus, CompactionTransport(queues, quiet, settle)
     )
 
 

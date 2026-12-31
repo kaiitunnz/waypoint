@@ -1,0 +1,45 @@
+{"timestamp": "2026-12-30T17:18:22.444Z", "type": "session_meta", "payload": {"id": "01a2c7f5-c386-7cf2-ae4c-5d24612ef796", "cli_version": "0.136.0"}}
+{"timestamp": "2026-12-30T17:18:22.560Z", "type": "event_msg", "payload": {"type": "task_started", "turn_id": "01a2c7f5-c4d7-7c70-b640-15ab6f44b1cc", "started_at": 1798651102, "model_context_window": 258400, "collaboration_mode_kind": "default"}}
+{"timestamp": "2026-12-30T17:18:22.577Z", "type": "response_item", "payload": {"type": "message", "role": "developer", "content": [{"type": "input_text", "text": "<permissions instructions> …"}, {"type": "input_text", "text": "<skills_instructions> …"}]}}
+{"timestamp": "2026-12-30T17:18:22.578Z", "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "<environment_context>\n  <cwd>/home/user/project</cwd>\n</environment_context>"}]}}
+{"timestamp": "2026-12-30T17:18:22.579Z", "type": "turn_context", "payload": {"turn_id": "01a2c7f5-c4d7-7c70-b640-15ab6f44b1cc"}}
+{"timestamp": "2026-12-30T17:18:22.603Z", "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "code word ONE-11"}]}}
+{"timestamp": "2026-12-30T17:18:22.603Z", "type": "event_msg", "payload": {"type": "user_message"}}
+{"timestamp": "2026-12-30T17:18:22.781Z", "type": "event_msg", "payload": {"type": "agent_message"}}
+{"timestamp": "2026-12-30T17:18:22.781Z", "type": "response_item", "payload": {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "SEEN ONE-11"}]}}
+{"timestamp": "2026-12-30T17:18:22.781Z", "type": "event_msg", "payload": {"type": "token_count"}}
+{"timestamp": "2026-12-30T17:18:22.800Z", "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "01a2c7f5-c4d7-7c70-b640-15ab6f44b1cc", "last_agent_message": "SEEN ONE-11", "completed_at": 1798651102, "duration_ms": 357, "time_to_first_token_ms": 339}}
+{"timestamp": "2026-12-30T17:18:22.825Z", "type": "event_msg", "payload": {"type": "task_started", "turn_id": "01a2c7f5-c652-7660-9fe7-68f16615e2dc", "started_at": 1798651102, "model_context_window": 258400, "collaboration_mode_kind": "default"}}
+{"timestamp": "2026-12-30T17:18:22.829Z", "type": "turn_context", "payload": {"turn_id": "01a2c7f5-c652-7660-9fe7-68f16615e2dc"}}
+{"timestamp": "2026-12-30T17:18:22.841Z", "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "code word TWO-22 RUNTWO"}]}}
+{"timestamp": "2026-12-30T17:18:22.841Z", "type": "event_msg", "payload": {"type": "user_message"}}
+{"timestamp": "2026-12-30T17:18:22.921Z", "type": "response_item", "payload": {"type": "function_call", "name": "exec_command", "arguments": "{\"cmd\": \"echo TOOLOUT-70\"}", "call_id": "call_fef5467e6bb3410297e4bdcc8510083d"}}
+{"timestamp": "2026-12-30T17:18:22.921Z", "type": "response_item", "payload": {"type": "function_call", "name": "exec_command", "arguments": "{\"cmd\": \"echo TOOLOUT-71\"}", "call_id": "call_c7954b0ddf5d47aabe75a132774cee85"}}
+{"timestamp": "2026-12-30T17:18:23.225Z", "type": "response_item", "payload": {"type": "function_call_output", "call_id": "call_fef5467e6bb3410297e4bdcc8510083d", "output": "Chunk ID: 15acc5\nWall time: 0.0002 seconds\nProcess exited with code 0\nOriginal token count: 3\nOutput:\nTOOLOUT-70\n"}}
+{"timestamp": "2026-12-30T17:18:23.225Z", "type": "response_item", "payload": {"type": "function_call_output", "call_id": "call_c7954b0ddf5d47aabe75a132774cee85", "output": "Chunk ID: 348b42\nWall time: 0.0001 seconds\nProcess exited with code 0\nOriginal token count: 3\nOutput:\nTOOLOUT-71\n"}}
+{"timestamp": "2026-12-30T17:18:23.226Z", "type": "event_msg", "payload": {"type": "token_count"}}
+{"timestamp": "2026-12-30T17:18:23.302Z", "type": "event_msg", "payload": {"type": "agent_message"}}
+{"timestamp": "2026-12-30T17:18:23.302Z", "type": "response_item", "payload": {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "SEEN ONE-11, TWO-22, TOOLOUT-70, TOOLOUT-71"}]}}
+{"timestamp": "2026-12-30T17:18:23.303Z", "type": "event_msg", "payload": {"type": "token_count"}}
+{"timestamp": "2026-12-30T17:18:23.320Z", "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "01a2c7f5-c652-7660-9fe7-68f16615e2dc", "last_agent_message": "SEEN ONE-11, TWO-22, TOOLOUT-70, TOOLOUT-71", "completed_at": 1798651103, "duration_ms": 508, "time_to_first_token_ms": 109}}
+{"timestamp": "2026-12-30T17:18:23.343Z", "type": "event_msg", "payload": {"type": "task_started", "turn_id": "01a2c7f5-c85b-7e10-885f-83a7b74d4ae7", "started_at": 1798651103, "model_context_window": 258400, "collaboration_mode_kind": "default"}}
+{"timestamp": "2026-12-30T17:18:23.346Z", "type": "turn_context", "payload": {"turn_id": "01a2c7f5-c85b-7e10-885f-83a7b74d4ae7"}}
+{"timestamp": "2026-12-30T17:18:23.356Z", "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "code word THREE-33 THINKHARD"}]}}
+{"timestamp": "2026-12-30T17:18:23.357Z", "type": "event_msg", "payload": {"type": "user_message"}}
+{"timestamp": "2026-12-30T17:18:23.436Z", "type": "event_msg", "payload": {"type": "agent_reasoning"}}
+{"timestamp": "2026-12-30T17:18:23.437Z", "type": "response_item", "payload": {"type": "reasoning", "summary": [{"type": "summary_text", "text": "thought about REASONED-99"}], "content": null, "encrypted_content": "gAAAAAstub-encrypted"}}
+{"timestamp": "2026-12-30T17:18:23.437Z", "type": "event_msg", "payload": {"type": "agent_message"}}
+{"timestamp": "2026-12-30T17:18:23.438Z", "type": "response_item", "payload": {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "SEEN ONE-11, TWO-22, TOOLOUT-70, TOOLOUT-71, THREE-33"}]}}
+{"timestamp": "2026-12-30T17:18:23.438Z", "type": "event_msg", "payload": {"type": "token_count"}}
+{"timestamp": "2026-12-30T17:18:23.458Z", "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "01a2c7f5-c85b-7e10-885f-83a7b74d4ae7", "last_agent_message": "SEEN ONE-11, TWO-22, TOOLOUT-70, TOOLOUT-71, THREE-33", "completed_at": 1798651103, "duration_ms": 126, "time_to_first_token_ms": 105}}
+{"timestamp": "2026-12-30T17:18:23.483Z", "type": "event_msg", "payload": {"type": "task_started", "turn_id": "01a2c7f5-c8e4-7621-ab9d-1ebc7d2f185c", "started_at": 1798651103, "model_context_window": 258400, "collaboration_mode_kind": "default"}}
+{"timestamp": "2026-12-30T17:18:23.580Z", "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "<user_shell_command>\n<command>\necho SHELLOUT-55\n</command>\n<result>\nExit code: 0\nDuration: 0.0936 seconds\nOutput:\nSHELLOUT-55\n\n</result>\n</user_shell_command>"}]}}
+{"timestamp": "2026-12-30T17:18:23.609Z", "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "01a2c7f5-c8e4-7621-ab9d-1ebc7d2f185c", "last_agent_message": null, "completed_at": 1798651103, "duration_ms": 142}}
+{"timestamp": "2026-12-30T17:18:26.473Z", "type": "event_msg", "payload": {"type": "task_started", "turn_id": "01a2c7f5-d4a1-7431-bba3-7baa9ff3a501", "started_at": 1798651106, "model_context_window": 258400, "collaboration_mode_kind": "default"}}
+{"timestamp": "2026-12-30T17:18:26.477Z", "type": "turn_context", "payload": {"turn_id": "01a2c7f5-d4a1-7431-bba3-7baa9ff3a501"}}
+{"timestamp": "2026-12-30T17:18:26.495Z", "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "code word FOUR-44"}, {"type": "input_text", "text": "<image name=[Image #1]>"}, {"type": "input_image", "image_url": "data:image/png;base64,iVBORw0KGgo=", "detail": "high"}, {"type": "input_text", "text": "</image>"}]}}
+{"timestamp": "2026-12-30T17:18:26.495Z", "type": "event_msg", "payload": {"type": "user_message"}}
+{"timestamp": "2026-12-30T17:18:26.645Z", "type": "event_msg", "payload": {"type": "agent_message"}}
+{"timestamp": "2026-12-30T17:18:26.645Z", "type": "response_item", "payload": {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "SEEN ONE-11, TWO-22, TOOLOUT-70, TOOLOUT-71, THREE-33, REASONED-99, SHELLOUT-55, FOUR-44"}]}}
+{"timestamp": "2026-12-30T17:18:26.645Z", "type": "event_msg", "payload": {"type": "token_count"}}
+{"timestamp": "2026-12-30T17:18:26.662Z", "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "01a2c7f5-d4a1-7431-bba3-7baa9ff3a501", "last_agent_message": "SEEN ONE-11, TWO-22, TOOLOUT-70, TOOLOUT-71, THREE-33, REASONED-99, SHELLOUT-55, FOUR-44", "completed_at": 1798651106, "duration_ms": 188, "time_to_first_token_ms": 172}}

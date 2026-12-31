@@ -881,6 +881,12 @@ class _Store:
     def list_sessions(self) -> list[SessionRecord]:
         return [self.session, *self.others]
 
+    def next_sequence(self, session_id: str) -> int:
+        return 1
+
+    def set_conversation_from(self, session_id: str, sequence: int) -> None:
+        pass
+
 
 def _tick_runtime(
     session: SessionRecord, others: list[SessionRecord] | None = None

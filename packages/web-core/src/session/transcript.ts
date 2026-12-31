@@ -9,6 +9,7 @@ import {
 } from "../events";
 import { isTodoListEvent } from "../todos";
 import type { EventRecord } from "../types";
+import { forkNoteKind } from "./fork";
 import { stripAnsi } from "./terminalText";
 import { foldShellMessages, type SentShell, type ShellNote, shellNotes, type ShellSender, USER_SHELL_TOOL } from "./userShell";
 
@@ -366,6 +367,8 @@ export function buildTranscriptItems(
       case "tool_result":
         return isStandaloneToolCard(readToolName(event)) ? "content" : "tool";
       default:
+        // Where a fork came from and what it kept are not the lifecycle noise a run holds.
+        if (forkNoteKind(event)) return "content";
         if (isModelChangeEvent(event)) {
           // Switch divider stands alone; launch-time mismatch is absorbed.
           return isModelSwitchEvent(event) ? "content" : "absorbed";

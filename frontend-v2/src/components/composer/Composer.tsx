@@ -39,6 +39,8 @@ interface ComposerProps {
   agentName: string;
   chrome: ScreenChrome;
   handoff?: ComposerHandoff;
+  // A new fork's summary is still being made.
+  summarizing: boolean;
   events: EventRecord[];
   latestTodo: EventRecord | null;
   onSession: (session: SessionRecord) => void;
@@ -59,6 +61,7 @@ export function Composer({
   agentName,
   chrome,
   handoff,
+  summarizing,
   events,
   latestTodo,
   onSession,
@@ -119,6 +122,7 @@ export function Composer({
     onPending,
     onOpenSession: openSession,
     onScheduled,
+    held: summarizing,
   });
 
   const tuning = useComposerTuning({ host, token, session, catalog, onSession, onError: reportError });

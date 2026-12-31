@@ -22,6 +22,7 @@ from waypoint.backends.opencode.adapter import (
     MigrationGate,
     OpenCodeAdapter,
     OpenCodeError,
+    OpenCodeImportError,
 )
 from waypoint.backends.opencode.client import LocalOpenCodeClient
 from waypoint.backends.opencode.server_auth import ServerAuth
@@ -1278,6 +1279,15 @@ async def test_fork_writes_the_sources_rules() -> None:
     assert fake.calls("PATCH", "/api/session/ses_root_fork") == [{"permissions": ASK}]
 
 
+@pytest.mark.asyncio
+async def test_fork_stops_before_the_message_it_is_given() -> None:
+    fake = _fake()
+    async with driving(fake) as (adapter, _emitted):
+        await adapter.fork_session("local2", "ses_root", ASK, before="msg_cut")
+
+    assert fake.calls("POST", "/api/session/ses_root/fork") == [{"before": "msg_cut"}]
+
+
 # ── Server lifecycle ────────────────────────────────────────────────────
 
 
@@ -1645,3 +1655,46 @@ async def test_a_shell_event_of_a_session_the_adapter_does_not_own_is_dropped() 
             event("session.shell.started", "ses_other", shell=_shell_info()),
         )
     assert emitted.events == []
+
+
+_IMPORT = {
+    "info": {
+        "id": "ses_new_import",
+        "agent": "plan",
+        "location": {"directory": "/repo"},
+    },
+    "messages": [{"id": "msg_a", "type": "user"}, {"id": "msg_b", "type": "idle"}],
+    "location": {"directory": "/repo"},
+}
+_IMPORT_PATH = "/api/experimental/session/import"
+
+
+@pytest.mark.asyncio
+async def test_an_imported_session_is_driven_under_the_sources_rules() -> None:
+    fake = _fake()
+    async with driving(fake) as (adapter, _emitted):
+        imported = await adapter.import_session("local2", _IMPORT, ASK)
+        assert adapter._sessions["local2"].agent == "plan"
+
+    assert imported == "ses_new_import"
+    assert fake.calls("POST", _IMPORT_PATH) == [_IMPORT]
+    assert fake.calls("PATCH", "/api/session/ses_new_import") == [{"permissions": ASK}]
+
+
+@pytest.mark.parametrize("failure", ["partial", "refused"])
+@pytest.mark.asyncio
+async def test_an_import_the_server_does_not_keep_whole_leaves_nothing(
+    failure: str,
+) -> None:
+    fake = _fake()
+    if failure == "partial":
+        fake.import_keeps = 1
+    else:
+        fake.failures[("POST", _IMPORT_PATH)] = 500
+    async with driving(fake) as (adapter, _emitted):
+        with pytest.raises(OpenCodeImportError):
+            await adapter.import_session("local2", _IMPORT, ASK)
+        assert "local2" not in adapter._sessions
+
+    assert "ses_new_import" not in fake.sessions
+    assert fake.calls("DELETE", "/api/session/ses_new_import")

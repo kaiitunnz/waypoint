@@ -24,6 +24,7 @@ class Compaction:
     command: str
     note: str
     allow_rule: str | None
+    takes_focus: bool
     transport: CompactionTransport
 
 
@@ -31,7 +32,7 @@ def resolve_compaction(
     runtime: "SessionRuntime", session: SessionRecord
 ) -> Compaction | None:
     """The session's compaction, or ``None`` when its agent or its transport
-    cannot be compacted by a watch."""
+    cannot be compacted on command."""
     try:
         agent = runtime.registry.get(session.backend)
         transport = runtime.transport_for(session).compaction
@@ -43,5 +44,6 @@ def resolve_compaction(
         agent.compact_command,
         agent.compaction_note,
         agent.self_compact_allow_rule,
+        agent.compact_takes_focus,
         transport,
     )

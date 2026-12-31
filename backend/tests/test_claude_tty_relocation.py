@@ -1,7 +1,9 @@
 """claude_tty when Claude moves a session's transcript (a worktree, ``/cd``)."""
 
+import asyncio
 import json
 import subprocess
+import threading
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -10,7 +12,8 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from fastapi import HTTPException
 
-from waypoint.backends.claude_code import session_folder
+from waypoint.backends.bootstrap import build_default_registry
+from waypoint.backends.claude_code import forking, session_folder
 from waypoint.backends.claude_code.session_folder import (
     follow_relocation,
     relaunch_folder,
@@ -85,6 +88,7 @@ def _runtime(session: SessionRecord) -> MagicMock:
     runtime.get_session.side_effect = store.get_session
     runtime._find_launch_target.return_value = None
     runtime._record_system_event = AsyncMock()
+    runtime.record_fork_note = AsyncMock()
     runtime._emit_adapter_event = AsyncMock()
     runtime.publish_token_usage_record = AsyncMock()
 
@@ -607,28 +611,73 @@ async def test_promoted_side_question_leaves_a_removed_folder(
     _assert_removed_folder_note(runtime, "aside-1", tmp_path)
 
 
-def test_fork_copy_refuses_an_ambiguous_transcript(tmp_path: Path) -> None:
+async def _copied(session_cwd: str, config_dir: Path) -> forking.TranscriptFile | None:
+    session = _session(session_cwd, launch_env={"CLAUDE_CONFIG_DIR": str(config_dir)})
+    runtime = _runtime(session)
+    runtime.registry = build_default_registry()
+    return await forking.copy_for_fork(
+        runtime, session, ClaudeTtyPlugin(), NEW_TID, None
+    )
+
+
+async def test_fork_copy_refuses_an_ambiguous_transcript(tmp_path: Path) -> None:
     config_dir = tmp_path / "cfg"
     for folder in ("/one", "/two"):
         _append(transcript_path(folder, TID, str(config_dir)), _assistant(folder))
-    session = _session("/elsewhere")
 
-    assert not ClaudeTtyPlugin()._copy_transcript(
-        session, TID, NEW_TID, str(config_dir), None
-    )
+    assert await _copied("/elsewhere", config_dir) is None
 
 
 async def test_fork_copies_a_moved_transcript_beside_it(tmp_path: Path) -> None:
     config_dir = tmp_path / "cfg"
     moved = transcript_path("/elsewhere", TID, str(config_dir))
     _append(moved, _assistant("one"))
-    session = _session(str(tmp_path))
 
-    assert ClaudeTtyPlugin()._copy_transcript(
-        session, TID, NEW_TID, str(config_dir), None
-    )
+    assert await _copied(str(tmp_path), config_dir)
 
     assert (moved.parent / f"{NEW_TID}.jsonl").read_text() == moved.read_text()
+
+
+async def test_fork_copy_leaves_out_a_record_still_being_written(
+    tmp_path: Path,
+) -> None:
+    config_dir = tmp_path / "cfg"
+    source = transcript_path(str(tmp_path), TID, str(config_dir))
+    _append(source, _assistant("one"))
+    written = source.read_bytes()
+    with source.open("ab") as handle:
+        handle.write(b'{"type":"assistant","uu')
+
+    assert await _copied(str(tmp_path), config_dir)
+
+    assert (source.parent / f"{NEW_TID}.jsonl").read_bytes() == written
+
+
+async def test_a_cancelled_fork_removes_the_copy_it_began(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config_dir = tmp_path / "cfg"
+    source = transcript_path(str(tmp_path), TID, str(config_dir))
+    _append(source, _assistant("one"))
+    began, release = threading.Event(), threading.Event()
+    copy_as = forking.TranscriptFile.copy_as
+
+    def slow(
+        self: forking.TranscriptFile, thread_id: str, cut: forking.ClaudeCut
+    ) -> forking.TranscriptFile:
+        began.set()
+        release.wait(5)
+        return copy_as(self, thread_id, cut)
+
+    monkeypatch.setattr(forking.TranscriptFile, "copy_as", slow)
+    copying = asyncio.create_task(_copied(str(tmp_path), config_dir))
+    await asyncio.to_thread(began.wait, 5)
+    copying.cancel()
+    release.set()
+
+    with pytest.raises(asyncio.CancelledError):
+        await copying
+    assert not (source.parent / f"{NEW_TID}.jsonl").exists()
 
 
 async def test_fork_with_no_folder_left_is_refused(
@@ -639,7 +688,7 @@ async def test_fork_with_no_folder_left_is_refused(
     plugin = ClaudeTtyPlugin()
     _stub(plugin, monkeypatch)
     materialize = AsyncMock()
-    monkeypatch.setattr(plugin, "_materialize_forked_transcript", materialize)
+    monkeypatch.setattr(forking, "copy_for_fork", materialize)
 
     with pytest.raises(HTTPException, match="working folder does not exist") as raised:
         await plugin.fork_session(
@@ -665,9 +714,7 @@ async def test_fork_of_a_removed_folder_records_where_it_launched(
     runtime.storage.create_session = created.append
     plugin = ClaudeTtyPlugin()
     start_tailer = _stub(plugin, monkeypatch)
-    monkeypatch.setattr(
-        plugin, "_materialize_forked_transcript", AsyncMock(return_value=False)
-    )
+    monkeypatch.setattr(forking, "copy_for_fork", AsyncMock(return_value=None))
 
     await plugin.fork_session(
         runtime,

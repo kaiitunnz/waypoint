@@ -6,7 +6,7 @@ import json
 import logging
 import threading
 import time
-from collections.abc import Awaitable, Callable, Coroutine
+from collections.abc import Awaitable, Callable, Coroutine, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -14,11 +14,17 @@ from typing import Any
 from uuid import uuid4
 
 from openai_codex.client import CodexClient, CodexConfig, _resolve_codex_bin
-from openai_codex.errors import InvalidRequestError, TransportClosedError
+from openai_codex.errors import (
+    InvalidRequestError,
+    MethodNotFoundError,
+    TransportClosedError,
+)
 from openai_codex.generated.v2_all import (
     ModelListResponse,
     SkillsListResponse,
+    ThreadInjectItemsResponse,
     ThreadShellCommandResponse,
+    ThreadTurnsListResponse,
 )
 
 from waypoint.asyncio_tasks import cancel_and_wait
@@ -88,6 +94,34 @@ _STREAM_END_WAIT_SECONDS = 5.0
 _RESTART_DELAY_SECONDS = 1.0
 # What the app server answers a steer into a turn that has ended.
 _NO_ACTIVE_TURN = "no active turn to steer"
+
+
+def _newest_turn_id(client: CodexClient, thread_id: str) -> str | None:
+    """The id of the thread's last turn. Blocking."""
+    try:
+        turns: list[Any] = client.request(
+            "thread/turns/list",
+            {"threadId": thread_id, "limit": 1, "sortDirection": "desc"},
+            response_model=ThreadTurnsListResponse,
+        ).data
+    except (InvalidRequestError, MethodNotFoundError):
+        # A CLI without the paginated reads hydrates the whole thread.
+        turns = client.thread_read(thread_id, True).thread.turns[-1:]
+    return turns[0].id if turns else None
+
+
+def _inject_items(
+    client: CodexClient, thread_id: str, items: list[dict[str, Any]]
+) -> None:
+    """Give the thread ``items`` as its history. Blocking."""
+    params: dict[str, Any] = {"threadId": thread_id, "items": items}
+    client.request(
+        "thread/inject_items", params, response_model=ThreadInjectItemsResponse
+    )
+
+
+class CodexItemsRefusedError(RuntimeError):
+    """The app server did not take the items a new thread was to start with."""
 
 
 class CodexCompactingError(RuntimeError):
@@ -367,6 +401,22 @@ class CodexAppServerAdapter:
         state.model = model or getattr(resumed, "model", None)
         self._start_notification_pump(state)
 
+    async def inject_items(
+        self, session_id: str, items: Sequence[dict[str, Any]]
+    ) -> None:
+        """Give the session's new thread ``items`` as its history, discarding the
+        session if they are not taken."""
+        state = self._require_session(session_id)
+        try:
+            await self._call_client(
+                state, _inject_items, state.client, state.thread_id, list(items)
+            )
+        except BaseException as exc:
+            await self.discard_session(session_id)
+            if isinstance(exc, Exception):
+                raise CodexItemsRefusedError(str(exc)) from exc
+            raise
+
     async def fork_session(
         self,
         session_id: str,
@@ -378,6 +428,7 @@ class CodexAppServerAdapter:
         custom_args: list[str] | None = None,
         config_overrides: list[str] | None = None,
         launch_env: dict[str, str] | None = None,
+        last_turn_id: str | None = None,
     ) -> str:
         effective_factory = _apply_codex_args(
             client_factory_override,
@@ -390,6 +441,8 @@ class CodexAppServerAdapter:
             fork_params["model"] = model
         if effort:
             fork_params["config"] = {"model_reasoning_effort": effort}
+        if last_turn_id:
+            fork_params["lastTurnId"] = last_turn_id
         state, forked = await self._start_server(
             session_id,
             cwd,
@@ -400,8 +453,29 @@ class CodexAppServerAdapter:
         )
         state.thread_id = forked.thread.id
         state.model = model or getattr(forked, "model", None)
+        if last_turn_id:
+            await self._require_cut(state, last_turn_id)
         self._start_notification_pump(state)
         return state.thread_id
+
+    async def _require_cut(self, state: CodexSessionState, last_turn_id: str) -> None:
+        """Fail, and discard the fork, unless it ends at ``last_turn_id``: an app
+        server that does not know the parameter forks the whole thread."""
+        newest = await self._open_thread(
+            state, _newest_turn_id, state.client, state.thread_id
+        )
+        if newest != last_turn_id:
+            await self.discard_session(state.session_id)
+            raise RuntimeError("Codex forked more of the conversation than was asked")
+
+    async def discard_session(self, session_id: str) -> None:
+        """Archive the session's thread and end the session."""
+        if (state := self._sessions.get(session_id)) is not None:
+            with suppress(Exception):
+                await self._call_client(
+                    state, state.client.thread_archive, state.thread_id
+                )
+        await self.terminate_session(session_id)
 
     async def register_rate_limit_probe(
         self,

@@ -54,6 +54,8 @@ import {
   UsageDashboardResponse,
   UsageLimitSource,
   UsageProviderOption,
+  ForkPoints,
+  ForkOptions,
 } from "./types";
 import { parseDiffPreviewPayload, type EventDiffPreview } from "./events";
 import { syncServerClock } from "./serverClock";
@@ -447,10 +449,24 @@ export async function disconnectLaunchTarget(
   await ensureOk(response, "failed to disconnect launch target");
 }
 
+const NO_FORK_OPTIONS: ForkOptions = { messages: null, compaction: null, summary: null };
+
+export async function getForkOptions(host: string, token: string, sessionId: string): Promise<ForkOptions> {
+  const response = await fetch(`${host}/api/sessions/${sessionId}/fork-options`, {
+    headers: { Authorization: `Bearer ${token}` },
+    cache: "no-store",
+  });
+  // A server without the route forks only the whole conversation, and takes any point for that.
+  if (response.status === 404 && (await readErrorDetail(response.clone())) === "Not Found") return { ...NO_FORK_OPTIONS, whole_only: true };
+  await ensureOk(response, "failed to read where a fork can start and end");
+  return (await response.json()) as ForkOptions;
+}
+
 export async function forkSession(
   host: string,
   token: string,
   sessionId: string,
+  points?: ForkPoints,
 ): Promise<SessionRecord> {
   const response = await fetch(`${host}/api/sessions/${sessionId}/fork`, {
     method: "POST",
@@ -458,6 +474,7 @@ export async function forkSession(
       Authorization: `Bearer ${token}`,
       "Content-Type": "application/json",
     },
+    body: points ? JSON.stringify(points) : undefined,
   });
   await ensureOk(response, "failed to fork session");
   const body = await response.json();

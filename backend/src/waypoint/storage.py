@@ -19,7 +19,10 @@ from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from waypoint.context_watch.store import ContextWatchStore
 from waypoint.events import (
+    FORK_COMPACTED_AT_KEY,
+    FORK_KEPT_THROUGH_KEY,
     ITEM_EVENT_KINDS,
+    SEQUENCE_REFERENCE_KEYS,
     WHOLE_ITEM_KEY,
     merge_item_rows,
     metadata_item_id,
@@ -762,6 +765,8 @@ class Storage:
         self._ensure_column("sessions", "tags", "TEXT NOT NULL DEFAULT '{}'")
         self._ensure_column("sessions", "preset_id", "TEXT")
         self._ensure_column("sessions", "preset_name", "TEXT")
+        # A message before this sequence is in no turn of the agent's conversation.
+        self._ensure_column("sessions", "conversation_from_sequence", "INTEGER")
         self._ensure_column("sessions", "account_profile_id", "TEXT")
         self._ensure_column("sessions", "account_profile_label", "TEXT")
         self._ensure_column("sessions", "verified_account_key", "TEXT")
@@ -2546,33 +2551,150 @@ class Storage:
         return event.model_copy(update={"id": int(last_id)})
 
     @_synchronized
-    def clone_events(self, source_session_id: str, target_session_id: str) -> int:
-        """Bulk-copy all events from source to target, reassigning session_id.
+    def reserve_sequences(
+        self, session_id: str, source_session_id: str, room: int
+    ) -> int:
+        """Keep the session's own events clear of the sequences a copy of the
+        source's takes, which run up to ``room`` past the source's last. Returns
+        that last one, where the copy is to stop."""
+        last = self.next_sequence(source_session_id) - 1
+        with self.connection:
+            self.connection.execute(
+                "UPDATE sessions SET sequence_floor = "
+                "MAX(COALESCE(sequence_floor, 0), ?) WHERE id = ?",
+                (last + room, session_id),
+            )
+        return last
 
-        Returns the number of rows inserted.
+    @_synchronized
+    def clone_events(
+        self,
+        source_session_id: str,
+        target_session_id: str,
+        sequences: Collection[int] | None = None,
+        preamble: Sequence[EventRecord] = (),
+        through: int | None = None,
+    ) -> int:
+        """Copy the source's events to the target, all of them or those at
+        ``sequences``, none past ``through``, with ``preamble`` numbered before the
+        first, in one
+        transaction. Where events are copied, so is the place among them where the
+        source's conversation starts. Returns the number of rows the target holds.
         """
-        self.connection.execute(
-            """
-            INSERT INTO events (session_id, ts, kind, text, metadata, sequence)
-            SELECT ?, ts, kind, text, metadata, sequence
-            FROM events
-            WHERE session_id = ?
-            ORDER BY sequence ASC, id ASC
-            """,
-            (target_session_id, source_session_id),
-        )
-        self.connection.execute(
-            """
-            UPDATE sessions
-            SET sequence_floor = (SELECT sequence_floor FROM sessions WHERE id = ?)
-            WHERE id = ?
-            """,
-            (source_session_id, target_session_id),
-        )
-        self.connection.commit()
+        where = "session_id = ?"
+        params: list[Any] = [source_session_id]
+        if sequences is not None:
+            where += " AND sequence IN (SELECT value FROM json_each(?))"
+            params.append(json.dumps(sorted(sequences)))
+        if through is not None:
+            where += " AND sequence <= ?"
+            params.append(through)
+        first = self.connection.execute(
+            f"SELECT MIN(sequence) FROM events WHERE {where}", params
+        ).fetchone()[0]
+        # Room below the first copy for the preamble.
+        shift = 0 if first is None else max(0, len(preamble) + 1 - first)
+        with self.connection:
+            self.connection.execute(
+                f"""
+                INSERT INTO events
+                    (session_id, ts, kind, text, metadata, sequence)
+                SELECT ?, ts, kind, text, metadata, sequence + ?
+                FROM events
+                WHERE {where}
+                ORDER BY sequence ASC, id ASC
+                """,
+                [target_session_id, shift, *params],
+            )
+            start = 1 if first is None else first + shift - len(preamble)
+            for offset, event in enumerate(preamble):
+                self._insert_event(
+                    event.model_copy(
+                        update={
+                            "session_id": target_session_id,
+                            "sequence": start + offset,
+                        }
+                    )
+                )
+            # The notes name the source's sequences, as the copied events do.
+            if shift:
+                for key in SEQUENCE_REFERENCE_KEYS:
+                    path = f"$.{key}"
+                    self.connection.execute(
+                        "UPDATE events SET metadata = "
+                        "json_set(metadata, ?, json_extract(metadata, ?) + ?) "
+                        "WHERE session_id = ? AND json_type(metadata, ?) = 'integer'",
+                        (path, path, shift, target_session_id, path),
+                    )
+            self.connection.execute(
+                """
+                UPDATE sessions
+                SET sequence_floor = MAX(
+                    COALESCE(sequence_floor, 0),
+                    COALESCE(
+                        (SELECT sequence_floor + ? FROM sessions WHERE id = ?), 0
+                    )
+                )
+                WHERE id = ?
+                """,
+                (shift, source_session_id, target_session_id),
+            )
+            if first is not None:
+                self.connection.execute(
+                    """
+                    UPDATE sessions
+                    SET conversation_from_sequence = (
+                        SELECT conversation_from_sequence + ? FROM sessions
+                        WHERE id = ?
+                    )
+                    WHERE id = ?
+                    """,
+                    (shift, source_session_id, target_session_id),
+                )
         return self.connection.execute(
             "SELECT COUNT(*) FROM events WHERE session_id = ?", (target_session_id,)
         ).fetchone()[0]
+
+    @_synchronized
+    def conversation_from(self, session_id: str) -> int | None:
+        """The sequence before which no message is in a turn of the agent's
+        conversation, or ``None`` where all are."""
+        row = self.connection.execute(
+            "SELECT conversation_from_sequence FROM sessions WHERE id = ?",
+            (session_id,),
+        ).fetchone()
+        return None if row is None else row[0]
+
+    @_synchronized
+    def set_conversation_from(self, session_id: str, sequence: int) -> None:
+        with self.connection:
+            self.connection.execute(
+                "UPDATE sessions SET conversation_from_sequence = ? WHERE id = ?",
+                (sequence, session_id),
+            )
+
+    @_synchronized
+    def rename_item_ids(
+        self, session_id: str, rename: Callable[[str], str | None]
+    ) -> None:
+        """Give each of the session's events the item id ``rename`` returns for
+        its own, where it returns one."""
+        updates: list[tuple[str, int]] = []
+        rows = self.connection.execute(
+            "SELECT id, metadata FROM events WHERE session_id = ?", (session_id,)
+        ).fetchall()
+        for row in rows:
+            metadata = json.loads(row["metadata"])
+            if not isinstance(item_id := metadata.get("item_id"), str):
+                continue
+            if (new := rename(item_id)) is None:
+                continue
+            metadata["item_id"] = new
+            updates.append((json.dumps(metadata), row["id"]))
+        with self.connection:
+            self.connection.executemany(
+                "UPDATE events SET metadata = ? WHERE id = ?", updates
+            )
 
     @_synchronized
     def seed_events(
@@ -2681,6 +2803,49 @@ class Storage:
         query += " ORDER BY sequence ASC, id ASC"
         rows = self.connection.execute(query, params).fetchall()
         return [self._event_from_row(row) for row in rows]
+
+    @_synchronized
+    def kept_through(self, session_id: str) -> int | None:
+        """The sequence up to which a session whose page starts at a compaction
+        cannot be forked, or ``None`` for any other."""
+        row = self.connection.execute(
+            "SELECT MAX(json_extract(metadata, ?)) FROM events "
+            "WHERE session_id = ? AND kind = ?",
+            (f"$.{FORK_KEPT_THROUGH_KEY}", session_id, EventKind.SYSTEM_NOTE),
+        ).fetchone()
+        return row[0]
+
+    @_synchronized
+    def compaction_trace(self, session_id: str, note: str) -> list[EventRecord]:
+        """What ``fork_points.noted_compaction`` reads of a session: the last
+        compaction's note, or the origin note of a fork that started from one, and
+        the first message or work of the agent after it."""
+        found = self.connection.execute(
+            "SELECT * FROM events WHERE session_id = ? AND kind = ? AND "
+            "(substr(text, 1, ?) = ? OR json_extract(metadata, ?) IS NOT NULL) "
+            "ORDER BY sequence DESC, id DESC LIMIT 1",
+            (
+                session_id,
+                EventKind.SYSTEM_NOTE,
+                len(note),
+                note,
+                f"$.{FORK_COMPACTED_AT_KEY}",
+            ),
+        ).fetchone()
+        if found is None:
+            return []
+        following = self.connection.execute(
+            "SELECT * FROM events WHERE session_id = ? AND sequence > ? AND "
+            "kind IN (?, ?, ?) ORDER BY sequence ASC, id ASC LIMIT 1",
+            (
+                session_id,
+                found["sequence"],
+                EventKind.USER_INPUT,
+                EventKind.AGENT_OUTPUT,
+                EventKind.TOOL_CALL,
+            ),
+        ).fetchone()
+        return [self._event_from_row(row) for row in (found, following) if row]
 
     @_synchronized
     def list_events_by_message_count(

@@ -10,6 +10,7 @@ const options = (overrides: Partial<InspectorActionOptions> = {}): InspectorActi
   view: "chat",
   dormant: false,
   hasFiles: true,
+  canFork: false,
   ...overrides,
 });
 
@@ -19,7 +20,7 @@ const ids = (overrides?: Partial<InspectorActionOptions>) => tiles(overrides).ma
 
 describe("the end of an ordinary session", () => {
   it("terminates a live or errored one and deletes a stopped one", () => {
-    const end = (status: "running" | "error" | "exited") => sessionMenuActions({ status, pinned_at: null }).tail.map((action) => action.id);
+    const end = (status: "running" | "error" | "exited") => sessionMenuActions({ status, pinned_at: null }, false).tail.map((action) => action.id);
     expect(end("running")).toEqual(["terminate"]);
     expect(end("error")).toEqual(["terminate"]);
     expect(end("exited")).toEqual(["delete"]);
@@ -35,6 +36,11 @@ describe("inspectorActions on the sheet", () => {
     expect(tiles()[1]).toEqual({ id: "new", label: "New session" });
     expect(ids({ view: "terminal", hasPane: false, hasFiles: false })[1]).toBe("new");
     expect(ids({ session: exited, dormant: true })[1]).toBe("new");
+  });
+
+  it("offers Fork after New session where the session can fork", () => {
+    expect(ids()).not.toContain("fork");
+    expect(tiles({ canFork: true })[2]).toEqual({ id: "fork", label: "Fork" });
   });
 
   it("offers Chat in the terminal view and no switch for a terminal-only or pane-less transport", () => {
@@ -136,20 +142,26 @@ describe("the assistant's actions", () => {
   });
 
   it("orders its menu: Settings, then the screen's own, then Clear context and Terminate", () => {
-    const menu = sessionMenuActions(running, revivable);
+    const menu = sessionMenuActions(running, false, revivable);
     expect(names(menu.lead)).toEqual(["settings"]);
     expect(names(menu.tail)).toEqual(["clear", "terminate"]);
-    expect(names(sessionMenuActions(exited, revivable).tail)).toEqual(["clear"]);
+    expect(names(sessionMenuActions(exited, false, revivable).tail)).toEqual(["clear"]);
   });
 });
 
 describe("sessionMenuActions for a session", () => {
   it("keeps pin, rename and settings, and ends in Terminate or Delete", () => {
-    const live = sessionMenuActions({ status: "idle", pinned_at: null });
+    const live = sessionMenuActions({ status: "idle", pinned_at: null }, false);
     expect(live.lead.map((action) => action.id)).toEqual(["pin", "rename", "settings"]);
     expect(live.tail.map((action) => action.id)).toEqual(["terminate"]);
-    expect(sessionMenuActions({ status: "exited", pinned_at: "2026-12-01T00:00:00Z" }).lead[0].id).toBe("unpin");
-    expect(sessionMenuActions(exited).tail.map((action) => action.id)).toEqual(["delete"]);
+    expect(sessionMenuActions({ status: "exited", pinned_at: "2026-12-01T00:00:00Z" }, false).lead[0].id).toBe("unpin");
+    expect(sessionMenuActions(exited, false).tail.map((action) => action.id)).toEqual(["delete"]);
+  });
+
+  it("offers Fork… after Settings where the session can fork, and never for the assistant", () => {
+    const lead = (assistant?: { supportsReattach: boolean }) => sessionMenuActions(exited, true, assistant).lead.map((action) => action.id);
+    expect(lead()).toEqual(["pin", "rename", "settings", "fork"]);
+    expect(lead({ supportsReattach: true })).toEqual(["settings"]);
   });
 });
 

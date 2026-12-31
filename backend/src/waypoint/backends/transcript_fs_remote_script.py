@@ -24,15 +24,16 @@ Output schema (always one line, ``SENTINEL`` immediately followed by JSON,
     {"copies": [{"id": str, "mtime": float,     # find_copy_successors
                  "boundary": int | null}, ...]}
     {"offset": int | null}                      # copy_boundary
+    {"compaction": str | null} | {"error": str} # last_compaction
     {"size": int, "device": int, "inode": int,  # read_range
      "mtime_ns": int, "data_b64": str} | {"missing": true} | {"error": str}
     {"files": [[str, int, int], ...], "now": float}  # list_folder: name, size,
       | {"missing": true} | {"error": str}           # mtime_ns
 
-and mutating ops (mkdir, chmod, rmdir, symlink, copy_file, remove_files,
-replace_tree, remove_tree):
+and mutating ops (mkdir, chmod, rmdir, symlink, copy_file, copy_prefix,
+copy_range, remove, remove_files, replace_tree, remove_tree):
 
-    {"ok": true} | {"error": str}
+    {"ok": true} | {"error": str, "format": bool}
 """
 
 # Deferred annotation evaluation lets this file carry modern-syntax type hints
@@ -630,6 +631,249 @@ def op_read_range(path, offset, limit):
     )
 
 
+def _whole_lines(path):
+    """The length of ``path`` up to and including its last newline."""
+    with open(path, "rb") as handle:
+        end = handle.seek(0, os.SEEK_END)
+        while end:
+            start = max(0, end - 64 * 1024)
+            handle.seek(start)
+            newline = handle.read(end - start).rfind(b"\n")
+            if newline >= 0:
+                return start + newline + 1
+            end = start
+    return 0
+
+
+def _write_whole(dst, chunks):
+    """Write ``chunks`` to ``dst``, readable by its owner only, whole or not at
+    all."""
+    partial = dst + ".partial"
+    fd = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(fd, "wb") as target:
+            target.writelines(chunks)
+        os.replace(partial, dst)
+    except BaseException:
+        if os.path.exists(partial):
+            os.remove(partial)
+        raise
+
+
+def _first_bytes(path, length):
+    """The first ``length`` bytes of ``path``, in chunks."""
+    with open(path, "rb") as source:
+        remaining = length
+        while remaining:
+            chunk = source.read(min(remaining, 1024 * 1024))
+            if not chunk:
+                raise OSError("the file is shorter than " + str(length))
+            yield chunk
+            remaining -= len(chunk)
+
+
+def copy_prefix(src, dst, length):
+    """Write the first ``length`` bytes of ``src`` (-1: all its whole lines) to
+    ``dst``."""
+    if length < 0:
+        length = _whole_lines(src)
+    _write_whole(dst, _first_bytes(src, length))
+
+
+# The records of a Claude transcript that ``parentUuid`` chains together.
+CHAIN_TYPES = ("user", "assistant", "system", "attachment")
+_THINKING = ("thinking", "redacted_thinking")
+
+
+class TranscriptFormatError(ValueError):
+    """A transcript that is not in the format this file knows."""
+
+
+def copy_range(src, dst, start, end):
+    """Write the conversation the Claude transcript at ``src`` holds from byte
+    ``start`` to byte ``end`` (-1: its last whole line) to ``dst``, as a
+    conversation of its own.
+
+    The first record starts the chain, a record whose parent is left out hangs
+    from the one before it, and thinking is dropped: the API ties a thinking
+    block to what came before it."""
+    with open(src, "rb") as source:
+        source.seek(start)
+        data = source.read() if end < 0 else source.read(end - start)
+    lines = data[: data.rfind(b"\n") + 1].splitlines(keepends=True)
+    _write_whole(dst, _rechained(lines))
+
+
+def _rechained(lines):
+    """``lines`` with their chain closed over what is not among them."""
+    out = []
+    # A dropped record's id, and what hung it.
+    gone: dict[str, str | None] = {}
+    kept: set[str] = set()
+    last = None
+    for line in lines:
+        try:
+            record = json.loads(line)
+        except ValueError:
+            raise TranscriptFormatError("a record is not JSON") from None
+        if not isinstance(record, dict) or record.get("type") not in CHAIN_TYPES:
+            out.append(line)
+            continue
+        if "uuid" not in record:
+            out.append(line)
+            continue
+        uuid, parent = record["uuid"], record.get("parentUuid")
+        if (
+            not isinstance(uuid, str)
+            or "parentUuid" not in record
+            or not (parent is None or isinstance(parent, str))
+        ):
+            raise TranscriptFormatError("a record is not chained as expected")
+        if not kept and record["type"] != "user":
+            raise TranscriptFormatError("the copy does not start at a message")
+        hung = parent
+        while hung in gone:
+            hung = gone[hung]
+        if hung not in kept:
+            hung = last
+        changed = hung != parent
+        if record["type"] == "assistant":
+            message = record.get("message")
+            content = message.get("content") if isinstance(message, dict) else None
+            if not isinstance(message, dict) or not isinstance(content, list):
+                raise TranscriptFormatError("a reply is not a list of blocks")
+            said = [
+                block
+                for block in content
+                if not isinstance(block, dict) or block.get("type") not in _THINKING
+            ]
+            if not said:
+                gone[uuid] = hung
+                continue
+            if len(said) != len(content):
+                record["message"] = dict(message, content=said)
+                changed = True
+        record["parentUuid"] = hung
+        kept.add(uuid)
+        if not record.get("isSidechain"):
+            last = uuid
+        if changed:
+            text = json.dumps(record, ensure_ascii=False, separators=(",", ":"))
+            line = text.encode() + b"\n"
+        out.append(line)
+    if not kept:
+        raise TranscriptFormatError("the copy holds no message")
+    return out
+
+
+def _compaction_in(line):
+    """The timestamp of a main conversation's compaction record, else None."""
+    if b"compact_boundary" not in line:
+        return None
+    try:
+        record = json.loads(line)
+    except ValueError:
+        return None
+    if (
+        not isinstance(record, dict)
+        or record.get("type") != "system"
+        or record.get("subtype") != "compact_boundary"
+        or record.get("isSidechain")
+    ):
+        return None
+    return str(record.get("timestamp") or "")
+
+
+def _lines_from_end(path, chunk_bytes, limit=None):
+    """The lines of the file at ``path``, the last first, reading back from its
+    end, or from ``limit`` bytes into it, a chunk at a time."""
+    with open(path, "rb") as fh:
+        end = fh.seek(0, os.SEEK_END)
+        if limit is not None:
+            end = min(end, limit)
+        # The start of the line the chunk after this one began in the middle of.
+        rest = b""
+        while end > 0:
+            start = max(0, end - chunk_bytes)
+            fh.seek(start)
+            lines = (fh.read(end - start) + rest).split(b"\n")
+            rest = lines.pop(0) if start > 0 else b""
+            yield from reversed(lines)
+            end = start
+
+
+def last_compaction(path, chunk_bytes=4 * 1024 * 1024):
+    """The timestamp of the last compaction of the transcript at ``path``, else
+    None, reading back from its end only as far as that compaction."""
+    for line in _lines_from_end(path, chunk_bytes):
+        stamp = _compaction_in(line)
+        if stamp is not None:
+            return stamp
+    return None
+
+
+def last_compacted(path, chunk_bytes=4 * 1024 * 1024, limit=None):
+    """What the last ``compacted`` record of the Codex rollout at ``path`` holds,
+    else None, reading back from its end, or from ``limit`` bytes into it, only as
+    far as that record."""
+    for line in _lines_from_end(path, chunk_bytes, limit):
+        if b'"compacted"' not in line:
+            continue
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(record, dict) or record.get("type") != "compacted":
+            continue
+        payload = record.get("payload")
+        return payload if isinstance(payload, dict) else None
+    return None
+
+
+def op_copy_prefix(src, dst, length):
+    try:
+        copy_prefix(_u(src), _u(dst), int(length))
+    except (OSError, ValueError) as exc:
+        emit({"error": str(exc)})
+        return
+    emit({"ok": True})
+
+
+def op_copy_range(src, dst, start, end):
+    try:
+        copy_range(_u(src), _u(dst), int(start), int(end))
+    except (OSError, ValueError) as exc:
+        emit({"error": str(exc), "format": isinstance(exc, TranscriptFormatError)})
+        return
+    emit({"ok": True})
+
+
+def op_remove(path):
+    try:
+        os.remove(_u(path))
+    except FileNotFoundError:
+        pass
+    except OSError as exc:
+        emit({"error": str(exc)})
+        return
+    emit({"ok": True})
+
+
+def op_last_compaction(path):
+    try:
+        emit({"compaction": last_compaction(_u(path))})
+    except OSError as exc:
+        emit({"error": str(exc)})
+
+
+def op_last_compacted(path, limit=None):
+    try:
+        end = None if limit is None else int(limit)
+        emit({"payload": last_compacted(_u(path), limit=end)})
+    except OSError as exc:
+        emit({"error": str(exc)})
+
+
 def op_expanduser(path):
     # Resolve ``~`` against the remote home so the caller's policy logic
     # (relative_to, symlink-target comparison) works with absolute paths that
@@ -658,6 +902,11 @@ OPS: dict[str, Callable[..., None]] = {
     "find_clear_successors": op_find_clear_successors,
     "find_copy_successors": op_find_copy_successors,
     "copy_boundary": op_copy_boundary,
+    "copy_prefix": op_copy_prefix,
+    "copy_range": op_copy_range,
+    "remove": op_remove,
+    "last_compaction": op_last_compaction,
+    "last_compacted": op_last_compacted,
     "expanduser": op_expanduser,
 }
 

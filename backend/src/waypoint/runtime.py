@@ -28,7 +28,7 @@ from contextlib import (
     nullcontext,
     suppress,
 )
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
@@ -37,7 +37,7 @@ from typing import IO, Any, TextIO, cast
 
 from fastapi import HTTPException, status
 
-from waypoint import session_search
+from waypoint import fork_notes, session_search
 from waypoint.assistant_assets import ensure_assistant_assets
 from waypoint.assistant_boot import AssistantBoot
 from waypoint.asyncio_tasks import cancel_and_wait
@@ -60,6 +60,8 @@ from waypoint.backends.base import (
     ConfigDirValidating,
     ContextUsageRebasing,
     DefaultConfigDirProviding,
+    ForkPlan,
+    ForkPoints,
     FreshThreadRestarting,
     InPlaceSwitchBack,
     RestoreLanes,
@@ -71,11 +73,10 @@ from waypoint.backends.base import (
 from waypoint.backends.capabilities import BackendCapabilities
 from waypoint.backends.completions import static_slash_completions
 from waypoint.backends.events import (
-    USER_SHELL_REFUSED_KEY,
     USER_SHELL_SENDER_KEY,
     USER_SHELL_SENDER_TITLE_KEY,
     USER_SHELL_SENT_KEY,
-    USER_SHELL_UNSEEN_KEY,
+    mark_important,
     posted_files_event,
 )
 from waypoint.backends.plugin_config import AccountProfileConfig
@@ -100,8 +101,17 @@ from waypoint.backends.transcripts import (
 )
 from waypoint.builtin_completions import waypoint_builtin_completions
 from waypoint.cli_token import cli_environment
+from waypoint.context_watch.capabilities import resolve_compaction
 from waypoint.context_watch.service import ContextWatchService
 from waypoint.credentials import Credentials
+from waypoint.events import (
+    FORK_ORIGIN_METHOD,
+    NOT_DELIVERED_KEY,
+    USER_SHELL_REFUSED_KEY,
+    USER_SHELL_UNSEEN_KEY,
+)
+from waypoint.fork_points import refused
+from waypoint.fork_summaries import ForkSummaries
 from waypoint.git_meta import resolve_git_meta
 from waypoint.held import HeldQueue, UnsentMessageKeptError
 from waypoint.item_streams import ItemStreams
@@ -139,6 +149,12 @@ from waypoint.schemas import (
     EventKind,
     EventRecord,
     EventsPageResponse,
+    ForkEnd,
+    ForkFromNothing,
+    ForkFromSummary,
+    ForkOptions,
+    ForkStart,
+    ForkSummaryOption,
     HeldMessageOrigin,
     InboxAttachmentBlockInput,
     InboxAttachmentRef,
@@ -162,6 +178,7 @@ from waypoint.schemas import (
     SessionCreateRequest,
     SessionDeriveRequest,
     SessionEnvelope,
+    SessionForkRequest,
     SessionHistoryPage,
     SessionInputRequest,
     SessionPlanApprovalRequest,
@@ -325,6 +342,23 @@ def require_existing_local_dir(cwd: str) -> str:
 
 
 _NON_REPLY_ITEM_KINDS = frozenset({"reasoning", "progress"})
+
+
+def _attachment_ids(events: list[EventRecord]) -> set[str]:
+    return {
+        entry["id"]
+        for event in events
+        if isinstance(listed := event.metadata.get("attachments"), list)
+        for entry in listed
+        if isinstance(entry, dict) and isinstance(entry.get("id"), str)
+    }
+
+
+def _write_structured_log(path: str, events: list[EventRecord]) -> None:
+    with Path(path).open("a", encoding="utf-8") as handle:
+        handle.writelines(
+            json.dumps(event.model_dump(mode="json")) + "\n" for event in events
+        )
 
 
 def _assemble_agent_reply(events: list[EventRecord]) -> str:
@@ -677,6 +711,11 @@ class SessionRuntime:
         self.managers = ManagerRegistry(storage)
         self.scheduler = Scheduler(self)
         self.held = HeldQueue(self)
+        self.fork_summaries = ForkSummaries(self)
+        # Forks being made, which outlive the requests for them.
+        self._forks: set[asyncio.Task[SessionRecord]] = set()
+        # The titles of forks whose sessions are not yet made.
+        self._fork_titles: set[str] = set()
         self.questions = PendingQuestionTracker(self)
         self.asks = PendingAskFeed(self)
         self.session_presence = SessionPresenceRegistry()
@@ -892,6 +931,10 @@ class SessionRuntime:
         # Context watches stop before anything on the way down writes statuses
         # or stops a queue they send through.
         await self.context_watch.stop()
+        for fork in self._forks:
+            fork.cancel()
+        await asyncio.gather(*self._forks, return_exceptions=True)
+        await self.fork_summaries.stop()
         # Whatever delivers messages stops first: a cancelled restore hands its
         # session a deliverable status that nothing has restored.
         await self.held.stop()
@@ -2956,6 +2999,23 @@ class SessionRuntime:
         await self.broadcast_session_list()
         return new_session
 
+    async def fork_options(self, session_id: str) -> ForkOptions:
+        """What a fork of the session can keep besides everything and nothing."""
+        session = self.require_drivable(session_id)
+        plugin = self.registry.plugin_for(session)
+        if not plugin.capabilities.supports_fork or not isinstance(plugin, ForkPoints):
+            return ForkOptions()
+        options = await plugin.fork_options(self, session)
+        if options.messages is not None:
+            kept = await asyncio.to_thread(self.storage.kept_through, session_id)
+            if kept is not None:
+                options.messages.from_sequence = max(
+                    options.messages.from_sequence, kept + 1
+                )
+        if (compaction := resolve_compaction(self, session)) is not None:
+            options.summary = ForkSummaryOption(focus=compaction.takes_focus)
+        return options
+
     async def fork_session(
         self, session_id: str, overrides: SessionDeriveRequest | None = None
     ) -> SessionRecord:
@@ -2966,46 +3026,191 @@ class SessionRuntime:
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Backend {session.backend} does not support forking",
             )
+        start, end = None, None
+        if isinstance(overrides, SessionForkRequest):
+            start, end = overrides.start, overrides.end
         overrides = overrides or SessionDeriveRequest()
         self._require_spawner(overrides.spawner_session_id)
         usage_selection = self._validate_inherited_usage_selection(session, "fork")
+        # Before anything is made, so a point that cannot be honoured leaves nothing.
+        plan, summary_command = await self._plan_fork(session, plugin, start, end)
+        # On its own task, so that a cancelled request cannot stop a fork, or the
+        # removal of a failed one, half way.
+        fork = asyncio.create_task(
+            self._make_empty_fork(session, overrides)
+            if plan is not None and plan.kind == "nothing"
+            else self._make_fork(
+                session, plugin, overrides, usage_selection, plan, summary_command
+            )
+        )
+        self._forks.add(fork)
+        fork.add_done_callback(self._forks.discard)
+        return await asyncio.shield(fork)
 
+    async def _make_fork(
+        self,
+        session: SessionRecord,
+        plugin: BackendPlugin,
+        overrides: SessionDeriveRequest,
+        usage_selection: UsageSelection,
+        plan: ForkPlan | None,
+        summary_command: str | None,
+    ) -> SessionRecord:
         new_session_id = self._generate_session_id(session.backend)
         session_dir = self._session_dir(new_session_id)
         raw_log = session_dir / "raw.log"
         structured_log = session_dir / "events.jsonl"
 
-        # Seed the forked session's log files from the parent.
-        for src, dst in [
-            (Path(session.raw_log_path), raw_log),
-            (Path(session.structured_log_path), structured_log),
-        ]:
-            if src.exists():
-                shutil.copy2(src, dst)
+        # Seed the forked session's log files from the parent. A fork of part of
+        # it writes its own from the events it keeps.
+        if plan is None:
+            for src, dst in [
+                (Path(session.raw_log_path), raw_log),
+                (Path(session.structured_log_path), structured_log),
+            ]:
+                if src.exists():
+                    shutil.copy2(src, dst)
 
         base_title = session.title or session.id
-        if overrides.title is not None:
-            new_title = overrides.title
-        elif match := re.match(r"^(.+) \(fork #(\d+)\)$", base_title):
-            new_title = f"{match.group(1)} (fork #{int(match.group(2)) + 1})"
-        else:
-            new_title = f"{base_title} (fork #1)"
+        new_title = self._claim_fork_title(session, overrides)
 
-        new_session = await plugin.fork_session(
-            self,
-            session,
-            new_session_id,
-            new_title,
-            raw_log,
-            structured_log,
-        )
-        new_session = self._stamp_owner(new_session, overrides)
-        new_session = self._carry_verified_account(session, new_session)
-        new_session = await self._apply_usage_selection(new_session, usage_selection)
+        try:
+            new_session = await plugin.fork_session(
+                self,
+                session,
+                new_session_id,
+                new_title,
+                raw_log,
+                structured_log,
+                plan,
+            )
+            new_session = self._stamp_owner(new_session, overrides)
+            new_session = self._carry_verified_account(session, new_session)
+            new_session = await self._apply_usage_selection(
+                new_session, usage_selection
+            )
+        except BaseException:
+            await self._discard_fork(new_session_id)
+            raise
+        finally:
+            self._fork_titles.discard(new_title)
+        if summary_command is not None:
+            assert plan is not None
+            await self.fork_summaries.begin(
+                new_session_id,
+                base_title,
+                summary_command,
+                fork_notes.end_words(plan),
+            )
+            new_session = self.get_session(new_session_id)
         new_session = self._launched_read(new_session)
         self._warm_command_completions(new_session)
         await self.broadcast_session_list()
         return new_session
+
+    async def _make_empty_fork(
+        self, source: SessionRecord, overrides: SessionDeriveRequest
+    ) -> SessionRecord:
+        """A fork that takes none of the conversation: a new session with the
+        source's launch settings."""
+        title = self._claim_fork_title(source, overrides)
+        try:
+            created = await self.clone_session_launch(
+                source.id, overrides.model_copy(update={"title": title})
+            )
+        finally:
+            self._fork_titles.discard(title)
+        try:
+            await self._record_system_event(
+                created.id,
+                fork_notes.forked_from(source),
+                metadata=mark_important({"method": FORK_ORIGIN_METHOD}),
+            )
+        except BaseException:
+            await self._discard_fork(created.id)
+            raise
+        return self._launched_read(self.get_session(created.id))
+
+    def _claim_fork_title(
+        self, source: SessionRecord, overrides: SessionDeriveRequest
+    ) -> str:
+        """The new fork's title, held until its session is made so that no other
+        fork takes its number."""
+        taken = [s.title for s in self.storage.list_sessions() if s.title]
+        title = fork_notes.fork_title(source, overrides, [*taken, *self._fork_titles])
+        self._fork_titles.add(title)
+        return title
+
+    async def _plan_fork(
+        self,
+        session: SessionRecord,
+        plugin: BackendPlugin,
+        start: ForkStart | None,
+        end: ForkEnd | None,
+    ) -> tuple[ForkPlan | None, str | None]:
+        """What the fork keeps, and the compaction command that makes its summary."""
+        if isinstance(start, ForkFromNothing):
+            return ForkPlan(kind="nothing"), None
+        if isinstance(start, ForkFromSummary):
+            compaction = resolve_compaction(self, session)
+            if compaction is None or not isinstance(plugin, ForkPoints):
+                raise refused("this session cannot summarize itself")
+            focus = start.focus.strip() if compaction.takes_focus else ""
+            command = f"{compaction.command} {focus}".strip()
+            if end is None:
+                return ForkPlan(kind="summary"), command
+            plan = await plugin.plan_fork(self, session, None, end)
+            if plan.kind == "nothing":
+                raise refused("there is nothing before that point to summarize")
+            summarized = replace(
+                plan, kind="summary", sequences=frozenset(), ends_early=True
+            )
+            return summarized, command
+        if start is None and end is None:
+            return None, None
+        if not isinstance(plugin, ForkPoints):
+            raise refused("this session cannot fork part of its conversation")
+        plan = await plugin.plan_fork(self, session, start, end)
+        return replace(plan, ends_early=end is not None), None
+
+    async def record_fork_note(
+        self,
+        session_id: str,
+        source: SessionRecord,
+        default: str,
+        plan: ForkPlan | None,
+    ) -> None:
+        """Note where a new fork came from, and settle it idle. A fork of part of
+        a conversation says which part; one that does not keep its beginning says
+        so above what it kept (``clone_transcript``)."""
+        if plan is None:
+            await self._record_system_event(
+                session_id, default, status=SessionStatus.IDLE
+            )
+        elif plan.kind == "through":
+            await self._record_system_event(
+                session_id,
+                fork_notes.origin_note(source, plan),
+                status=SessionStatus.IDLE,
+                metadata=mark_important({"method": FORK_ORIGIN_METHOD}),
+            )
+        else:
+            self.storage.update_session(session_id, status=SessionStatus.IDLE)
+            self._publish_session_state(session_id)
+
+    async def _discard_fork(self, session_id: str) -> None:
+        """Remove what a fork that failed left behind."""
+        self._close_structured_log(session_id)
+        if self.storage.get_session(session_id) is not None:
+            try:
+                await self.delete(session_id, force=True)
+            except Exception:
+                log.warning(
+                    "cannot delete the failed fork %s", session_id, exc_info=True
+                )
+        await asyncio.to_thread(
+            shutil.rmtree, self.settings.sessions_dir / session_id, ignore_errors=True
+        )
 
     def _stamp_owner(
         self, session: SessionRecord, overrides: SessionDeriveRequest
@@ -3251,7 +3456,7 @@ class SessionRuntime:
             else SessionStatus.RUNNING
         )
         updated = self.storage.update_session(session.id, status=next_status)
-        await self._record_user_event(
+        sent = await self._record_user_event(
             session.id,
             request.text,
             submit=request.submit,
@@ -3274,13 +3479,16 @@ class SessionRuntime:
             if current is not None and current.status == next_status:
                 self.storage.restore_status(session)
             # The message recorded above did not, or may not have, reached the agent.
+            reason = None
             if isinstance(exc, InputBlockedError):
-                await self._record_system_event(
-                    session.id, "Message not delivered: a dialog opened first"
-                )
+                reason = "a dialog opened first"
             elif isinstance(exc, InputNotSubmittedError):
+                reason = exc.detail
+            if reason is not None:
                 await self._record_system_event(
-                    session.id, f"Message not delivered: {exc.detail}"
+                    session.id,
+                    f"Message not delivered: {reason}",
+                    metadata={NOT_DELIVERED_KEY: sent.sequence},
                 )
             raise
         return updated
@@ -4572,6 +4780,7 @@ class SessionRuntime:
         self.tool_pictures.forget(session_id)
         self.session_presence.drop_session(session_id)
         self.context_watch.forget(session_id)
+        self.fork_summaries.forget(session_id)
         # Drop this session's blackboard posts along with its record. The prune's
         # broadcast carries the deleting actor so the reaping session (a manager
         # reaping a child) is self-excluded from its own broad board wake.
@@ -5966,6 +6175,7 @@ class SessionRuntime:
         self._derive_telemetry_from_event(event)
         self.questions.note_event(event)
         self.asks.note_event(event)
+        self.fork_summaries.observe(event)
         self._follow_presence(event.session_id, event.ts)
         self._publish_session_state(event.session_id)
         # Backend-neutral idle wake: the just-persisted event's canonical status
@@ -6758,16 +6968,50 @@ class SessionRuntime:
         return text, waited
 
     async def clone_transcript(
-        self, source_session_id: str, target_session_id: str
+        self,
+        source_session_id: str,
+        target_session_id: str,
+        plan: ForkPlan | None = None,
     ) -> None:
-        """Give a fork its source's events and attachments. A fork whose files
-        cannot all be copied still has its transcript."""
+        """Give a fork its source's events and attachments, or those ``plan``
+        keeps. A fork whose files cannot all be copied still has its transcript."""
+        preamble: list[EventRecord] = []
+        if plan is not None:
+            preamble = fork_notes.preamble(self.get_session(source_session_id), plan)
+        # Before the copy leaves the loop, where the fork's agent may already be
+        # saying things.
+        last = self.storage.reserve_sequences(
+            target_session_id, source_session_id, len(preamble) + 1
+        )
         # The rows first: a file is saved before the event naming it is stored, so
-        # the copy that follows misses none of theirs.
-        self.storage.clone_events(source_session_id, target_session_id)
+        # the copy that follows misses none of theirs. Off the loop, as a long
+        # conversation is thousands of rows.
+        await asyncio.to_thread(
+            self.storage.clone_events,
+            source_session_id,
+            target_session_id,
+            None if plan is None else plan.sequences,
+            preamble,
+            last,
+        )
+        only: set[str] | None = None
+        if plan is not None:
+            events = await asyncio.to_thread(
+                self.storage.list_events, target_session_id
+            )
+            if self.settings.write_structured_log:
+                await asyncio.to_thread(
+                    _write_structured_log,
+                    self.get_session(target_session_id).structured_log_path,
+                    events,
+                )
+            only = _attachment_ids(events)
         try:
             await asyncio.to_thread(
-                self.attachments.copy_session, source_session_id, target_session_id
+                self.attachments.copy_session,
+                source_session_id,
+                target_session_id,
+                only,
             )
         except Exception:
             log.warning(

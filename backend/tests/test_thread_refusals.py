@@ -45,29 +45,35 @@ def test_several_blockers_are_named_and_offer_no_session() -> None:
 
 
 @pytest.mark.parametrize(
-    ("with_session", "archived", "way_out"),
+    ("with_session", "archived", "said"),
     [
-        (False, "", "Delete them first."),
-        (False, "c", "Delete them first. Delete an archived one with Codex."),
+        (False, "", "a, b, c. Delete them first."),
+        (
+            False,
+            "c",
+            "a, b, an archived thread. Delete them first. "
+            "Delete an archived one with Codex.",
+        ),
         (
             True,
             "c",
-            "Delete them and their threads first. Delete an archived one with Codex.",
+            "“Checkout”, b, an archived thread. Delete them and their threads first. "
+            "Delete an archived one with Codex.",
         ),
     ],
     ids=["no session", "one archived", "one archived and a session"],
 )
 def test_the_way_out_suits_the_blockers(
-    with_session: bool, archived: str, way_out: str
+    with_session: bool, archived: str, said: str
 ) -> None:
     continuing = [ContinuingThread(key, key in archived) for key in "abc"]
     using: dict[str | None, SessionRecord] = (
-        {"a": _session("a")} if with_session else {}
+        {"a": _session("Checkout")} if with_session else {}
     )
 
     detail = continued(continuing, using, {}, "Codex").detail
 
-    assert detail.endswith(f". {way_out}")
+    assert detail == f"These still need it: {said}"
 
 
 def test_only_three_blockers_are_named() -> None:

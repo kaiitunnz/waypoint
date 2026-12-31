@@ -103,7 +103,7 @@ def _remote_command(thread_id: str) -> str:
 for d in {stores}; do
   [ -e "$d" ] || continue
   find -L "$d" -name '{_ROLLOUT_PREFIX}*{_COMPRESSED_SUFFIX}' \\
-    -exec echo "{_UNREADABLE} compressed" {{}} \\;
+    -exec echo "{_UNREADABLE}" {{}} "is compressed" \\;
   find -L "$d" ! -type d -name '{_ROLLOUT_PREFIX}*{_ROLLOUT_SUFFIX}' \\
     -exec awk -v id={thread_id} '{first_record}' {{}} + 2>&1 ||
     echo "{_UNREADABLE}"

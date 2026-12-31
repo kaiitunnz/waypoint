@@ -170,6 +170,8 @@ async def test_remote_rollout_that_cannot_be_read_is_reported(
         await remote_continuations(_host(tmp_path, tmp_path / "home"), thread_id)
 
     assert "Box cannot read a thread file" in str(excinfo.value)
+    if name == "compressed":
+        assert str(excinfo.value).endswith(".zst is compressed")
     assert path.name in str(excinfo.value)
 
 

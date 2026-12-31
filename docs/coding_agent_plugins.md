@@ -920,9 +920,9 @@ reads is refused, with an error that says a newer agent may have changed it.
   compaction that ended its turn. A start at a later turn imports the session's
   export (`/api/experimental/session`) from there, under new ids and without
   reasoning parts, and reads it back before it is kept. Its copies have new
-  message ids, which the copied events take. OpenCode tells the model a `!`
-  command's result with the next message, so a fork cut before that leaves the
-  command off its page.
+  message ids, which the copied events take. OpenCode passes a `!` command's
+  result to the model with its next request, so a fork cut before that leaves
+  the command off its page.
 
 A new summary is offered where the transport implements `ForkPoints`, the agent
 implements `ContextCompaction` and the transport's `compaction` is set, with a

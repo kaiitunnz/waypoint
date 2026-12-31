@@ -423,7 +423,8 @@ either. A `ThreadCheckError`, raised when not every record can be read, refuses
 the delete too. A refusal answers 409 with `detail`, a sentence that clients
 show as it is, and `session_id`, the one session in the way, else `null`. The
 sentence names a thread by its session's title, else by the title
-`list_threads` gives it, else by its id. `ContinuedTranscripts`
+`list_threads` gives it, else by its id; an archived thread with no session is
+not named. `ContinuedTranscripts`
 (`earlier_transcripts`) names the files a thread's history continues: an
 account-profile switch requires them in the target, and `copy_thread_on_switch`
 copies them. Codex implements both.

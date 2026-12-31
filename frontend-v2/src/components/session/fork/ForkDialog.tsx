@@ -5,7 +5,6 @@ import { useRouter } from "next/navigation";
 
 import { forkSession } from "@waypoint/web-core/api";
 import { useForkDialog } from "@waypoint/web-core/hooks/useForkDialog";
-import { ComposerHandoff } from "@waypoint/web-core/session/composerHandoff";
 import {
   FORK_END_NOW_LABEL,
   FORK_START_LABELS,
@@ -30,7 +29,7 @@ import { usePointerUI } from "@/lib/layout";
 import { useShellData } from "@/lib/shell-data";
 import { useFailureToast } from "@/lib/useFailureToast";
 
-import { handToFork } from "./forkHandoff";
+import { forkForFocus } from "./forkHandoff";
 import { ForkPicker, type PickerRow } from "./ForkPicker";
 import styles from "./ForkDialog.module.css";
 
@@ -102,11 +101,10 @@ export function ForkDialog({ session, onClose }: { session: SessionRecord; onClo
     if (!ready) return;
     setBusy(true);
     try {
-      const handoff = new ComposerHandoff();
-      const made = await handoff.duringReplacement(session.id, pointer, () => forkSession(host, token, session.id, forkPoints(from, end, options, focus)));
+      const { made, handOver } = await forkForFocus(session.id, pointer, () => forkSession(host, token, session.id, forkPoints(from, end, options, focus)));
       // A closed dialog leaves the person where they went.
       if (!open.current) return;
-      handToFork(made.id, handoff);
+      handOver();
       onClose();
       router.push(`/session/${made.id}`);
     } catch (error) {

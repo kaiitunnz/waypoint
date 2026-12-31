@@ -1,4 +1,5 @@
-// What a message box leaves for the one that takes its place when the screen behind it is replaced.
+// What a message box leaves for the one that takes its place when the screen behind it is replaced,
+// or for a fork's.
 
 export interface Caret {
   start: number;
@@ -35,7 +36,7 @@ export class ComposerHandoff {
     return this.held && this.now() - this.held.at <= HELD_MS ? this.held : null;
   }
 
-  // Runs the person's own clear or switch of `sessionId`, after which the box takes the focus. Touch is left
+  // Runs the person's own clear, switch or fork of `sessionId`, after which the new box takes the focus. Touch is left
   // alone: a focus there raises the keyboard. A failed call drops only the expectation it set.
   async duringReplacement<Answer>(sessionId: string | undefined, pointer: boolean, call: () => Promise<Answer>): Promise<Answer> {
     const mine = pointer && sessionId !== undefined && this.replacing !== sessionId;

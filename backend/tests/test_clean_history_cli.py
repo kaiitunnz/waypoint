@@ -1,5 +1,7 @@
 """The ``waypoint maintenance clean-history`` command."""
 
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -73,6 +75,27 @@ def test_a_dry_run_says_what_it_would_free_and_the_next_step(tmp_path: Path) -> 
     assert "Dry run: nothing was changed. Run with --yes to clean." in result.output
     assert "`waypoint maintenance vacuum`" in result.output
     assert "GB free" in result.output
+
+
+def _has_index(tmp_path: Path, name: str) -> bool:
+    with closing(sqlite3.connect(_database(tmp_path))) as connection:
+        query = "SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ?"
+        return connection.execute(query, (name,)).fetchone() is not None
+
+
+def test_a_dry_run_migrates_nothing(tmp_path: Path) -> None:
+    _history(tmp_path)
+    with closing(sqlite3.connect(_database(tmp_path))) as connection:
+        connection.execute("DROP INDEX idx_events_tool_name")
+        connection.commit()
+
+    result = _run(tmp_path)
+
+    assert result.exit_code == 0, result.output
+    assert not _has_index(tmp_path, "idx_events_tool_name")
+    # Opening the database to write it would have.
+    Storage(_database(tmp_path)).close()
+    assert _has_index(tmp_path, "idx_events_tool_name")
 
 
 def test_apply_cleans_and_a_second_run_finds_nothing(tmp_path: Path) -> None:

@@ -1,5 +1,6 @@
-"""``waypoint maintenance clean-history`` frees space and changes nothing a client
-is served, but for the notes it removes."""
+"""``waypoint maintenance clean-history`` frees space. A client is served what it was,
+but for the notes it removes and the last note of each of their turns, which takes
+the form the agent stores."""
 
 import asyncio
 import base64
@@ -11,17 +12,29 @@ from typing import Any
 
 import pytest
 
-from history_data import BROKEN, PHOTO, SHOT, diff_note, diff_of, old_history, turn_note
-from item_stream_harness import seed_session
+from history_data import (
+    BROKEN,
+    ICON,
+    PHOTO,
+    SHOT,
+    claude_result,
+    diff_note,
+    diff_of,
+    message,
+    old_history,
+    turn_note,
+)
+from item_stream_harness import append_event, seed_session
 from picture_files import b64
+from waypoint import attachments as attachment_store
 from waypoint import history_cleanup
-from waypoint.attachments import AttachmentStore
+from waypoint.attachments import AttachmentStore, picture_id
 from waypoint.backends.registry import get_registry
 from waypoint.history_cleanup import CleanupReport, clean_history
-from waypoint.schemas import SessionStatus
+from waypoint.schemas import EventKind, SessionStatus
 from waypoint.served_events import ServedEvents
 from waypoint.settings import Settings
-from waypoint.storage import Storage, stored_size
+from waypoint.storage import RowChange, Storage, stored_size
 from waypoint.tool_pictures import ToolPictures
 
 LIMIT = 1_000_000
@@ -230,18 +243,129 @@ def test_only_an_ended_turn_loses_its_notes(tmp_path: Path) -> None:
 
 
 def test_a_removed_sequence_is_not_used_again(tmp_path: Path) -> None:
+    storage = Storage(tmp_path / "waypoint.db")
+    seed_session(storage, "ended", SessionStatus.EXITED)
+    message(storage, "ended", "one")
+    message(storage, "ended", "two")
+    highest = storage.next_sequence("ended")
+    last = storage.list_events("ended")[-1]
+    assert last.id is not None
+
+    applied, left = storage.apply_row_changes(
+        "ended", [RowChange(last.id, last.sequence, None, None)], seconds=1
+    )
+
+    assert (len(applied), left) == (1, [])
+    assert storage.next_sequence("ended") == highest
+
+
+def test_a_diff_of_two_files_goes_where_its_preview_holds_both(tmp_path: Path) -> None:
     data = tmp_path / "data"
     data.mkdir()
     storage = Storage(data / "waypoint.db")
     seed_session(storage, "ended", SessionStatus.EXITED)
-    diff_note(storage, "ended", "turn-1", diff_of("a.py"))
-    diff_note(storage, "ended", "turn-1", diff_of("a.py", 2))
+    diff_note(storage, "ended", "turn-1", diff_of("a.py") + diff_of("b.py", 3))
     turn_note(storage, "ended", "turn-1", "turn/completed")
-    highest = storage.next_sequence("ended")
 
-    _clean(storage, data)
+    report = _clean(storage, data)
 
-    assert storage.next_sequence("ended") == highest
+    note, _ = storage.list_events("ended")
+    assert "diff" not in note.metadata["payload"]
+    assert len(note.metadata["diff_preview"]["files"]) == 2
+    assert report.total.notes.kept_whole == 0
+
+
+def test_a_running_turn_keeps_its_pictures(tmp_path: Path) -> None:
+    data = tmp_path / "data"
+    data.mkdir()
+    storage = Storage(data / "waypoint.db")
+    seed_session(storage, "live", SessionStatus.RUNNING, backend="claude_code")
+    claude_result(storage, "live", "done", [b64(SHOT)])
+    append_event(
+        storage, "live", EventKind.SYSTEM_NOTE, "Turn completed", {"status": "idle"}
+    )
+    claude_result(storage, "live", "going", [b64(ICON)])
+
+    report = _clean(storage, data)
+
+    rows = {
+        event.metadata.get("tool_use_id"): json.dumps(event.metadata) + event.text
+        for event in storage.list_events("live")
+    }
+    assert b64(SHOT) not in rows["done"]
+    assert b64(ICON) in rows["going"]
+    pictures = report.total.pictures
+    assert (pictures.events, pictures.running) == (1, 1)
+
+
+@pytest.mark.parametrize("write", ["save_picture", "secure_picture"])
+def test_a_picture_that_cannot_be_written_stays_in_its_row(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, write: str
+) -> None:
+    data = tmp_path / "data"
+    storage = _build(data)
+    rows = _rows(storage)
+
+    def refuse(*_args: Any, **_kwargs: Any) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(AttachmentStore, write, refuse)
+    report = _clean(storage, data, session_ids={"claude"})
+
+    assert _rows(storage) == rows
+    assert report.total.pictures.events == 0
+    assert report.total.pictures.unwritable > 0
+
+
+def test_a_picture_reaches_the_disk_before_its_row_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data = tmp_path / "data"
+    storage = _build(data)
+    _, attachments = _tools(storage, data)
+    synced: set[Path] = set()
+    checked = 0
+    sync, apply_row_changes = attachment_store._sync, Storage.apply_row_changes
+
+    def record(path: Path) -> None:
+        sync(path)
+        synced.add(path)
+
+    def check_then_apply(self: Storage, *args: Any, **kwargs: Any) -> Any:
+        nonlocal checked
+        for encoded in (b64(SHOT), b64(ICON)):
+            saved = attachments.resolve("claude", picture_id(encoded))
+            assert saved is not None and saved[1] in synced
+        checked += 1
+        return apply_row_changes(self, *args, **kwargs)
+
+    monkeypatch.setattr(attachment_store, "_sync", record)
+    monkeypatch.setattr(Storage, "apply_row_changes", check_then_apply)
+    _clean(storage, data, session_ids={"claude"})
+
+    assert checked == 1
+
+
+@pytest.mark.parametrize("page_rows, seconds", [(1, None), (None, 0.0)])
+def test_small_reads_and_short_transactions_end_the_same(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    page_rows: int | None,
+    seconds: float | None,
+) -> None:
+    data, whole = tmp_path / "data", tmp_path / "whole"
+    _build(data).close()
+    shutil.copytree(data, whole)
+    expected = _clean(Storage(whole / "waypoint.db"), whole)
+    if page_rows is not None:
+        monkeypatch.setattr(history_cleanup, "_PAGE_ROWS", page_rows)
+    storage = Storage(data / "waypoint.db")
+
+    report = _clean(storage, data, **({} if seconds is None else {"seconds": seconds}))
+
+    assert _rows(storage) == _rows(Storage(whole / "waypoint.db"))
+    assert _files(data) == _files(whole)
+    assert report.total == expected.total
 
 
 def test_a_dry_run_changes_nothing_and_says_what_a_run_frees(tmp_path: Path) -> None:

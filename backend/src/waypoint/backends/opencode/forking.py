@@ -58,6 +58,8 @@ class OpenCodeTurns:
     # The id of each turn's first message.
     openers: tuple[str, ...]
     compaction: OpenCodeCompaction | None
+    # The first turn holding a message, a command or a compaction.
+    first_said: int
 
     def cut_after(self, turn: int) -> OpenCodeCut:
         return OpenCodeCut(self.opener_after(turn))
@@ -71,7 +73,7 @@ class OpenCodeTurns:
 
     def begins_at(self, turn: int) -> bool:
         """Whether nothing was said before ``turn``."""
-        return all(not t.prompts and not t.compaction for t in self.turns[:turn])
+        return turn <= self.first_said
 
 
 def read_turns(messages: Sequence[Any]) -> OpenCodeTurns:
@@ -83,6 +85,7 @@ def read_turns(messages: Sequence[Any]) -> OpenCodeTurns:
     seen: list[tuple[str, set[str], str | None]] = []
     replies: set[str] = set()
     compaction: tuple[int, dict[str, Any]] | None = None
+    first_said: int | None = None
     for message in messages:
         if not isinstance(message, dict) or not isinstance(
             message_id := message.get("id"), str
@@ -106,6 +109,8 @@ def read_turns(messages: Sequence[Any]) -> OpenCodeTurns:
             prompts[-1].append(prompt)
         if kind == "compaction":
             compaction = (len(openers) - 1, message)
+        if first_said is None and kind in {"user", "shell", "assistant", "compaction"}:
+            first_said = len(openers) - 1
         seen.append((message_id, ids, prompt))
         if kind == "assistant":
             replies.add(message_id)
@@ -114,7 +119,10 @@ def read_turns(messages: Sequence[Any]) -> OpenCodeTurns:
         for found, said, (is_compaction, at) in zip(keys, prompts, marks, strict=True)
     )
     return OpenCodeTurns(
-        turns, tuple(openers), _compaction(compaction, turns, openers, seen, replies)
+        turns,
+        tuple(openers),
+        _compaction(compaction, turns, openers, seen, replies),
+        len(turns) if first_said is None else first_said,
     )
 
 

@@ -76,6 +76,18 @@ def test_a_cut_stops_before_the_next_turns_first_message() -> None:
     assert read.cut_after(2) == forking.OpenCodeCut(None)
 
 
+def test_a_picture_with_no_words_was_still_said() -> None:
+    read = forking.read_turns(
+        [
+            {"id": "m1", "type": "user", "text": "", "files": [{"mime": "image/png"}]},
+            _reply("m2", "p1"),
+            _user("m3", "second"),
+        ]
+    )
+
+    assert not read.begins_at(1)
+
+
 def test_a_compaction_is_a_turn_that_names_what_it_kept() -> None:
     read = forking.read_turns(
         [*_CONVERSATION, _compaction("m6", "m4"), _user("m7", "after")]

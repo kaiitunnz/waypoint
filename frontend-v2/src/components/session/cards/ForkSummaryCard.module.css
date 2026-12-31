@@ -18,3 +18,9 @@
   font-size: var(--f-meta);
   color: var(--text);
 }
+
+.foot {
+  margin: 8px 0 0;
+  font-size: var(--f-meta);
+  color: var(--muted);
+}

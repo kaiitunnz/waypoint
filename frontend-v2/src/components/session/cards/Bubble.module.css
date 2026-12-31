@@ -121,8 +121,13 @@
 }
 
 .fork:focus-visible,
-.fork[aria-expanded="true"] {
+.fork[aria-expanded="true"],
+.fork.forking {
   opacity: 1;
+}
+
+.fork.forking {
+  align-self: center;
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -134,7 +139,7 @@
 
 /* A touch client swipes; the button stays for a screen reader and a keyboard. */
 @media not all and (hover: hover) and (pointer: fine) {
-  .fork:not(:focus-visible) {
+  .fork:not(:focus-visible, .forking) {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -142,7 +147,7 @@
     clip-path: inset(50%);
   }
 
-  .bub.forks :global(.rsv) {
+  .bub.forks:not(.busy) :global(.rsv) {
     width: 62px;
   }
 }

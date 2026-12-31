@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useMemo, useRef, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
 
 import type { BackendCatalog } from "@waypoint/web-core/backends";
 import { useForkOptions } from "@waypoint/web-core/hooks/useForkOptions";
@@ -18,6 +18,8 @@ export interface MessageFork {
   forkable: ForkableMessages;
   // Those of the human's a fork can start with.
   startable: ForkableMessages;
+  // The message whose fork is on its way, during which no other is taken.
+  pending: number | null;
   // A fork that starts with the message's turn.
   from: (sequence: number) => void;
   upTo: (sequence: number) => void;
@@ -43,15 +45,18 @@ export function MessageForkProvider({ session, catalog, events, children }: Mess
   const options = useForkOptions(host, token, session, canFork(session, catalog));
   const forkable = useMemo(() => forkableMessages(events, options), [events, options]);
   const startable = useMemo(() => new Set(forkStartMessages(options, null, events).map((point) => point.sequence)), [events, options]);
-  // A menu has no busy state, so a second choice while one is on its way is dropped.
+  const [pending, setPending] = useState<number | null>(null);
+  // Set at once, so that two choices made together take one.
   const forking = useRef(false);
 
   const fork = useCallback(
-    async (points: ForkPoints | undefined, draft?: string) => {
+    async (sequence: number, points: ForkPoints | undefined, draft?: string) => {
       if (forking.current) return;
       forking.current = true;
+      setPending(sequence);
       await forkSession(points, { draft });
       forking.current = false;
+      setPending(null);
     },
     [forkSession],
   );
@@ -63,12 +68,13 @@ export function MessageForkProvider({ session, catalog, events, children }: Mess
         ? {
             forkable,
             startable,
-            from: (sequence) => void fork(forkPointsAt("from", sequence, options, events)),
-            upTo: (sequence) => void fork(forkPointsAt("through", sequence, options, events)),
-            edit: (sequence, text) => void fork(forkPointsAt("before", sequence, options, events), text),
+            pending,
+            from: (sequence) => void fork(sequence, forkPointsAt("from", sequence, options, events)),
+            upTo: (sequence) => void fork(sequence, forkPointsAt("through", sequence, options, events)),
+            edit: (sequence, text) => void fork(sequence, forkPointsAt("before", sequence, options, events), text),
           }
         : null,
-    [offered, forkable, startable, fork, options, events],
+    [offered, forkable, startable, pending, fork, options, events],
   );
 
   return <Context.Provider value={value}>{children}</Context.Provider>;

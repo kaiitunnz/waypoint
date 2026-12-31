@@ -4,7 +4,7 @@ import { attachmentSpecsFor } from "@waypoint/web-core/attachments";
 import { parseTaskNotification, planTextForEvent } from "@waypoint/web-core/events";
 import { cardKindOf, pairCardKindOf } from "@waypoint/web-core/session/cardKind";
 import { modelChangeText } from "@waypoint/web-core/session/cardText";
-import { forkNoteKind } from "@waypoint/web-core/session/fork";
+import { forkNoteKind, summaryKeepsMore } from "@waypoint/web-core/session/fork";
 import { summarizeNotificationRun } from "@waypoint/web-core/session/taskNotificationView";
 import {
   itemKey,
@@ -109,7 +109,7 @@ function Single({
       return <ChangesNote event={event} defaultOpen={full} />;
     case "rule": {
       const fork = forkNoteKind(event);
-      if (fork === "summary") return <ForkSummaryCard text={event.text} />;
+      if (fork === "summary") return <ForkSummaryCard text={event.text} keepsMore={summaryKeepsMore(event)} />;
       if (fork) return <ForkNote text={event.text} failed={fork === "failed"} />;
       return <SystemRule text={event.text} ts={event.ts} repeat={repeat} />;
     }

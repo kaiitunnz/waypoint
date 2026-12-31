@@ -24,6 +24,7 @@ export function MessageMenu({ fork, sequence, text, own, open, onClose, triggerR
     onClose();
     run();
   };
+  const busy = fork.pending !== null;
   return (
     <Flyout
       open={open}
@@ -37,9 +38,19 @@ export function MessageMenu({ fork, sequence, text, own, open, onClose, triggerR
       flush
     >
       <Menu label="Message actions">
-        <MenuItem onSelect={() => choose(() => fork.upTo(sequence))}>Fork up to here</MenuItem>
-        {own && fork.startable.has(sequence) ? <MenuItem onSelect={() => choose(() => fork.from(sequence))}>Fork from here</MenuItem> : null}
-        {own ? <MenuItem onSelect={() => choose(() => fork.edit(sequence, text))}>Edit in a fork</MenuItem> : null}
+        <MenuItem disabled={busy} onSelect={() => choose(() => fork.upTo(sequence))}>
+          Fork up to here
+        </MenuItem>
+        {own && fork.startable.has(sequence) ? (
+          <MenuItem disabled={busy} onSelect={() => choose(() => fork.from(sequence))}>
+            Fork from here
+          </MenuItem>
+        ) : null}
+        {own ? (
+          <MenuItem disabled={busy} onSelect={() => choose(() => fork.edit(sequence, text))}>
+            Edit in a fork
+          </MenuItem>
+        ) : null}
       </Menu>
     </Flyout>
   );

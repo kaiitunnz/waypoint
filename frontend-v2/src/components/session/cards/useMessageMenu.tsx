@@ -6,6 +6,7 @@ import { useSwipeAction } from "@waypoint/web-core/hooks/useSwipeAction";
 import { mayStartSwipe, SWIPE_HOLD_MS } from "@waypoint/web-core/swipe";
 
 import { Icon } from "@/components/ui/Icon";
+import { StatusLamp } from "@/components/ui/StatusLamp";
 import { cx } from "@/lib/cx";
 import { usePointerUI } from "@/lib/layout";
 
@@ -55,6 +56,8 @@ export function useMessageMenu({ sequence, own, text = "", pending }: MessageMen
   const [asked, setAsked] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const forks = !pending && sequence !== undefined && fork !== null && fork.forkable.has(sequence);
+  // This message's fork is on its way: its button says so, on touch too.
+  const busy = forks && fork.pending === sequence;
   const openMenu = () => {
     setAsked(true);
     setMenu((open) => !open);
@@ -72,6 +75,7 @@ export function useMessageMenu({ sequence, own, text = "", pending }: MessageMen
 
   return {
     forks,
+    busy,
     // For what the swipe moves: the bubble, or the pictures with it.
     moving: swipes
       ? {
@@ -93,8 +97,17 @@ export function useMessageMenu({ sequence, own, text = "", pending }: MessageMen
         </span>
       ) : null,
     button: forks ? (
-      <button ref={trigger} type="button" className={styles.fork} aria-label="Fork" aria-haspopup="dialog" aria-expanded={menu} onClick={openMenu}>
-        <Icon name="branch" size={13} strokeWidth={1.9} />
+      <button
+        ref={trigger}
+        type="button"
+        className={cx(styles.fork, busy && styles.forking)}
+        aria-label={busy ? "Forking" : "Fork"}
+        aria-busy={busy || undefined}
+        aria-haspopup="dialog"
+        aria-expanded={menu}
+        onClick={openMenu}
+      >
+        {busy ? <StatusLamp state="working" size="sm" /> : <Icon name="branch" size={13} strokeWidth={1.9} />}
       </button>
     ) : null,
     menu: asked && forks ? <MessageMenu fork={fork} sequence={sequence} text={text} own={own} open={menu} onClose={() => setMenu(false)} triggerRef={trigger} /> : null,

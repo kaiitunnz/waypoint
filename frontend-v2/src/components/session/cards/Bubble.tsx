@@ -32,7 +32,7 @@ interface BubbleProps {
 // fits; otherwise on a row of their own. Its pictures stand outside the bubble, above the
 // human's and below an agent's; with nothing else to say, only the time goes with them.
 export function Bubble({ tone, first, text, ts, copy, attachments = [], pending, sequence, children }: BubbleProps) {
-  const { forks, moving, moves, reveal, button, menu } = useMessageMenu({ sequence, own: tone === "user", text, pending });
+  const { forks, busy, moving, moves, reveal, button, menu } = useMessageMenu({ sequence, own: tone === "user", text, pending });
   const { images, others } = splitImages(attachments);
   const spare = others.length > 0 || children !== undefined;
   const said = text?.trim() ? text : undefined;
@@ -40,7 +40,15 @@ export function Bubble({ tone, first, text, ts, copy, attachments = [], pending,
   const alone = images.length === 0;
   const bubble = (
     <div
-      className={cx(styles.bub, tone === "user" && styles.user, first && styles.first, forks && styles.forks, pending && alone && styles.pending, alone && moves)}
+      className={cx(
+        styles.bub,
+        tone === "user" && styles.user,
+        first && styles.first,
+        forks && styles.forks,
+        busy && styles.busy,
+        pending && alone && styles.pending,
+        alone && moves,
+      )}
       {...(alone ? moving : {})}
     >
       {text !== undefined ? <Markdown text={text} reserve={!spare} /> : null}

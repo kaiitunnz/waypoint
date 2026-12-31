@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, type KeyboardEvent, type RefObject } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 
 import { ActionChip } from "@/components/ui/ActionChip";
 import { Flyout } from "@/components/ui/Flyout";
@@ -51,6 +51,12 @@ function Choices<T>({ title, rows, group, selected, isSame, onPick, onOlder, loa
   const options = () => Array.from(list.current?.querySelectorAll<HTMLElement>('[role="option"]') ?? []);
   // The number of rows there were when older ones were asked for.
   const asked = useRef<number | null>(null);
+  const heading = useId();
+  // The list is one tab stop: the row last focused, else the chosen one.
+  const [focused, setFocused] = useState<number | null>(null);
+  const listed = [...rows, ...(group?.rows ?? [])];
+  const chosenAt = listed.findIndex((item) => isSame(item.value, selected));
+  const stop = focused !== null && focused < listed.length ? focused : Math.max(0, chosenAt);
 
   // The last page takes the chip away, and the focus it held with it: the first new row has it.
   useEffect(() => {
@@ -81,7 +87,15 @@ function Choices<T>({ title, rows, group, selected, isSame, onPick, onOlder, loa
     const chosen = isSame(value, selected);
     return (
       <li key={`${label}-${index}`} role="none">
-        <button type="button" role="option" aria-selected={chosen} className={cx(styles.option, chosen && styles.selected)} onClick={() => onPick(value)}>
+        <button
+          type="button"
+          role="option"
+          aria-selected={chosen}
+          tabIndex={index === stop ? 0 : -1}
+          className={cx(styles.option, chosen && styles.selected)}
+          onFocus={() => setFocused(index)}
+          onClick={() => onPick(value)}
+        >
           <span className={styles.text}>{label}</span>
           {ts ? <EventTime className={styles.time} ts={ts} /> : null}
           <span className={styles.check} aria-hidden="true">
@@ -97,11 +111,15 @@ function Choices<T>({ title, rows, group, selected, isSame, onPick, onOlder, loa
       <ul ref={list} className={styles.list} role="listbox" aria-label={title} onKeyDown={move}>
         {rows.map(row)}
         {group?.rows.length ? (
-          <li className={styles.heading} role="presentation">
-            {group.heading}
+          <li role="group" aria-labelledby={heading}>
+            <div id={heading} className={styles.heading}>
+              {group.heading}
+            </div>
+            <ul className={styles.group} role="none">
+              {group.rows.map((item, index) => row(item, rows.length + index))}
+            </ul>
           </li>
         ) : null}
-        {group?.rows.map((item, index) => row(item, rows.length + index))}
       </ul>
       {onOlder ? (
         <div className={styles.older}>

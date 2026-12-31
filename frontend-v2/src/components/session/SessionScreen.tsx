@@ -549,7 +549,18 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
         title={chrome.heading?.title}
       />
     ) : (
-      <IconButton label="Session details" size="sm" aria-haspopup="dialog" aria-expanded={sheetOpen} data-session-details="" onClick={() => setSheetOpen(true)}>
+      <IconButton
+        label="Session details"
+        size="sm"
+        aria-haspopup="dialog"
+        aria-expanded={sheetOpen}
+        data-session-details=""
+        onClick={(event) => {
+          // WebKit does not focus a clicked button, and the sheet's dialogs return the focus to what had it.
+          event.currentTarget.focus({ preventScroll: true });
+          setSheetOpen(true);
+        }}
+      >
         <Icon name="more" size={20} />
       </IconButton>
     )

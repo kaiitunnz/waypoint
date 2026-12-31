@@ -48,6 +48,9 @@ export function MenuButton({
     onOpenChange?.(next);
   };
   const trigger = useRef<HTMLButtonElement>(null);
+  // WebKit does not focus a clicked button, and the menu's item leaves with the menu. Focused here, the trigger is
+  // where whatever the menu opens returns the focus.
+  const focusTrigger = () => trigger.current?.focus({ preventScroll: true });
 
   return (
     <>
@@ -57,7 +60,10 @@ export function MenuButton({
         size={size}
         aria-haspopup="dialog"
         aria-expanded={open}
-        onClick={() => setOpen(!open)}
+        onClick={() => {
+          focusTrigger();
+          setOpen(!open);
+        }}
       >
         <Icon name="more" size={20} />
       </IconButton>
@@ -80,6 +86,7 @@ export function MenuButton({
               disabled={item.disabled}
               tone={item.tone}
               onSelect={() => {
+                focusTrigger();
                 setOpen(false);
                 onSelect(item.id);
               }}

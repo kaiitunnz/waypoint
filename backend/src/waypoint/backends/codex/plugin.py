@@ -227,6 +227,7 @@ class CodexPlugin(DefaultLaunchContract):
     compact_command = "/compact"
     compact_takes_focus = False
     compaction_note = "Context compacted"
+    superseded_note_name = "turn diff notes"
     self_compact_allow_rule: str | None = None
     # Driven over its native App Server adapter by default, or the generic
     # tmux pane wrapper as the managed-launch fallback.
@@ -1013,8 +1014,6 @@ class CodexPlugin(DefaultLaunchContract):
 
     def stream_mark(self, metadata: Mapping[str, Any]) -> StreamMark:
         return stream_mark(metadata)
-
-    superseded_note_name = "turn diff notes"
 
     def superseded_note_turn(self, metadata: Mapping[str, Any]) -> str | None:
         return turn_diff_turn(metadata)

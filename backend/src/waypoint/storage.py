@@ -195,8 +195,6 @@ class RowChange(NamedTuple):
     before: tuple[str, str] | None
     # The new text and metadata, or ``None`` to delete the row.
     after: tuple[str, str] | None
-    # Stored bytes of the row as it was read.
-    size: int
 
 
 class EventMark(NamedTuple):
@@ -3014,7 +3012,7 @@ class Storage:
         session_id: str,
         changes: Sequence[RowChange],
         *,
-        seconds: float | None,
+        seconds: float,
     ) -> tuple[list[RowChange], list[RowChange]]:
         """Rewrite or delete events of one session in one transaction, leaving a
         row that no longer holds what its change replaces. No change starts once
@@ -3032,7 +3030,7 @@ class Storage:
             started = monotonic()
             floor = 0
             for index, change in enumerate(changes):
-                if index and seconds is not None and monotonic() - started > seconds:
+                if index and monotonic() - started > seconds:
                     left = list(changes[index:])
                     break
                 if change.after is None:
@@ -3053,11 +3051,7 @@ class Storage:
                 if cursor.rowcount:
                     applied.append(change)
             if floor:
-                self.connection.execute(
-                    "UPDATE sessions SET sequence_floor = "
-                    "MAX(COALESCE(sequence_floor, 0), ?) WHERE id = ?",
-                    (floor, session_id),
-                )
+                self._raise_sequence_floor(session_id, floor)
         return applied, left
 
     @_synchronized
@@ -3284,10 +3278,14 @@ class Storage:
             "DELETE FROM events WHERE id = ?",
             [(event_id,) for event_id in merge.replaced_ids],
         )
+        self._raise_sequence_floor(session_id, merge.event.metadata[WHOLE_ITEM_KEY])
+
+    def _raise_sequence_floor(self, session_id: str, sequence: int) -> None:
+        """Keep ``next_sequence`` above ``sequence``, whose events may be gone."""
         self.connection.execute(
             "UPDATE sessions SET sequence_floor = MAX(COALESCE(sequence_floor, 0), ?) "
             "WHERE id = ?",
-            (merge.event.metadata[WHOLE_ITEM_KEY], session_id),
+            (sequence, session_id),
         )
 
     @_synchronized

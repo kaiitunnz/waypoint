@@ -11,7 +11,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
-from waypoint.attachments import AttachmentStore, append_attachments
+from waypoint.attachments import AttachmentStore, append_attachments, picture_id
 from waypoint.backends.base import ResultPictures
 from waypoint.backends.pictures import InlinePicture, PictureSplit
 from waypoint.backends.registry import BackendRegistry
@@ -129,15 +129,16 @@ class ToolPictures:
         """Save each picture, skipping one that is too large, is not base64 or
         cannot be written. Blocking."""
         return [
-            spec
+            kept[0]
             for picture in pictures
-            if isinstance(spec := self.keep(session_id, picture), AttachmentSpec)
+            if not isinstance(kept := self.keep(session_id, picture), PictureSkip)
         ]
 
     def keep(
         self, session_id: str, picture: InlinePicture
-    ) -> AttachmentSpec | PictureSkip:
-        """Save one picture, or say why it is not kept. Blocking."""
+    ) -> tuple[AttachmentSpec, bool] | PictureSkip:
+        """Save one picture, giving its spec and whether it was stored already, or
+        say why it is not kept. Blocking."""
         if self._too_large(picture):
             log.warning(
                 "a picture of %s exceeds %d bytes",
@@ -146,12 +147,17 @@ class ToolPictures:
             )
             return PictureSkip.TOO_LARGE
         try:
-            return self._attachments.save_picture(
+            if resolved := self._attachments.resolve(
+                session_id, picture_id(picture.encoded)
+            ):
+                return resolved[0], True
+            spec = self._attachments.save_picture(
                 session_id,
                 encoded=picture.encoded,
                 mime=picture.mime,
                 filename=picture.filename,
             )
+            return spec, False
         except ValueError as error:
             log.warning("cannot keep a picture of %s: %s", session_id, error)
             return PictureSkip.UNREADABLE
@@ -175,6 +181,8 @@ class ToolPictures:
             )
         except ValueError:
             return PictureSkip.UNREADABLE
+        except OSError:
+            return PictureSkip.UNWRITABLE
 
     def _too_large(self, picture: InlinePicture) -> bool:
         # Four characters of base64 hold three bytes.

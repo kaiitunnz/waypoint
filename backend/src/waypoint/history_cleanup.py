@@ -2,16 +2,18 @@
 
 Two kinds of stored event are larger than they need to be: a turn's note stored
 again at each change to it (``SupersededTurnNotes``), and a tool result that
-still holds its pictures as base64 (``ResultPictures``). Nothing a client is
-served changes, apart from the removed notes.
+still holds its pictures as base64 (``ResultPictures``). What a client is served
+stays the same, apart from the removed notes and the last note of each of their
+turns, which takes the form the agent stores.
 """
 
 import json
 import logging
 import time
+from collections import defaultdict
 from collections.abc import Callable, Collection
 from dataclasses import dataclass, field, fields
-from typing import Any, Self
+from typing import Any, Literal, NamedTuple, Self
 
 from waypoint.attachments import AttachmentStore, picture_id
 from waypoint.backends.base import ResultPictures, SupersededTurnNotes
@@ -20,9 +22,15 @@ from waypoint.backends.registry import BackendRegistry
 from waypoint.item_streams import (
     MERGE_BATCH_PAUSE_SECONDS,
     MERGE_LOCK_BUDGET,
+    TurnProgress,
     has_exited,
 )
-from waypoint.schemas import AttachmentSpec, SessionRecord, SessionStatus
+from waypoint.schemas import (
+    BETWEEN_TURNS,
+    AttachmentSpec,
+    SessionRecord,
+    SessionStatus,
+)
 from waypoint.storage import RowChange, Storage, StoredRow, stored_size
 from waypoint.tool_pictures import (
     PictureSkip,
@@ -40,19 +48,9 @@ _BATCH_ROWS = 500
 _PAGE_BYTES = 16 * 2**20
 _PAGE_ROWS = 2000
 
-# A session with one of these statuses may be in a turn, and one of these events
+# A session with any other status may be in a turn, and an event with one of these
 # ends it.
-_ACTIVE = frozenset(
-    {SessionStatus.STARTING, SessionStatus.RUNNING, SessionStatus.WAITING_INPUT}
-)
-_TURN_ENDS = frozenset(
-    {
-        SessionStatus.IDLE,
-        SessionStatus.INTERRUPTED,
-        SessionStatus.ERROR,
-        SessionStatus.EXITED,
-    }
-)
+_TURN_ENDS = BETWEEN_TURNS | {SessionStatus.ERROR, SessionStatus.EXITED}
 
 
 @dataclass
@@ -101,6 +99,17 @@ class PictureCounts(_Counts):
     # Events of a turn that may still run.
     running: int = 0
 
+    @property
+    def left(self) -> int:
+        """Events left as they are."""
+        return (
+            self.too_large
+            + self.unreadable
+            + self.unwritable
+            + self.unkept_calls
+            + self.running
+        )
+
 
 @dataclass
 class SessionCleanup:
@@ -116,25 +125,31 @@ class SessionCleanup:
 @dataclass
 class CleanupReport:
     total: SessionCleanup = field(default_factory=SessionCleanup)
-    # Sessions with something to clean or left alone.
+    # Sessions with notes, and with pictures, to take out.
     note_sessions: int = 0
     picture_sessions: int = 0
     # What the agents call their superseded notes.
     note_names: set[str] = field(default_factory=set)
 
+    @property
+    def changes(self) -> bool:
+        """Whether there is, or was, anything to take out."""
+        return bool(self.total.notes) or bool(self.total.pictures.events)
+
 
 @dataclass
 class _Pending:
     change: RowChange
-    # "removed" or "slimmed" for a note; "" for a result without its pictures.
-    note: str = ""
+    # Stored bytes of the row as it was read.
+    size: int
+    # What happens to a note; unset for a result that loses its pictures.
+    note: Literal["removed", "slimmed"] | None = None
     holds_more: bool = False
     # Pictures whose base64 the change drops.
     pictures: list[InlinePicture] = field(default_factory=list)
 
 
-@dataclass(frozen=True)
-class _NoteState:
+class _NoteState(NamedTuple):
     id: int
     sequence: int
     size: int
@@ -172,16 +187,15 @@ class _SessionCleaner:
         # Pictures saved for this session in this run, or that a dry run would.
         self._kept: set[str] = set()
         self._calls: list[int] = []
-        self._turns: dict[str, list[_NoteState]] = {}
-        self._ended_turns: set[str] = set()
-        self._last_turn_start = 0
+        self._turns: defaultdict[str, list[_NoteState]] = defaultdict(list)
+        self._progress = TurnProgress()
         # Rows after this sequence may be in a turn that still runs.
         self._open_after: int | None = None
         # Set once the session is deleted, which ends its cleaning.
         self._gone = False
 
     def run(self) -> None:
-        if self._reads_pictures and self._session.status in _ACTIVE:
+        if self._reads_pictures and self._session.status not in _TURN_ENDS:
             end = self._storage.last_turn_end_sequence(self._id, _TURN_ENDS)
             self._open_after = end or 0
         after: tuple[int, int] | None = None
@@ -221,16 +235,10 @@ class _SessionCleaner:
     def _read_note(
         self, notes: SupersededTurnNotes, row: StoredRow, metadata: dict[str, Any]
     ) -> None:
-        mark = notes.stream_mark(metadata)
-        if mark.ends_turn and mark.turn is not None:
-            self._ended_turns.add(mark.turn)
-        if mark.starts_turn:
-            self._last_turn_start = row.sequence
+        self._progress.note(row.sequence, notes.stream_mark(metadata))
         if (turn := notes.superseded_note_turn(metadata)) is not None:
             size = stored_size(row.text, row.metadata)
-            self._turns.setdefault(turn, []).append(
-                _NoteState(row.id, row.sequence, size)
-            )
+            self._turns[turn].append(_NoteState(row.id, row.sequence, size))
 
     def _clean_notes(self) -> None:
         """Delete all but the last note of each turn that is over, and store that
@@ -239,25 +247,18 @@ class _SessionCleaner:
             return
         ended = has_exited(self._storage, self._id)
         for turn, states in self._turns.items():
-            if not (
-                ended
-                or turn in self._ended_turns
-                or self._last_turn_start > states[-1].sequence
-            ):
+            if not (ended or self._progress.over(turn, states[-1].sequence)):
                 continue
             for state in states[:-1]:
-                self._pend(
-                    _Pending(
-                        RowChange(state.id, state.sequence, None, None, state.size),
-                        note="removed",
-                    )
-                )
+                change = RowChange(state.id, state.sequence, None, None)
+                self._pend(_Pending(change, state.size, note="removed"))
             if (row := self._storage.event_row(self._id, states[-1].id)) is None:
                 continue
             if (slim := notes.slim_note(json.loads(row.metadata))) is not None:
                 self._pend(
                     _Pending(
                         _rewrite(row, row.text, slim.metadata),
+                        stored_size(row.text, row.metadata),
                         note="slimmed",
                         holds_more=slim.holds_more,
                     )
@@ -265,13 +266,18 @@ class _SessionCleaner:
 
     def _clean_result(self, row: StoredRow, split: PictureSplit) -> None:
         kept = [self._keep(picture) for picture in split.pictures]
+        counts = self.counts.pictures
         for skip in kept:
-            if isinstance(skip, PictureSkip):
-                counts = self.counts.pictures
-                counts.too_large += skip == PictureSkip.TOO_LARGE
-                counts.unreadable += skip == PictureSkip.UNREADABLE
-                counts.unwritable += skip == PictureSkip.UNWRITABLE
-                return
+            match skip:
+                case PictureSkip.TOO_LARGE:
+                    counts.too_large += 1
+                case PictureSkip.UNREADABLE:
+                    counts.unreadable += 1
+                case PictureSkip.UNWRITABLE:
+                    counts.unwritable += 1
+                case _:
+                    continue
+            return
         specs = [spec for spec in kept if isinstance(spec, AttachmentSpec)]
         self._strip(row, split, specs)
 
@@ -296,31 +302,23 @@ class _SessionCleaner:
         metadata = served_metadata(split, specs)
         change = _rewrite(row, split.text, metadata)
         if change.after != change.before:
-            self._pend(_Pending(change, pictures=split.pictures))
+            size = stored_size(row.text, row.metadata)
+            self._pend(_Pending(change, size, pictures=split.pictures))
 
     def _keep(self, picture: InlinePicture) -> AttachmentSpec | PictureSkip:
         """Save a picture, or on a dry run see what saving it would do."""
-        digest = picture_id(picture.encoded)
-        if self._apply:
-            new = self._attachments.resolve(self._id, digest) is None
-            outcome = self._pictures.keep(self._id, picture)
-            if isinstance(outcome, PictureSkip):
-                return outcome
-            spec = outcome
-        else:
-            found = self._pictures.preview(self._id, picture)
-            if isinstance(found, PictureSkip):
-                return found
-            spec, saved = found
-            new = not saved
-        if digest not in self._kept:
+        keep = self._pictures.keep if self._apply else self._pictures.preview
+        if isinstance(found := keep(self._id, picture), PictureSkip):
+            return found
+        spec, saved = found
+        if (digest := picture_id(picture.encoded)) not in self._kept:
             self._kept.add(digest)
             counts = self.counts.pictures
-            if new:
+            if saved:
+                counts.saved_before += 1
+            else:
                 counts.files += 1
                 counts.file_bytes += spec.size
-            else:
-                counts.saved_before += 1
         return spec
 
     def _is_kept(self, picture: InlinePicture) -> bool:
@@ -332,7 +330,7 @@ class _SessionCleaner:
 
     def _pend(self, pending: _Pending) -> None:
         self._batch.append(pending)
-        self._held += pending.change.size
+        self._held += pending.size
         if len(self._batch) >= _BATCH_ROWS or self._held >= _BATCH_BYTES:
             self._flush()
 
@@ -379,8 +377,8 @@ class _SessionCleaner:
 
     def _count(self, pending: _Pending) -> None:
         change = pending.change
-        freed = change.size - (stored_size(*change.after) if change.after else 0)
-        if not pending.note:
+        freed = pending.size - (stored_size(*change.after) if change.after else 0)
+        if pending.note is None:
             self.counts.pictures.events += 1
             self.counts.pictures.freed += freed
             return
@@ -393,11 +391,7 @@ class _SessionCleaner:
 
 def _rewrite(row: StoredRow, text: str, metadata: dict[str, Any]) -> RowChange:
     return RowChange(
-        row.id,
-        row.sequence,
-        (row.text, row.metadata),
-        (text, json.dumps(metadata)),
-        stored_size(row.text, row.metadata),
+        row.id, row.sequence, (row.text, row.metadata), (text, json.dumps(metadata))
     )
 
 
@@ -450,7 +444,7 @@ def clean_history(
         report.total.pictures.add(counts.pictures)
         report.total.changed += counts.changed
         report.note_sessions += bool(counts.notes)
-        report.picture_sessions += bool(counts.pictures)
+        report.picture_sessions += bool(counts.pictures.events)
         if counts.notes and notes is not None:
             report.note_names.add(notes.superseded_note_name)
         if on_session is not None:

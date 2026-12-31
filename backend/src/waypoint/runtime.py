@@ -1853,9 +1853,12 @@ class SessionRuntime:
         preset_name: str | None = None,
         clone_snapshot: CloneLaunchSnapshot | None = None,
         launch_timeout: float | None = None,
+        session_id: str | None = None,
     ) -> SessionRecord:
         """Launch a session. ``launch_timeout`` bounds the launch of one without
-        a terminal pane, whose half-started record is then marked ``error``."""
+        a terminal pane, whose half-started record is then marked ``error``. A
+        caller that must reach the record of a launch that failed chooses its
+        ``session_id``."""
         if request.source_mode != SessionSource.MANAGED:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -1864,7 +1867,7 @@ class SessionRuntime:
         # Validate the usage-limit-source selection before spawning anything so a
         # bad selection fails fast rather than after a live process exists.
         usage_selection = self._effective_usage_selection(request)
-        session_id = self._generate_session_id(request.backend)
+        session_id = session_id or self._generate_session_id(request.backend)
         launch_target = self._resolve_launch_target(
             request.launch_target_id, request.backend
         )
@@ -2364,15 +2367,34 @@ class SessionRuntime:
             account_profile_id=account_profile_id,
             **(usage_selection.as_fields() if usage_selection else {}),
         )
-        # Bounded, as later lifecycle calls wait behind it.
-        session = await self.create_session(
-            request, launch_timeout=self.settings.session_restore_timeout_seconds
-        )
-        return self.storage.update_session(
-            session.id,
-            source=SessionSource.ASSISTANT,
-            pinned_at=datetime.now(UTC),
-        )
+        session_id = self._generate_session_id(backend)
+        try:
+            # Bounded, as later lifecycle calls wait behind it.
+            session = await self.create_session(
+                request,
+                launch_timeout=self.settings.session_restore_timeout_seconds,
+                session_id=session_id,
+            )
+            return self.storage.update_session(
+                session.id,
+                source=SessionSource.ASSISTANT,
+                pinned_at=datetime.now(UTC),
+            )
+        except BaseException:
+            await self._discard_failed_launch(session_id)
+            raise
+
+    async def _discard_failed_launch(self, session_id: str) -> None:
+        """Stop the agent of a launch that failed and delete what it had stored,
+        so that the failure leaves only its error."""
+        if self.storage.get_session(session_id) is None:
+            return
+        try:
+            await self.restores.tear_down_within_timeout(
+                session_id, partial(self.delete, session_id, force=True)
+            )
+        except Exception:
+            log.exception("failed to discard the launch of %s", session_id)
 
     def _assistant_workspace_dir(self) -> Path:
         return self.settings.data_dir / "assistant"

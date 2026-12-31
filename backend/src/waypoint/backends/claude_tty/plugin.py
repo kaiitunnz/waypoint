@@ -1241,6 +1241,9 @@ class ClaudeTtyPlugin:
             )
             await runtime.tmux.pipe_output(target.pane, raw_log)
         except TmuxError as exc:
+            # A pane started before the failure has no record to delete it by.
+            with suppress(TmuxError):
+                await runtime.tmux.kill_session(session_id)
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
             ) from exc

@@ -10,7 +10,8 @@ import httpx
 import pytest
 from typer.testing import CliRunner
 
-from history_data import old_history
+from history_data import BROKEN, claude_result, old_history
+from item_stream_harness import seed_session
 from waypoint.api import create_app
 from waypoint.cli import app
 from waypoint.settings import Settings, load_settings
@@ -72,6 +73,9 @@ def test_a_dry_run_says_what_it_would_free_and_the_next_step(tmp_path: Path) -> 
     assert "Superseded turn diff notes: 4 to remove and 4 to rewrite" in result.output
     assert "Pictures in old events: " in result.output
     assert "1 of the last notes would keep their whole diff" in result.output
+    assert "codex-live: 1 notes to remove, 1 to rewrite" in result.output
+    # Free space rounds up, so a small database is never said to need none.
+    assert "0.0 GB" not in result.output
     assert "Dry run: nothing was changed. Run with --yes to clean." in result.output
     assert "`waypoint maintenance vacuum`" in result.output
     assert "GB free" in result.output
@@ -107,6 +111,33 @@ def test_apply_cleans_and_a_second_run_finds_nothing(tmp_path: Path) -> None:
     assert first.exit_code == 0, first.output
     assert "Superseded turn diff notes: 4 removed and 4 rewritten" in first.output
     assert "Superseded" not in second.output
+
+
+def test_a_dry_run_with_nothing_to_take_out_offers_no_next_step(
+    tmp_path: Path,
+) -> None:
+    _history(tmp_path)
+    _run(tmp_path, "--yes")
+
+    result = _run(tmp_path)
+
+    assert "Events that keep their pictures: " in result.output
+    assert "Dry run: nothing was changed." in result.output
+    assert "--yes" not in result.output
+    assert "vacuum" not in result.output
+
+
+def test_only_sessions_with_pictures_to_take_out_are_counted(tmp_path: Path) -> None:
+    _history(tmp_path)
+    storage = Storage(_database(tmp_path))
+    seed_session(storage, "only-broken", backend="claude_code")
+    claude_result(storage, "only-broken", "broken", [BROKEN])
+    storage.close()
+
+    result = _run(tmp_path)
+
+    assert "only-broken: 1 events keep their pictures" in result.output
+    assert "Pictures in old events: 9 events in 3 sessions" in result.output
 
 
 def test_session_limits_the_run_and_an_unknown_one_is_refused(tmp_path: Path) -> None:

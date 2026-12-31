@@ -75,6 +75,9 @@ class AgentTurn:
     compaction: bool = False
     # When it began, or when its compaction ran.
     at: datetime | None = None
+    # The ids of its replies, named by an agent whose copy of a conversation can
+    # carry other ids than the events made of it.
+    replies: frozenset[str] = frozenset()
 
 
 # Whether a message the human sent is the one an agent's record holds as a prompt.
@@ -617,6 +620,11 @@ def map_events(
         (position for position, turn in enumerate(placed) if turn is not None),
         default=-1,
     )
+    if last_placed >= 0:
+        ended = _renamed_turn_end(
+            events, turns, placed, never_taken, last_placed, keys_of
+        )
+        last_placed = last_placed if ended is None else ended
     unwritten = next(
         (
             position
@@ -656,6 +664,32 @@ def map_events(
         tuple(turn.at for turn in turns),
         _compacted_at(events),
     )
+
+
+def _renamed_turn_end(
+    events: Sequence[EventRecord],
+    turns: Sequence[AgentTurn],
+    placed: Sequence[int | None],
+    never_taken: set[int],
+    last: int,
+    keys_of: EventKeys,
+) -> int | None:
+    """The end note of the turn of the event at ``last``, where no event names any
+    of that turn's replies: what stands up to the note is the turn's, unless the
+    human sent a message in between."""
+    turn = placed[last]
+    replies = frozenset() if turn is None else turns[turn].replies
+    if not replies or any(replies.intersection(keys_of(event)) for event in events):
+        return None
+    for position in range(last + 1, len(events)):
+        if (
+            events[position].kind == EventKind.USER_INPUT
+            and position not in never_taken
+        ):
+            break
+        if _ends_turn(events[position]):
+            return position
+    return None
 
 
 def _summary_outcome(event: EventRecord) -> bool:

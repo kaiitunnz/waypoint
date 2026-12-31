@@ -82,7 +82,7 @@ def read_turns(messages: Sequence[Any]) -> OpenCodeTurns:
     openers: list[str] = []
     marks: list[tuple[bool, datetime | None]] = []
     seen: list[_Seen] = []
-    replies: set[str] = set()
+    replies: list[set[str]] = []
     compaction: tuple[int, dict[str, Any]] | None = None
     first_said: int | None = None
     for message in messages:
@@ -102,6 +102,7 @@ def read_turns(messages: Sequence[Any]) -> OpenCodeTurns:
             openers.append(message_id)
             keys.append(set())
             prompts.append([])
+            replies.append(set())
             marks.append((kind == "compaction", item_timestamp(message, "created")))
         keys[-1].update(ids)
         if prompt is not None:
@@ -112,15 +113,23 @@ def read_turns(messages: Sequence[Any]) -> OpenCodeTurns:
             first_said = len(openers) - 1
         seen.append(_Seen(message_id, ids, prompt, kind))
         if kind == "assistant":
-            replies.add(message_id)
+            replies[-1].add(message_id)
     turns = tuple(
-        AgentTurn(frozenset(found), tuple(said), is_compaction, at)
-        for found, said, (is_compaction, at) in zip(keys, prompts, marks, strict=True)
+        AgentTurn(
+            frozenset(found),
+            tuple(said),
+            is_compaction,
+            at,
+            replies=frozenset(answered),
+        )
+        for found, said, (is_compaction, at), answered in zip(
+            keys, prompts, marks, replies, strict=True
+        )
     )
     return OpenCodeTurns(
         turns,
         tuple(openers),
-        _compaction(compaction, turns, openers, seen, replies),
+        _compaction(compaction, turns, openers, seen, set().union(*replies)),
         len(turns) if first_said is None else first_said,
     )
 

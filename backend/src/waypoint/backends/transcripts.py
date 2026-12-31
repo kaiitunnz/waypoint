@@ -418,12 +418,13 @@ def _holds_thread(
     return True
 
 
-def _needs_copy(fs: TranscriptFilesystem, source: str, held: str, end: int) -> bool:
-    """Whether the file at ``held`` needs ``source``'s copy: there is none, or it
-    is a shorter start of it. ``end`` is how far into ``source`` the thread's
-    history goes. Raises ``TranscriptUnavailableError`` when the two went
-    different ways."""
-    size = fs.size(held)
+def _needs_copy(
+    fs: TranscriptFilesystem, source: str, held: str, size: int | None, end: int
+) -> bool:
+    """Whether the file at ``held``, ``size`` bytes long or ``None`` where there is
+    none, needs ``source``'s copy: there is none, or it is a shorter start of it.
+    ``end`` is how far into ``source`` the thread's history goes. Raises
+    ``TranscriptUnavailableError`` when the two went different ways."""
     if size is None or (size < end and fs.starts_with(source, held)):
         return True
     if size >= end and _reads_alike(fs, held, source, end):
@@ -441,9 +442,10 @@ def _to_copy(
     current: str,
     target: str,
     fs: TranscriptFilesystem,
-) -> list[str]:
+) -> dict[str, int | None]:
     """The source files the target needs: the thread's own, and those they
-    continue. Every one is looked at before any is copied."""
+    continue, each with the size of the target's file it replaces, ``None`` where
+    there is none. Every one is looked at before any is copied."""
     histories = [
         (earlier.path, earlier.end)
         for earlier in _earlier(plugin, session, source_artifacts, current, fs)
@@ -452,16 +454,13 @@ def _to_copy(
         if (length := fs.size(artifact)) is None:
             raise TranscriptUnavailableError(f"{artifact} is gone")
         histories.append((artifact, length))
-    return [
-        source
-        for source, end in histories
-        if _needs_copy(
-            fs,
-            source,
-            str(PurePosixPath(target) / PurePosixPath(source).relative_to(current)),
-            end,
-        )
-    ]
+    wanted: dict[str, int | None] = {}
+    for source, end in histories:
+        held = str(PurePosixPath(target) / PurePosixPath(source).relative_to(current))
+        size = fs.size(held)
+        if _needs_copy(fs, source, held, size, end):
+            wanted[source] = size
+    return wanted
 
 
 def _bring_up_to_date(
@@ -476,11 +475,9 @@ def _bring_up_to_date(
         return
     try:
         wanted = _to_copy(plugin, session, artifacts, current, target, fs)
+        copy_thread_artifacts(wanted, current, target, fs=fs)
     except OSError as exc:
-        raise TranscriptUnavailableError(
-            f"cannot read the thread's history: {exc}"
-        ) from exc
-    copy_thread_artifacts(wanted, current, target, fs=fs)
+        raise TranscriptUnavailableError(f"cannot copy the thread: {exc}") from exc
 
 
 def _timestamp() -> str:
@@ -488,19 +485,20 @@ def _timestamp() -> str:
 
 
 def copy_thread_artifacts(
-    artifacts: list[str],
+    artifacts: dict[str, int | None],
     src_root: str,
     dst_root: str,
     *,
     fs: TranscriptFilesystem = _LOCAL_FS,
 ) -> None:
     """Copy each artifact from under ``src_root`` to the same relative path
-    under ``dst_root``, preserving restrictive permissions.
+    under ``dst_root``, preserving restrictive permissions. Each comes with the
+    size of the file it replaces, ``None`` where there is none.
 
     Only the passed artifact set is copied — never whole history directories.
     """
     src, dst = PurePosixPath(src_root), PurePosixPath(dst_root)
-    for artifact in artifacts:
+    for artifact, replaces in artifacts.items():
         rel = PurePosixPath(artifact).relative_to(src)
         dest = dst / rel
         # Lock only the dirs this copy creates to 0700; leave pre-existing ones
@@ -514,7 +512,7 @@ def copy_thread_artifacts(
         fs.mkdir(str(dest.parent), parents=True, exist_ok=True)
         for created in new_dirs:
             fs.chmod(str(created), 0o700)
-        fs.copy_file(artifact, str(dest), 0o600)
+        fs.copy_file(artifact, str(dest), 0o600, replaces)
 
 
 def ensure_thread_available(

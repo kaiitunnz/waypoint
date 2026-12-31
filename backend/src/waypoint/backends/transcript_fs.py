@@ -65,8 +65,10 @@ class TranscriptFilesystem(Protocol):
         """Create a symlink at ``path`` pointing to ``target``."""
         ...
 
-    def copy_file(self, src: str, dst: str, mode: int) -> None:
-        """Copy the file ``src`` to ``dst`` and set ``dst``'s mode."""
+    def copy_file(self, src: str, dst: str, mode: int, replaces: int | None) -> None:
+        """Copy the file ``src`` to ``dst`` and set ``dst``'s mode. ``replaces``
+        is the size of the file ``dst`` had when the copy was chosen, ``None``
+        where there was none. Raises, leaving ``dst``, when that is no longer so."""
         ...
 
     def expanduser(self, path: str) -> str:
@@ -156,7 +158,7 @@ class LocalTranscriptFilesystem:
     def symlink(self, path: str, target: str) -> None:
         Path(path).symlink_to(target, target_is_directory=True)
 
-    def copy_file(self, src: str, dst: str, mode: int) -> None:
+    def copy_file(self, src: str, dst: str, mode: int, replaces: int | None) -> None:
         # A copy that fails part way leaves what was at ``dst`` as it was.
         final = os.path.realpath(dst)
         handle, staged = tempfile.mkstemp(
@@ -166,6 +168,9 @@ class LocalTranscriptFilesystem:
         try:
             shutil.copy2(src, staged)
             os.chmod(staged, mode)
+            # Another switch, or an agent, may have written since the choice.
+            if self.size(final) != replaces:
+                raise OSError(f"{dst} changed while it was being copied")
             os.replace(staged, final)
         finally:
             Path(staged).unlink(missing_ok=True)

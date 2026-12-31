@@ -350,11 +350,48 @@ def test_remote_copy_that_fails_part_way_leaves_the_file_as_it_was(
 
     with pytest.raises(TranscriptUnavailableError, match="no space left"):
         RemoteTranscriptFilesystem(_launch_target()).copy_file(
-            str(source), str(held), 0o600
+            str(source), str(held), 0o600, len(b"old")
         )
 
     assert held.read_bytes() == b"old"
     assert sorted(path.name for path in tmp_path.iterdir()) == ["held", "source"]
+
+
+@pytest.mark.parametrize("held", [None, "{"])
+def test_remote_copy_leaves_a_target_written_since_it_was_chosen(
+    tmp_path: Path,
+    fake_remote: _FakeRemote,
+    monkeypatch: pytest.MonkeyPatch,
+    held: str | None,
+) -> None:
+    current, target = tmp_path / "current", tmp_path / "target"
+    source = _write_codex_rollout(current)
+    dest = target / source.relative_to(current)
+    if held is not None:
+        dest.parent.mkdir(parents=True)
+        dest.write_text(held)
+    copy2 = script_mod.shutil.copy2
+
+    def another_writes_meanwhile(src: str, staged: str) -> None:
+        copy2(src, staged)
+        dest.write_text("written by another")
+
+    monkeypatch.setattr(script_mod.shutil, "copy2", another_writes_meanwhile)
+
+    with pytest.raises(TranscriptUnavailableError, match="changed while"):
+        ensure_thread_available(
+            _plugin("codex"),
+            _session("codex"),
+            current_config_dir=str(current),
+            target_config_dir=str(target),
+            policy="copy_thread_on_switch",
+            shared_transcript_dir=None,
+            native_thread_store="sessions",
+            fs=RemoteTranscriptFilesystem(_launch_target()),
+        )
+
+    assert dest.read_text() == "written by another"
+    assert [path.name for path in dest.parent.iterdir()] == [dest.name]
 
 
 def test_remote_size_tells_a_missing_file_from_a_host_that_does_not_answer(

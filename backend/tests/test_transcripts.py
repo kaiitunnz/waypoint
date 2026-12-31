@@ -15,6 +15,7 @@ from typing import Any
 
 import pytest
 
+from waypoint.backends import transcript_fs
 from waypoint.backends.base import BackendPlugin
 from waypoint.backends.bootstrap import build_default_registry
 from waypoint.backends.plugin_config import TranscriptPolicy
@@ -1184,3 +1185,42 @@ def test_a_switch_between_profiles_that_share_the_file_copies_nothing(
 
     assert _move(agent, a, b) == ThreadAvailability.PERSISTED
     assert (b / store).is_symlink()
+
+
+@pytest.mark.parametrize("held", [None, "{"])
+def test_a_copy_leaves_a_target_written_since_it_was_chosen(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, held: str | None
+) -> None:
+    current, target = tmp_path / "current", tmp_path / "target"
+    source = _write_codex_rollout(current)
+    dest = target / source.relative_to(current)
+    if held is not None:
+        dest.parent.mkdir(parents=True)
+        dest.write_text(held)
+    copy2 = transcript_fs.shutil.copy2
+
+    def another_writes_meanwhile(src: str, staged: str) -> None:
+        copy2(src, staged)
+        dest.write_text("written by another")
+
+    monkeypatch.setattr(transcript_fs.shutil, "copy2", another_writes_meanwhile)
+
+    with pytest.raises(TranscriptUnavailableError, match="changed while"):
+        _switch(current, target)
+
+    assert dest.read_text() == "written by another"
+    assert [path.name for path in dest.parent.iterdir()] == [dest.name]
+
+
+def test_a_copy_that_cannot_be_written_refuses_the_switch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write_codex_rollout(tmp_path / "current")
+
+    def full_disk(src: str, staged: str) -> None:
+        raise OSError("no space left")
+
+    monkeypatch.setattr(transcript_fs.shutil, "copy2", full_disk)
+
+    with pytest.raises(TranscriptUnavailableError, match="no space left"):
+        _switch(tmp_path / "current", tmp_path / "target")

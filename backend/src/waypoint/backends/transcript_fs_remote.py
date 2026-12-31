@@ -339,8 +339,9 @@ class RemoteTranscriptFilesystem:
     def symlink(self, path: str, target: str) -> None:
         self._mutate("symlink", path, target)
 
-    def copy_file(self, src: str, dst: str, mode: int) -> None:
-        self._mutate("copy_file", src, dst, str(mode))
+    def copy_file(self, src: str, dst: str, mode: int, replaces: int | None) -> None:
+        held = "none" if replaces is None else str(replaces)
+        self._mutate("copy_file", src, dst, str(mode), held)
 
     def copy_prefix(self, src: str, dst: str, length: int) -> None:
         self._mutate("copy_prefix", src, dst, str(length))

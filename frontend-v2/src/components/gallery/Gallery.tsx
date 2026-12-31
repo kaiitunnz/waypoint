@@ -295,7 +295,7 @@ export function Gallery() {
           onChange={setChoice}
           options={[
             { value: "", label: "Default" },
-            { value: "high", label: "High", detail: "More thinking per turn" },
+            { value: "high", label: "High" },
             { value: "low", label: "Low" },
           ]}
         />
@@ -312,7 +312,7 @@ export function Gallery() {
         onChange={setChoice}
         options={[
           { value: "", label: "Default" },
-          { value: "high", label: "High", detail: "More thinking per turn" },
+          { value: "high", label: "High" },
           { value: "low", label: "Low" },
         ]}
       />

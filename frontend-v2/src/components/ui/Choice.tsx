@@ -17,8 +17,9 @@ import styles from "./Choice.module.css";
 export interface ChoiceOption {
   value: string;
   label: string;
-  // A second line in the touch picker.
-  detail?: string;
+  // The item's own data that tells it from another of the same name, such as a thread's time and first words,
+  // shown under it in the touch picker. Never a description of the option.
+  identity?: string;
   disabled?: boolean;
 }
 
@@ -155,7 +156,7 @@ function ChoiceSheet({ open, title, subtitle, value, options, onClose, onChange 
                 <span className={styles.check}>{selected ? <Icon name="check" size={18} /> : null}</span>
                 <span className={styles.text}>
                   <span className={styles.label}>{option.label}</span>
-                  {option.detail ? <span className={styles.detail}>{option.detail}</span> : null}
+                  {option.identity ? <span className={styles.identity}>{option.identity}</span> : null}
                 </span>
               </button>
             </li>

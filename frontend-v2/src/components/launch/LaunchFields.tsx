@@ -116,7 +116,7 @@ export function LaunchFields({
                 value={form.model}
                 options={[
                   { value: "", label: defaultModelChoiceLabel(form.modelInfo?.default_model_label) },
-                  ...modelOptions.map((model) => ({ value: model.id, label: model.label, detail: model.description ?? undefined })),
+                  ...modelOptions.map((model) => ({ value: model.id, label: model.label })),
                 ]}
                 onChange={form.setModel}
                 disabled={busy}

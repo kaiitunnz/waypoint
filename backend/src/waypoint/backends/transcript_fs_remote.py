@@ -347,8 +347,9 @@ class RemoteTranscriptFilesystem:
             if not (data := self.read_bytes(path, offset, limit)):
                 break
             offset += len(data)
-            # A reader of the first record alone pays for no more than this.
-            limit = min(limit * 2, _LINES_CHUNK_BYTES)
+            # Only the first read is small: a reader of the first record alone
+            # pays for no more, and a whole read costs one call more.
+            limit = _LINES_CHUNK_BYTES
             pieces = (rest + data).split(b"\n")
             rest = pieces.pop()
             for piece in pieces:

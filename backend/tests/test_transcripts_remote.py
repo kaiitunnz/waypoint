@@ -348,17 +348,25 @@ def test_remote_size_tells_a_missing_file_from_a_host_that_does_not_answer(
         fs.size(str(held))
 
 
-def test_remote_first_line_is_read_without_the_rest(
+def test_remote_first_line_is_read_without_the_rest_and_the_rest_in_one(
     tmp_path: Path, fake_remote: _FakeRemote
 ) -> None:
     path = tmp_path / "rollout"
     path.write_bytes(b"first\n" + b"x" * (1024 * 1024))
 
-    assert next(RemoteTranscriptFilesystem(_launch_target()).lines(str(path))) == (
-        b"first\n"
-    )
-    [(_, args)] = [call for call in fake_remote.calls if call[0] == "read_range"]
+    fs = RemoteTranscriptFilesystem(_launch_target())
+
+    def reads() -> list[tuple[str, ...]]:
+        return [args for op, args in fake_remote.calls if op == "read_range"]
+
+    assert next(fs.lines(str(path))) == b"first\n"
+    [args] = reads()
     assert int(args[-1]) <= 64 * 1024
+
+    fake_remote.calls.clear()
+    assert sum(map(len, fs.lines(str(path)))) == path.stat().st_size
+    # The start, what is left, and the empty read that ends it.
+    assert len(reads()) == 3
 
 
 def test_remote_copy_thread_on_switch_reports_unpersisted_source(

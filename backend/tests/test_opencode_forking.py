@@ -653,15 +653,16 @@ async def test_a_cut_leaves_out_a_command_the_agent_was_not_told_of(
 
 
 @pytest.mark.asyncio
-async def test_a_command_whose_result_a_compaction_kept_stands_on_the_page() -> None:
+async def test_a_command_told_of_only_after_a_compaction_follows_its_summary() -> None:
+    """A command run right before /compact: its result's note comes after it."""
     said, reply = EventKind.USER_INPUT, EventKind.AGENT_OUTPUT
     plan = await _plan(
         [
             _user("m1", "first"),
             _reply("m2", "p1"),
             _shell("m3", "sh_1"),
-            _result_of("m4", "sh_1"),
-            _compaction("m6", "m4"),
+            _compaction("m4", "gone"),
+            _result_of("m5", "sh_1"),
             _user("m7", "after"),
             _reply("m8", "p9"),
         ],

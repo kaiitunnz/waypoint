@@ -388,15 +388,22 @@ class TurnMap:
         return frozenset(self.events[position].sequence for position in positions)
 
     def kept_tail(self, compaction: CompactionPoint) -> list[int]:
-        """The positions of what ``compaction`` kept word for word: the span of
-        events its ids name, from the message that opened it."""
+        """The positions of what ``compaction`` kept word for word, the span of
+        events its ids name from the message that opened it, and of what came
+        before it that the agent was told of only afterwards."""
+        late = [
+            position
+            for position, told in self.told_in.items()
+            if self.turns[position] < compaction.turn <= told <= self.last_turn
+            and self._held(position)
+        ]
         named = [
             position
             for position, event in enumerate(self.events)
             if compaction.kept.intersection(self.keys_of(event))
         ]
         if not named:
-            return []
+            return sorted(late)
         first, last = named[0], named[-1]
         opener = next(
             (
@@ -411,7 +418,8 @@ class TurnMap:
             for prompt in compaction.kept_prompts
         ):
             first = opener
-        return [position for position in range(first, last + 1) if self._held(position)]
+        span = (position for position in range(first, last + 1) if self._held(position))
+        return sorted({*late, *span})
 
     def keeps_more(self, compaction: CompactionPoint, shown: Sequence[int]) -> bool:
         """Whether ``compaction`` kept messages word for word that are not among

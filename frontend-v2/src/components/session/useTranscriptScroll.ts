@@ -26,6 +26,12 @@ function scrollToEnd(el: Element) {
   el.scrollTo({ top: el.scrollHeight, behavior: reduced ? "auto" : "smooth" });
 }
 
+// How long a pin to the end waits after input that may move the view up. WebKit scrolls off the main thread, and
+// a pin that runs before the move is reported undoes it.
+const HANDS_ON_MS = 150;
+
+const scrollsUp = (event: KeyboardEvent) => event.key === "ArrowUp" || event.key === "PageUp" || event.key === "Home" || (event.key === " " && event.shiftKey);
+
 // Past this many siblings, as a long diff's lines, those out of view are skipped unread. A shorter list is read
 // whole, since it may place a button over what comes before it.
 const LONG_LIST = 32;
@@ -164,6 +170,8 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
   const width = useRef<number | null>(null);
   // When a jump on its way to the end was last aimed. A reflow would stop it short.
   const jumpedAt = useRef(-Infinity);
+  // Set while the person's input may still be moving the view.
+  const handsOn = useRef<number | null>(null);
   // The jump arrived, or the person took the view over.
   const endJump = useCallback(() => {
     jumpedAt.current = -Infinity;
@@ -345,7 +353,7 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
     if (!jumping && !reflow && head === firstKey.current) heed(el);
     const aim = !follow.current.following && onItsWay(jumpedAt.current);
     if (follow.current.following) {
-      el.scrollTop = el.scrollHeight;
+      if (jumping || handsOn.current === null) el.scrollTop = el.scrollHeight;
     } else if (aim) {
       // Holding the view would stop the jump, which goes on to the new end. Each new aim restarts the easing.
       jumpedAt.current = performance.now();
@@ -405,20 +413,45 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
         setFollow(resized(follow.current, shifted, el.scrollTop, fromEnd(el)));
       }
       if (!reflow) heed(el);
-      if (follow.current.following) el.scrollTop = el.scrollHeight;
+      if (follow.current.following && handsOn.current === null) el.scrollTop = el.scrollHeight;
       // Not following and short of the end, what is below raises "Jump to latest".
       setAway(!follow.current.following && fromEnd(el) > 1);
       remember();
     });
     observer.observe(node);
     observer.observe(el);
+    // The input moved nothing, or nothing that let go: the end comes back into view.
+    const release = () => {
+      handsOn.current = null;
+      if (!follow.current.following || under.current) return;
+      el.scrollTop = el.scrollHeight;
+      remember();
+    };
+    const reach = () => {
+      if (handsOn.current !== null) window.clearTimeout(handsOn.current);
+      handsOn.current = window.setTimeout(release, HANDS_ON_MS);
+    };
+    const onWheel = (event: WheelEvent) => {
+      endJump();
+      if (event.deltaY < 0) reach();
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (scrollsUp(event)) reach();
+    };
     // A touch halts a jump without scrolling back.
     el.addEventListener("pointerdown", endJump, { passive: true });
-    el.addEventListener("wheel", endJump, { passive: true });
+    el.addEventListener("wheel", onWheel, { passive: true });
+    el.addEventListener("touchmove", reach, { passive: true });
+    // A key scrolls the transcript even while the page holds the focus.
+    window.addEventListener("keydown", onKey);
     return () => {
       observer.disconnect();
+      if (handsOn.current !== null) window.clearTimeout(handsOn.current);
+      handsOn.current = null;
       el.removeEventListener("pointerdown", endJump);
-      el.removeEventListener("wheel", endJump);
+      el.removeEventListener("wheel", onWheel);
+      el.removeEventListener("touchmove", reach);
+      window.removeEventListener("keydown", onKey);
     };
   }, [remember, endRestore, setFollow, endJump, heed]);
 

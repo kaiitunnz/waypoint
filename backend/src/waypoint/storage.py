@@ -2549,6 +2549,19 @@ class Storage:
         return event.model_copy(update={"id": int(last_id)})
 
     @_synchronized
+    def reserve_sequences(
+        self, session_id: str, source_session_id: str, room: int
+    ) -> None:
+        """Keep the session's own events clear of the sequences a copy of the
+        source's takes, which run up to ``room`` past the source's last."""
+        with self.connection:
+            self.connection.execute(
+                "UPDATE sessions SET sequence_floor = "
+                "MAX(COALESCE(sequence_floor, 0), ?) WHERE id = ?",
+                (self.next_sequence(source_session_id) - 1 + room, session_id),
+            )
+
+    @_synchronized
     def clone_events(
         self,
         source_session_id: str,
@@ -2599,8 +2612,11 @@ class Storage:
             self.connection.execute(
                 """
                 UPDATE sessions
-                SET sequence_floor = (
-                    SELECT sequence_floor + ? FROM sessions WHERE id = ?
+                SET sequence_floor = MAX(
+                    COALESCE(sequence_floor, 0),
+                    COALESCE(
+                        (SELECT sequence_floor + ? FROM sessions WHERE id = ?), 0
+                    )
                 )
                 WHERE id = ?
                 """,

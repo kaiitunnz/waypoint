@@ -7052,6 +7052,11 @@ class SessionRuntime:
         preamble: list[EventRecord] = []
         if plan is not None:
             preamble = self._fork_preamble(self.get_session(source_session_id), plan)
+        # Before the copy leaves the loop, where the fork's agent may already be
+        # saying things.
+        self.storage.reserve_sequences(
+            target_session_id, source_session_id, len(preamble) + 1
+        )
         # The rows first: a file is saved before the event naming it is stored, so
         # the copy that follows misses none of theirs. Off the loop, as a long
         # conversation is thousands of rows.

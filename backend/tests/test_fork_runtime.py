@@ -247,6 +247,37 @@ async def test_a_compaction_fork_shows_its_summary_above_what_was_kept(
 
 
 @pytest.mark.asyncio
+async def test_an_event_of_the_new_session_takes_no_copied_sequence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime, storage, adapter, source = _setup(tmp_path)
+    await _say(runtime, "first")
+    await _agent(runtime, EventKind.AGENT_OUTPUT, "one", item_id="i1")
+    clone = storage.clone_events
+
+    def cloning(source_id: str, target_id: str, *args: Any) -> int:
+        # What the fork's own agent says while the copy waits for its thread.
+        storage.append_event(
+            EventRecord(
+                session_id=target_id,
+                ts=datetime.now(UTC),
+                kind=EventKind.SYSTEM_NOTE,
+                text="a warning",
+                metadata={},
+                sequence=storage.next_sequence(target_id),
+            )
+        )
+        return clone(source_id, target_id, *args)
+
+    monkeypatch.setattr(storage, "clone_events", cloning)
+
+    forked = await runtime.fork_session(source)
+
+    sequences = [event.sequence for event in _events(runtime, forked.id)]
+    assert len(sequences) == len(set(sequences))
+
+
+@pytest.mark.asyncio
 async def test_a_failed_fork_leaves_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -648,7 +679,7 @@ async def test_a_fork_from_a_message_starts_a_thread_with_its_turns(
     ]
     # What was copied in is in no turn of the thread, so no message before the
     # next is offered to fork at.
-    assert storage.conversation_from(forked.id) == events[-1].sequence + 1
+    assert (storage.conversation_from(forked.id) or 0) > events[-1].sequence
 
 
 @pytest.mark.asyncio

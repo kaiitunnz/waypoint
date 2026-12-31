@@ -11,7 +11,7 @@ import {
   stripRecommendedSuffix,
 } from "./pendingAskActions";
 import type { AskUserQuestion } from "./session/askQuestion";
-import { plainSummary, type ShownTitle } from "./session/summary";
+import { plainSummary, plainTitle, type ShownTitle } from "./session/summary";
 import type { AskSession } from "./session/wholeRequest";
 import type { InboxItem, PendingAsk, PendingQuestionAsk } from "./types";
 
@@ -172,11 +172,28 @@ export function questionLine(ask: PendingQuestionAsk): string {
 const BEFORE_PATH = String.raw`(?<![^\s(\[\x60'"])`;
 const AFTER_PATH = String.raw`(?![^\s)\]\x60'",:;])`;
 
-// Whether `text` names the file at `path`, in full or from the session's folder, so a surface shows it once.
-export function namesPath(text: string, path: string, cwd: string): boolean {
+// How an ask's words may spell the file at `path`: in full or from the session's folder.
+const pathSpellings = (path: string, cwd: string): string[] => {
   const folder = `${cwd.replace(/\/+$/, "")}/`;
-  const spellings = cwd && path.startsWith(folder) ? [path, path.slice(folder.length)] : [path];
-  return spellings.some((spelling) => new RegExp(`${BEFORE_PATH}${spelling.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}${AFTER_PATH}`).test(text));
+  return cwd && path.startsWith(folder) ? [path, path.slice(folder.length)] : [path];
+};
+
+// Whether `text` names the file at `path`, so a surface shows it once.
+export function namesPath(text: string, path: string, cwd: string): boolean {
+  return pathSpellings(path, cwd).some((spelling) =>
+    new RegExp(`${BEFORE_PATH}${spelling.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}${AFTER_PATH}`).test(text),
+  );
+}
+
+// A title and the path line under it, so an edit's file stands once. A title that only appends
+// the path in brackets gives it up to the line; one that words it keeps it, and there is no line.
+export function titleAndPath<T extends ShownTitle>(title: T, path: string | null, cwd: string): { title: T; path: string | null } {
+  if (path === null) return { title, path };
+  const appended = pathSpellings(path, cwd)
+    .map((spelling) => ` (${spelling})`)
+    .find((tail) => title.text.endsWith(tail));
+  if (appended) return { title: { ...title, text: title.text.slice(0, -appended.length) }, path };
+  return { title, path: namesPath(plainTitle(title), path, cwd) ? null : path };
 }
 
 export interface AskLine {

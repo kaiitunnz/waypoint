@@ -2,9 +2,8 @@ import type { ReactNode } from "react";
 
 import { gateHeadline, gateView } from "@waypoint/web-core/board";
 import { inboxBlockChips } from "@waypoint/web-core/inbox";
-import { askRow, namesPath, rowLine, type QueueEntry } from "@waypoint/web-core/needsYou";
+import { askRow, rowLine, titleAndPath, type QueueEntry } from "@waypoint/web-core/needsYou";
 import { askTitle } from "@waypoint/web-core/pendingAskActions";
-import { plainTitle } from "@waypoint/web-core/session/summary";
 import type { AskSession } from "@waypoint/web-core/session/wholeRequest";
 import { splitPath } from "@waypoint/web-core/workspacePaths";
 
@@ -27,7 +26,8 @@ export interface EntryView {
   strong: boolean;
   // Nothing left for the human to do here.
   quiet: boolean;
-  // Wraps the headline and detail in full: a row answers from them.
+  // Wraps the headline and detail in full: a row answers from them, or its headline
+  // holds a file's path, whose end must show.
   whole?: boolean;
 }
 
@@ -40,26 +40,27 @@ export function entryView(
     const { ask } = entry;
     const session = askSession(ask.session_id);
     const request = askRow(ask, session);
-    const title =
+    const asked =
       ask.kind === "question" && ask.question.questions.length === 1
         ? { text: ask.question.questions[0].question, marked: false }
         : askTitle(ask, session.cwd);
+    const { title, path } = titleAndPath(asked, request.path, session.cwd);
     const line = rowLine(request, title);
-    const titled = request.path !== null && namesPath(plainTitle(title), request.path, session.cwd);
+    const titled = request.path !== null && path === null;
     return {
       lead: <StatusLamp state="needs" size="sm" flat />,
       name: ask.session_title,
       kind: agentName(ask.session_backend),
       headline: <TitleText title={title} />,
-      detail: titled ? null : request.path ? (
-        <PathLabel {...splitPath(request.path)} full={request.path} />
+      detail: titled ? null : path ? (
+        <PathLabel {...splitPath(path)} full={path} />
       ) : line !== null ? (
         // Each line of a wrapped command hangs under its own start.
         <span className={cx(request.mono && "mono")}>{request.mono && request.answers ? <Lines text={line} /> : line}</span>
       ) : null,
       strong: true,
       quiet: false,
-      whole: request.answers,
+      whole: request.answers || titled,
     };
   }
   if (entry.source === "inbox") {

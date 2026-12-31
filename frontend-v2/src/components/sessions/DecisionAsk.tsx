@@ -1,9 +1,8 @@
 "use client";
 
-import { namesPath, needsHref } from "@waypoint/web-core/needsYou";
+import { namesPath, needsHref, titleAndPath } from "@waypoint/web-core/needsYou";
 import { askBodyLine, askPreview, askTitle, decisionView, inlineCommand, planPreview } from "@waypoint/web-core/pendingAskActions";
 import { revealRegionProps } from "@waypoint/web-core/revealField";
-import { plainTitle } from "@waypoint/web-core/session/summary";
 import type { PendingApprovalAsk, PendingPlanAsk } from "@waypoint/web-core/types";
 import { splitPath } from "@waypoint/web-core/workspacePaths";
 
@@ -37,7 +36,8 @@ export function DecisionAsk({ ask, agent, now, openHref }: DecisionAskProps) {
   // Only a command is decided here, and then the card shows it whole.
   const inline = inlineCommand(ask, fromScreen) !== null;
   const status = <AskStatus availability={ask.availability} phase={reply.phase} />;
-  const shownTitle = askTitle(ask, cwd);
+  const file = preview?.kind === "path" ? preview.path : null;
+  const { title: shownTitle, path: below } = titleAndPath(askTitle(ask, cwd), file, cwd);
   const title = <TitleText title={shownTitle} />;
   const headline = openHref ? <OpenHeadline href={openHref}>{title}</OpenHeadline> : <h3 className={styles.headline}>{title}</h3>;
   const command =
@@ -46,11 +46,10 @@ export function DecisionAsk({ ask, agent, now, openHref }: DecisionAskProps) {
         <CommandText text={preview.text} whole={inline} />
       </div>
     ) : null;
-  const file = preview?.kind === "path" ? preview.path : null;
   const path =
-    file !== null && !namesPath(plainTitle(shownTitle), file, cwd) ? (
+    below !== null ? (
       <div className={styles.path}>
-        <PathLabel {...splitPath(file)} full={file} />
+        <PathLabel {...splitPath(below)} full={below} />
       </div>
     ) : null;
   // A body that only says again which file is asked about is left out.

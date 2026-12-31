@@ -2552,15 +2552,18 @@ class Storage:
     @_synchronized
     def reserve_sequences(
         self, session_id: str, source_session_id: str, room: int
-    ) -> None:
+    ) -> int:
         """Keep the session's own events clear of the sequences a copy of the
-        source's takes, which run up to ``room`` past the source's last."""
+        source's takes, which run up to ``room`` past the source's last. Returns
+        that last one, where the copy is to stop."""
+        last = self.next_sequence(source_session_id) - 1
         with self.connection:
             self.connection.execute(
                 "UPDATE sessions SET sequence_floor = "
                 "MAX(COALESCE(sequence_floor, 0), ?) WHERE id = ?",
-                (self.next_sequence(source_session_id) - 1 + room, session_id),
+                (last + room, session_id),
             )
+        return last
 
     @_synchronized
     def clone_events(
@@ -2569,9 +2572,11 @@ class Storage:
         target_session_id: str,
         sequences: Collection[int] | None = None,
         preamble: Sequence[EventRecord] = (),
+        through: int | None = None,
     ) -> int:
         """Copy the source's events to the target, all of them or those at
-        ``sequences``, with ``preamble`` numbered before the first, in one
+        ``sequences``, none past ``through``, with ``preamble`` numbered before the
+        first, in one
         transaction. Where events are copied, so is the place among them where the
         source's conversation starts. Returns the number of rows the target holds.
         """
@@ -2580,6 +2585,9 @@ class Storage:
         if sequences is not None:
             where += " AND sequence IN (SELECT value FROM json_each(?))"
             params.append(json.dumps(sorted(sequences)))
+        if through is not None:
+            where += " AND sequence <= ?"
+            params.append(through)
         first = self.connection.execute(
             f"SELECT MIN(sequence) FROM events WHERE {where}", params
         ).fetchone()[0]

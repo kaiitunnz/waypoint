@@ -6959,7 +6959,7 @@ class SessionRuntime:
             preamble = fork_notes.preamble(self.get_session(source_session_id), plan)
         # Before the copy leaves the loop, where the fork's agent may already be
         # saying things.
-        self.storage.reserve_sequences(
+        last = self.storage.reserve_sequences(
             target_session_id, source_session_id, len(preamble) + 1
         )
         # The rows first: a file is saved before the event naming it is stored, so
@@ -6971,6 +6971,7 @@ class SessionRuntime:
             target_session_id,
             None if plan is None else plan.sequences,
             preamble,
+            last,
         )
         only: set[str] | None = None
         if plan is not None:

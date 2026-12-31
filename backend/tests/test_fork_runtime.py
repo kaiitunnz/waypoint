@@ -263,18 +263,23 @@ async def test_an_event_of_the_new_session_takes_no_copied_sequence(
     await _agent(runtime, EventKind.AGENT_OUTPUT, "one", item_id="i1")
     clone = storage.clone_events
 
-    def cloning(source_id: str, target_id: str, *args: Any) -> int:
-        # What the fork's own agent says while the copy waits for its thread.
+    def say(session_id: str, text: str) -> None:
         storage.append_event(
             EventRecord(
-                session_id=target_id,
+                session_id=session_id,
                 ts=datetime.now(UTC),
                 kind=EventKind.SYSTEM_NOTE,
-                text="a warning",
+                text=text,
                 metadata={},
-                sequence=storage.next_sequence(target_id),
+                sequence=storage.next_sequence(session_id),
             )
         )
+
+    def cloning(source_id: str, target_id: str, *args: Any) -> int:
+        # What both agents say while the copy waits for its thread.
+        say(source_id, "late in the source")
+        say(source_id, "later in the source")
+        say(target_id, "a warning")
         return clone(source_id, target_id, *args)
 
     monkeypatch.setattr(storage, "clone_events", cloning)

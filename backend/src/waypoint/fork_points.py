@@ -665,6 +665,12 @@ def map_events(
     filled = _fill(events, placed, queued, never_taken)
     if compaction is not None:
         _place_summaries(events, filled, compaction)
+    kept_through, compacted_at = _kept_through(events), _compacted_at(events)
+    # A session since moved to another conversation starts at no compaction.
+    if conversation_from is not None and not carried:
+        if kept_through is not None and kept_through < conversation_from:
+            kept_through = None
+        compacted_at = _compacted_at(events[started:])
     return TurnMap(
         events,
         filled,
@@ -675,12 +681,12 @@ def map_events(
         matches,
         frozenset(unheld),
         unwritten,
-        _kept_through(events),
+        kept_through,
         carried and conversation_from is not None,
         keyed,
         _told_in(events, turns, filled, keys_of),
         tuple(turn.at for turn in turns),
-        _compacted_at(events),
+        compacted_at,
     )
 
 

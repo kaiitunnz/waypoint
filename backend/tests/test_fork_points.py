@@ -1070,6 +1070,37 @@ def test_a_copy_under_other_ids_keeps_its_last_reply() -> None:
     assert kept(map_events(posted, turns("new-2")), 1) == [1, 2, 3]
 
 
+@pytest.mark.parametrize("kept_through", [2, None])
+@pytest.mark.parametrize(
+    ("conversation_from", "carried", "floored"),
+    [(None, False, True), (3, False, False), (3, True, True)],
+)
+def test_the_floor_stands_only_on_the_conversation_the_page_started_with(
+    kept_through: int | None,
+    conversation_from: int | None,
+    carried: bool,
+    floored: bool,
+) -> None:
+    """A /clear, then a later compaction, leaves what came between to be cut."""
+    origin: dict[str, Any] = {"compacted_at": _START.isoformat()}
+    if kept_through is not None:
+        origin["kept_through"] = kept_through
+    events = [
+        note(1, "Forked from “A”", **origin),
+        reply(2, "kept"),
+        said(3, "new"),
+        reply(4, "r1"),
+        said(5, "more"),
+        reply(6, "r2"),
+    ]
+    turns = [turn("new", "r1"), AgentTurn(frozenset({"r2"}), ("more",), at=_START)]
+    turn_map = map_events(
+        events, turns, conversation_from=conversation_from, carried=carried
+    )
+
+    assert turn_map.floor_turn([1]) == (1 if floored else None)
+
+
 def test_a_fork_of_a_compaction_fork_cannot_end_before_the_compaction() -> None:
     """Where the compaction kept nothing on the page, the origin note says when it
     ran."""

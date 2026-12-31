@@ -371,8 +371,8 @@ class _SessionCleaner:
         try:
             for picture in pending.pictures:
                 self._attachments.secure_picture(self._id, picture.encoded)
-        except (OSError, ValueError):
-            log.warning("cannot keep a picture of %s", self._id, exc_info=True)
+        except (OSError, ValueError) as error:
+            log.warning("cannot keep a picture of %s: %s", self._id, error)
             self.counts.pictures.unwritable += 1
             return False
         return True

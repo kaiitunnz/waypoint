@@ -152,11 +152,11 @@ class ToolPictures:
                 mime=picture.mime,
                 filename=picture.filename,
             )
-        except ValueError:
-            log.warning("cannot keep a picture of %s", session_id, exc_info=True)
+        except ValueError as error:
+            log.warning("cannot keep a picture of %s: %s", session_id, error)
             return PictureSkip.UNREADABLE
-        except OSError:
-            log.warning("cannot keep a picture of %s", session_id, exc_info=True)
+        except OSError as error:
+            log.warning("cannot keep a picture of %s: %s", session_id, error)
             return PictureSkip.UNWRITABLE
 
     def preview(

@@ -3159,6 +3159,9 @@ class _ForkingClient(FakeCodexClient):
     def request(
         self, method: str, params: dict[str, Any], *, response_model: Any
     ) -> Any:
+        if method == "thread/delete":
+            self.calls.append(("request", (method, params)))
+            return response_model.model_validate({})
         assert method == "thread/turns/list"
         assert (params["limit"], params["sortDirection"]) == (1, "desc")
         newest = [SimpleNamespace(id=turn) for turn in self.forked_turns[-1:]]
@@ -3183,7 +3186,7 @@ async def test_a_fork_through_a_turn_names_it_and_is_read_back() -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_fork_that_kept_more_than_asked_is_archived_and_fails() -> None:
+async def test_a_fork_that_kept_more_than_asked_is_deleted_and_fails() -> None:
     # An app server older than the parameter forks the whole thread.
     client = _ForkingClient(["t1", "t2", "t3"])
     adapter = _adapter_for(client)
@@ -3191,22 +3194,29 @@ async def test_a_fork_that_kept_more_than_asked_is_archived_and_fails() -> None:
     with pytest.raises(RuntimeError, match="forked more"):
         await adapter.fork_session("sess", "/tmp/work", "thread-src", last_turn_id="t2")
 
-    assert ("thread_archive", ("thread-forked",)) in client.calls
+    deleted = ("thread/delete", {"threadId": "thread-forked"})
+    assert ("request", deleted) in client.calls
     assert client.closed
 
 
 class _SeededClient(FakeCodexClient):
     """An app server that is given a new thread's items."""
 
-    def __init__(self, *, refuses: bool = False) -> None:
+    def __init__(
+        self, *, refuses: bool = False, delete_error: Exception | None = None
+    ) -> None:
         super().__init__()
         self.refuses = refuses
+        self.delete_error = delete_error
 
     def request(
         self, method: str, params: dict[str, Any], *, response_model: Any
     ) -> Any:
         self.calls.append(("request", (method, params)))
-        if self.refuses:
+        if method == "thread/delete":
+            if self.delete_error is not None:
+                raise self.delete_error
+        elif self.refuses:
             raise RuntimeError("invalid item")
         return response_model.model_validate({})
 
@@ -3232,7 +3242,7 @@ async def test_a_thread_can_start_with_items() -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_thread_whose_items_are_refused_is_archived() -> None:
+async def test_a_thread_whose_items_are_refused_is_deleted() -> None:
     client = _SeededClient(refuses=True)
     adapter = _adapter_for(client)
 
@@ -3241,9 +3251,38 @@ async def test_a_thread_whose_items_are_refused_is_archived() -> None:
     with pytest.raises(CodexItemsRefusedError, match="invalid item"):
         await adapter.inject_items("sess", [{}])
 
-    assert ("thread_archive", ("thread-1",)) in client.calls
+    assert ("request", ("thread/delete", {"threadId": "thread-1"})) in client.calls
+    assert ("thread_archive", ("thread-1",)) not in client.calls
     assert client.closed
     assert "sess" not in adapter._sessions
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("answer", "archived"),
+    [
+        # What 0.136.0 answers a call it does not know.
+        (
+            InvalidRequestError(
+                -32600, "Invalid request: unknown variant `thread/delete`"
+            ),
+            True,
+        ),
+        (MethodNotFoundError(-32601, "not supported yet"), True),
+        (InvalidRequestError(-32600, "thread is running"), False),
+    ],
+)
+async def test_a_discarded_thread_is_archived_where_it_cannot_be_deleted(
+    answer: Exception, archived: bool
+) -> None:
+    client = _SeededClient(delete_error=answer)
+    adapter = _adapter_for(client)
+    await adapter.start_session("sess", "/tmp/work")
+
+    await adapter.discard_session("sess")
+
+    assert (("thread_archive", ("thread-1",)) in client.calls) is archived
+    assert client.closed
 
 
 @pytest.mark.asyncio

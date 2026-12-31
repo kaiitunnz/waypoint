@@ -136,7 +136,7 @@ def read_report(client: CodexClient, source: ReportSource) -> str | None:
             response_model=ThreadTurnsListResponse,
         ).data
     except (InvalidRequestError, MethodNotFoundError) as exc:
-        if not _unsupported(exc):
+        if not unsupported_call(exc):
             raise
         turns = client.thread_read(source.thread_id, True).thread.turns
         if source.turn_id is not None:
@@ -154,9 +154,9 @@ def read_report(client: CodexClient, source: ReportSource) -> str | None:
     return _final_report(turns)
 
 
-def _unsupported(exc: JsonRpcError) -> bool:
-    """A CLI without the paginated thread reads: an unknown method, or a
-    known one it does not serve yet."""
+def unsupported_call(exc: JsonRpcError) -> bool:
+    """A CLI without the call, such as the paginated thread reads: an unknown
+    method, or a known one it does not serve yet."""
     return isinstance(exc, MethodNotFoundError) or "unknown variant" in exc.message
 
 

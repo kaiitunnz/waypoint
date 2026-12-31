@@ -22,6 +22,7 @@ from openai_codex.errors import (
 from openai_codex.generated.v2_all import (
     ModelListResponse,
     SkillsListResponse,
+    ThreadDeleteResponse,
     ThreadInjectItemsResponse,
     ThreadShellCommandResponse,
     ThreadTurnsListResponse,
@@ -66,6 +67,7 @@ from waypoint.backends.codex.subagents import (
     SubagentReport,
     read_report_within_deadline,
     report_source,
+    unsupported_call,
     with_report,
 )
 from waypoint.backends.diff_preview import DiffPreviewPayload, preview_to_metadata
@@ -148,6 +150,20 @@ _INTERRUPT_RESPONSES: dict[str, dict[str, Any]] = {
     "item/tool/requestUserInput": {"answers": {}},
     "item/permissions/requestApproval": {"permissions": {}},
 }
+
+
+def _delete_thread(client: CodexClient, thread_id: str) -> None:
+    """Delete the thread, or archive it on a CLI without the call. Blocking."""
+    try:
+        client.request(
+            "thread/delete",
+            {"threadId": thread_id},
+            response_model=ThreadDeleteResponse,
+        )
+    except (InvalidRequestError, MethodNotFoundError) as exc:
+        if not unsupported_call(exc):
+            raise
+        client.thread_archive(thread_id)
 
 
 def _interrupt_response(method: str) -> dict[str, Any]:
@@ -469,11 +485,12 @@ class CodexAppServerAdapter:
             raise RuntimeError("Codex forked more of the conversation than was asked")
 
     async def discard_session(self, session_id: str) -> None:
-        """Archive the session's thread and end the session."""
+        """Delete the thread of a new session that failed, and end the session.
+        Only for a thread that the same call has just made."""
         if (state := self._sessions.get(session_id)) is not None:
             with suppress(Exception):
                 await self._call_client(
-                    state, state.client.thread_archive, state.thread_id
+                    state, _delete_thread, state.client, state.thread_id
                 )
         await self.terminate_session(session_id)
 

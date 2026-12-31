@@ -102,7 +102,7 @@ export function ConfirmDialog({
     >
       <p className={styles.sentence}>{refusal?.detail ?? detail}</p>
       {/* There before a refusal, so assistive tech is watching when one arrives. */}
-      <span aria-live="assertive">
+      <span className={styles.live} aria-live="assertive">
         <VisuallyHidden>{refusal ? `${refusal.title}. ${refusal.detail}` : ""}</VisuallyHidden>
       </span>
     </Modal>

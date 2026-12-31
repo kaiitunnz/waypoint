@@ -69,7 +69,7 @@
 .modal {
   width: 100%;
   max-width: 400px;
-  /* `--visible-height` bounds it when iOS pans the page. */
+  /* Never taller than what shows: `dvh` does not shrink for the on-screen keyboard. */
   max-height: min(100%, calc(var(--visible-height) - 32px));
   border: 1px solid var(--line-strong);
   border-radius: var(--r-modal);

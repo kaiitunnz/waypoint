@@ -2,3 +2,9 @@
   overflow-wrap: anywhere;
   text-wrap: pretty;
 }
+
+/* Keeps the hidden copy inside the body's scroller: placed against the panel, reading it out can
+   scroll the buttons away. */
+.live {
+  position: relative;
+}

@@ -645,27 +645,39 @@ def _whole_lines(path):
     return 0
 
 
-def copy_prefix(src, dst, length):
-    """Write the first ``length`` bytes of ``src`` (-1: all its whole lines) to
-    ``dst``, readable by its owner only, whole or not at all."""
-    if length < 0:
-        length = _whole_lines(src)
+def _write_whole(dst, chunks):
+    """Write ``chunks`` to ``dst``, readable by its owner only, whole or not at
+    all."""
     partial = dst + ".partial"
     fd = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     try:
-        with open(src, "rb") as source, os.fdopen(fd, "wb") as target:
-            remaining = length
-            while remaining:
-                chunk = source.read(min(remaining, 1024 * 1024))
-                if not chunk:
-                    raise OSError("the file is shorter than " + str(length))
-                target.write(chunk)
-                remaining -= len(chunk)
+        with os.fdopen(fd, "wb") as target:
+            target.writelines(chunks)
         os.replace(partial, dst)
     except BaseException:
         if os.path.exists(partial):
             os.remove(partial)
         raise
+
+
+def _first_bytes(path, length):
+    """The first ``length`` bytes of ``path``, in chunks."""
+    with open(path, "rb") as source:
+        remaining = length
+        while remaining:
+            chunk = source.read(min(remaining, 1024 * 1024))
+            if not chunk:
+                raise OSError("the file is shorter than " + str(length))
+            yield chunk
+            remaining -= len(chunk)
+
+
+def copy_prefix(src, dst, length):
+    """Write the first ``length`` bytes of ``src`` (-1: all its whole lines) to
+    ``dst``."""
+    if length < 0:
+        length = _whole_lines(src)
+    _write_whole(dst, _first_bytes(src, length))
 
 
 # The records of a Claude transcript that ``parentUuid`` chains together.
@@ -680,7 +692,7 @@ class TranscriptFormatError(ValueError):
 def copy_range(src, dst, start, end):
     """Write the conversation the Claude transcript at ``src`` holds from byte
     ``start`` to byte ``end`` (-1: its last whole line) to ``dst``, as a
-    conversation of its own, readable by its owner only, whole or not at all.
+    conversation of its own.
 
     The first record starts the chain, a record whose parent is left out hangs
     from the one before it, and thinking is dropped: the API ties a thinking
@@ -688,17 +700,8 @@ def copy_range(src, dst, start, end):
     with open(src, "rb") as source:
         source.seek(start)
         data = source.read() if end < 0 else source.read(end - start)
-    lines = _rechained(data[: data.rfind(b"\n") + 1].splitlines(keepends=True))
-    partial = dst + ".partial"
-    fd = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    try:
-        with os.fdopen(fd, "wb") as target:
-            target.writelines(lines)
-        os.replace(partial, dst)
-    except BaseException:
-        if os.path.exists(partial):
-            os.remove(partial)
-        raise
+    lines = data[: data.rfind(b"\n") + 1].splitlines(keepends=True)
+    _write_whole(dst, _rechained(lines))
 
 
 def _rechained(lines):

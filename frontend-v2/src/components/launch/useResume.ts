@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 
 import { deleteThread, importBackendThread } from "@waypoint/web-core/api";
 import { agentTransports, type BackendCatalog } from "@waypoint/web-core/backends";
@@ -28,6 +28,10 @@ import type { Backend, SessionRecord, SessionTransport } from "@waypoint/web-cor
 import { handleAuthFailure } from "@/lib/auth";
 
 const THREAD_PAGE = 8;
+
+// The deletes in flight, by thread and where it is held. Outside the hook, so a form opened again
+// while one runs waits for it too.
+const removing = new Map<string, Promise<void>>();
 
 interface ResumeOptions {
   host: string;
@@ -149,27 +153,18 @@ export function useResume({
   const selected = threads.find((thread) => threadKey(thread) === selectedKey) ?? null;
   const loading = filter === "all" ? backends.some((id) => loadingByBackend[id]) : Boolean(loadingByBackend[filter]);
 
-  // The deletes in flight, by thread.
-  const removing = useRef(new Map<string, Promise<void>>());
-
-  // Asking again for a thread whose delete is in flight waits for that one.
-  function remove(thread: AgentThread) {
-    const key = threadKey(thread);
-    let running = removing.current.get(key);
+  async function remove(thread: AgentThread) {
+    const profile = threadProfileScope(thread.backend, formBackend, scopeProfile);
+    const key = [host, launchTargetId, profile, thread.backend, thread.id].join("\n");
+    let running = removing.get(key);
     if (!running) {
-      running = deleteThread(
-        host,
-        token,
-        thread.backend,
-        thread.id,
-        launchTargetId || null,
-        threadProfileScope(thread.backend, formBackend, scopeProfile),
-      )
-        .then(() => removeThread(thread.backend, thread.id))
-        .finally(() => removing.current.delete(key));
-      removing.current.set(key, running);
+      running = deleteThread(host, token, thread.backend, thread.id, launchTargetId || null, profile).finally(() =>
+        removing.delete(key),
+      );
+      removing.set(key, running);
     }
-    return running;
+    await running;
+    removeThread(thread.backend, thread.id);
   }
 
   async function resume(): Promise<SessionRecord | null> {

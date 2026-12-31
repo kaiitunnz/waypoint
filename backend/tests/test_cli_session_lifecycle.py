@@ -429,7 +429,7 @@ def test_fork_sends_the_points_the_server_offers(
 ) -> None:
     offers = {
         **_OFFERS,
-        "messages": {"from_sequence": 1, "start": True},
+        "messages": {"from_sequence": 1},
         "compaction": {"at": None, "ends": True},
     }
     prefix, calls = _server(
@@ -444,18 +444,6 @@ def test_fork_sends_the_points_the_server_offers(
 @pytest.mark.parametrize(
     ("answer", "flags", "error"),
     [
-        ((200, _OFFERS), ["--from", "compaction"], "no compaction to fork from"),
-        ((200, _OFFERS), ["--from", "3"], "cannot start a fork at a message"),
-        (
-            (200, {**_OFFERS, "compaction": {"at": None, "ends": False}}),
-            ["--through", "compaction"],
-            "cannot end a fork at its last compaction",
-        ),
-        (
-            (200, {**_OFFERS, "messages": None}),
-            ["--before", "5"],
-            "cannot end a fork at a message",
-        ),
         (
             (200, {**_OFFERS, "summary": {"focus": False}}),
             ["--from", "summary", "--focus", "x"],

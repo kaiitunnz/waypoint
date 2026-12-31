@@ -43,6 +43,7 @@ from waypoint.client import (
 from waypoint.context_watch.contracts import DEFAULT_FIRST, DEFAULT_SECOND, WatchConfig
 from waypoint.context_watch.texts import PROMPTS
 from waypoint.events import FORK_FAILED_METHOD, FORK_SUMMARY_METHOD
+from waypoint.fork_summaries import SUMMARY_DEADLINE_SECONDS
 from waypoint.item_streams import (
     MERGE_LOCK_BUDGET,
     MERGES_ITEMS_HEALTH_KEY,
@@ -3922,14 +3923,12 @@ _DeriveMessageArgument = Annotated[
 ]
 
 
-# How long the CLI waits for a new summary, past the server's own deadline, and
-# for the note of one once the fork has stopped working.
-_SUMMARY_WAIT_SECONDS = 31 * 60
+# Past the server's own deadline for a new summary.
+_SUMMARY_WAIT_SECONDS = SUMMARY_DEADLINE_SECONDS + 60
+# For the summary's note, once the fork has stopped working.
 _SUMMARY_NOTE_WAIT_SECONDS = 15.0
 _SUMMARY_POLL_SECONDS = 1.0
 
-
-# The values of ``--from`` and ``--through`` that are not an event sequence.
 _AT_COMPACTION = "compaction"
 _FROM_SUMMARY = "summary"
 _FROM_NOTHING = "nothing"
@@ -3943,8 +3942,8 @@ def _fork_points(
     before: int | None,
     focus: str | None,
 ) -> dict[str, dict[str, Any]]:
-    """The fork request's ``start`` and ``end``, after checking the server offers
-    them: a server that does not know them would fork everything."""
+    """The fork request's ``start`` and ``end``. The options are read first: a
+    server without that route would take the points and fork everything."""
     if start is None and through is None and before is None:
         return {}
     try:
@@ -3960,31 +3959,21 @@ def _fork_points(
     if start == _FROM_NOTHING:
         points["start"] = {"kind": "nothing"}
     elif start == _AT_COMPACTION:
-        if options.get("compaction") is None:
-            raise WaypointError("this session has no compaction to fork from")
         points["start"] = {"kind": "compaction"}
     elif start == _FROM_SUMMARY:
-        if (summary := options.get("summary")) is None:
-            raise WaypointError("this session cannot summarize itself")
-        if focus and not summary.get("focus"):
+        # The server drops a focus the agent does not take.
+        summary = options.get("summary")
+        if focus and summary is not None and not summary.get("focus"):
             raise WaypointError("this agent's summary takes no focus")
         points["start"] = {"kind": "summary", "focus": focus or ""}
     elif start is not None:
-        if not (options.get("messages") or {}).get("start"):
-            raise WaypointError("this session cannot start a fork at a message")
         points["start"] = {"kind": "message", "sequence": int(start)}
     if through == _AT_COMPACTION:
-        if not (options.get("compaction") or {}).get("ends"):
-            raise WaypointError("this session cannot end a fork at its last compaction")
         points["end"] = {"kind": "compaction"}
-    elif through is not None or before is not None:
-        if options.get("messages") is None:
-            raise WaypointError("this session cannot end a fork at a message")
-        points["end"] = (
-            {"kind": "before", "sequence": before}
-            if through is None
-            else {"kind": "through", "sequence": int(through)}
-        )
+    elif through is not None:
+        points["end"] = {"kind": "through", "sequence": int(through)}
+    elif before is not None:
+        points["end"] = {"kind": "before", "sequence": before}
     return points
 
 
@@ -4093,8 +4082,8 @@ def sessions_fork(
 ) -> None:
     """Fork a session: a new session that continues a copy of its conversation.
 
-    The web composer's ``/fork``; needs a fork-capable backend. A fork takes no
-    files back: the folder stays as it is. With MESSAGE, sends it to the new
+    The web composer's ``/fork``; needs a fork-capable backend. A fork does not
+    revert files. With MESSAGE, sends it to the new
     session, after its summary with ``--from summary``; if it can't be
     delivered, prints the new session with ``"send": "failed"`` (or
     ``"unknown"``) and exits 1.

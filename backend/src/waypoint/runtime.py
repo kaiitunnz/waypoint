@@ -3154,7 +3154,7 @@ class SessionRuntime:
         except BaseException:
             await self._discard_fork(created.id)
             raise
-        return self.get_session(created.id)
+        return self._launched_read(self.get_session(created.id))
 
     async def _plan_fork(
         self,

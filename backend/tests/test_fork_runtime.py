@@ -551,7 +551,8 @@ def _cloning(runtime: SessionRuntime, monkeypatch: pytest.MonkeyPatch) -> None:
         runtime.storage.create_session(
             source.model_copy(update={"id": "cloned", "title": overrides.title})
         )
-        return runtime.get_session("cloned")
+        # As a launch leaves its session: read, so a later note would show.
+        return runtime._launched_read(runtime.get_session("cloned"))
 
     monkeypatch.setattr(runtime, "clone_session_launch", clone)
 
@@ -581,6 +582,7 @@ async def test_a_fork_of_nothing_is_a_new_session_that_says_where_it_came_from(
     assert note.text == "Forked from “Notes (fork #2)”"
     assert note.metadata["method"] == FORK_ORIGIN_METHOD
     assert note.metadata["visibility"] == "important"
+    assert not forked.unread
     assert adapter.forks == []
 
 

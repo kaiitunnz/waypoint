@@ -245,7 +245,7 @@ class ForkPlan:
 
     # ``through`` keeps the conversation from its beginning, ``message`` from a
     # message, ``compaction`` from its last compaction, ``summary`` a new summary;
-    # ``nothing`` ends before the first turn, which is a clone.
+    # ``nothing`` takes none of the conversation, asked for or left by its end.
     kind: Literal["through", "message", "compaction", "summary", "nothing"]
     # The source events the fork's transcript copies, by sequence.
     sequences: frozenset[int] = frozenset()

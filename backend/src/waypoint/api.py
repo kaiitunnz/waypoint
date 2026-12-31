@@ -44,6 +44,8 @@ from waypoint.backends.base import (
     ShellSessionLookup,
     TerminalAppearance,
     TerminalAppearanceResolving,
+    ThreadCheckError,
+    ThreadContinuations,
 )
 from waypoint.backends.capabilities import BackendCapabilities
 from waypoint.backends.tmux.adapter import TmuxError
@@ -217,6 +219,27 @@ def _attachment_headers(spec: AttachmentSpec) -> dict[str, str]:
     if spec.kind == AttachmentKind.IMAGE:
         headers["Cache-Control"] = _IMMUTABLE
     return headers
+
+
+def _continued_thread_detail(
+    thread_id: str, continuing: list[str], using: dict[str | None, SessionRecord]
+) -> str:
+    """Why ``thread_id`` is kept, naming each thread that continues it by its
+    session where it has one."""
+    names = [
+        (
+            f'session "{session.title or session.id}"'
+            if (session := using.get(other))
+            else f"thread {other}"
+        )
+        for other in continuing
+    ]
+    if len(names) == 1:
+        kind = "session" if using.get(continuing[0]) else "thread"
+        first = f"delete that {kind} first"
+    else:
+        first = "delete those first"
+    return f"thread {thread_id} is in use by {', '.join(names)}; {first}"
 
 
 def _media_type(name: str) -> str:
@@ -690,16 +713,37 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # Refuse to delete a transcript still backing a Waypoint session — its
         # adapter resumes from that file, so removing it would break the live
         # session. (Discovery already hides imported threads from the list.)
-        for session in context.runtime.storage.list_sessions():
-            if session.backend == backend and plugin.native_thread_id(session) == (
-                thread_id
-            ):
+        using = {
+            plugin.native_thread_id(session): session
+            for session in context.runtime.storage.list_sessions()
+            if session.backend == backend
+        }
+        if session := using.get(thread_id):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    f"thread {thread_id} is in use by session {session.id}; "
+                    "delete that session first"
+                ),
+            )
+        # Nor one another thread's history continues: it could not resume.
+        if isinstance(plugin, ThreadContinuations):
+            try:
+                continuing = await plugin.continuing_threads(
+                    context.runtime, thread_id, launch_target_id, account_profile_id
+                )
+            except ThreadCheckError as exc:
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,
                     detail=(
-                        f"thread {thread_id} is in use by session {session.id}; "
-                        "delete that session first"
+                        f"thread {thread_id} was not deleted, as whether another "
+                        f"thread continues it cannot be told: {exc}"
                     ),
+                ) from exc
+            if continuing:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=_continued_thread_detail(thread_id, continuing, using),
                 )
         deleted = await plugin.delete_thread(
             context.runtime, thread_id, launch_target_id, account_profile_id

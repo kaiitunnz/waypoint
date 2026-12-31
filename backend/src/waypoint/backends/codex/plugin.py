@@ -47,6 +47,10 @@ from waypoint.backends.codex.adapter import (
     _apply_codex_args,
     default_client_factory,
 )
+from waypoint.backends.codex.continuations import (
+    local_continuations,
+    remote_continuations,
+)
 from waypoint.backends.codex.event_registry import stream_mark
 from waypoint.backends.codex.forking import (
     CodexCut,
@@ -528,6 +532,31 @@ class CodexPlugin(DefaultLaunchContract):
         )
         return bool(stdout.strip())
 
+    async def _local_thread_home(
+        self, runtime: "SessionRuntime", account_profile_id: str | None
+    ) -> Path:
+        """The Codex home a local thread is deleted from."""
+        env = await runtime.discovery_env(self.id, None, account_profile_id)
+        return local_codex_home(config_dir_for(self.capabilities, env))
+
+    async def continuing_threads(
+        self,
+        runtime: "SessionRuntime",
+        thread_id: str,
+        launch_target_id: str | None = None,
+        account_profile_id: str | None = None,
+    ) -> list[str]:
+        """The threads whose rollout continues ``thread_id``'s: its own forks."""
+        if not _UUID_RE.match(thread_id):
+            return []
+        if launch_target_id is None:
+            home = await self._local_thread_home(runtime, account_profile_id)
+            return await run_read(local_continuations, home, thread_id)
+        target = runtime._resolve_launch_target(launch_target_id, self.id)
+        if target is None:
+            return []
+        return await remote_continuations(target, thread_id)
+
     async def delete_thread(
         self,
         runtime: "SessionRuntime",
@@ -541,12 +570,8 @@ class CodexPlugin(DefaultLaunchContract):
             return False
         needle = f"-{thread_id}.jsonl"
         if launch_target_id is None:
-            launch_target = runtime._resolve_launch_target(launch_target_id, self.id)
-            env = await runtime.discovery_env(
-                self.id, launch_target, account_profile_id
-            )
-            config_dir = config_dir_for(self.capabilities, env)
-            sessions_dir = local_codex_home(config_dir) / "sessions"
+            home = await self._local_thread_home(runtime, account_profile_id)
+            sessions_dir = home / "sessions"
             if not sessions_dir.is_dir():
                 return False
             for entry in sessions_dir.glob("*/*/*/rollout-*.jsonl"):

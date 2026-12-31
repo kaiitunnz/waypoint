@@ -1,0 +1,240 @@
+"""Deleting a Codex thread that another thread continues is refused."""
+
+import json
+import os
+import uuid
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+
+from waypoint.api import create_app
+from waypoint.backends.base import ThreadCheckError
+from waypoint.backends.codex.continuations import (
+    local_continuations,
+    remote_continuations,
+)
+from waypoint.launch_targets import SshLaunchTargetConfig
+from waypoint.schemas import SessionRecord, SessionSource, SessionStatus
+from waypoint.settings import Settings
+
+
+def _rollout(
+    home: Path,
+    thread_id: str,
+    continues: str | None = None,
+    store: str = "sessions/2026/12/31",
+    **meta: Any,
+) -> Path:
+    path = home / store / f"rollout-2026-12-31T10-00-00-{thread_id}.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload: dict[str, Any] = {"id": thread_id, **meta}
+    if continues is not None:
+        payload["history_base"] = {"thread_id": continues, "end_byte_offset": 1}
+    path.write_text(json.dumps({"type": "session_meta", "payload": payload}) + "\n")
+    return path
+
+
+def _ids(count: int) -> list[str]:
+    return [str(uuid.uuid4()) for _ in range(count)]
+
+
+def _fork_of_fork(home: Path) -> list[str]:
+    """A thread, its fork, the fork's fork, and two threads that only name it."""
+    first, second, third, copy, other = _ids(5)
+    _rollout(home, first)
+    _rollout(home, second, continues=first, forked_from_id=first)
+    _rollout(home, third, continues=second, forked_from_id=second)
+    # A sub-agent given the context holds a copy of it, and needs no other file.
+    _rollout(home, copy, forked_from_id=first, parent_thread_id=first)
+    _rollout(home, other)
+    return [first, second, third]
+
+
+def test_only_a_thread_that_continues_one_is_found(tmp_path: Path) -> None:
+    first, second, third = _fork_of_fork(tmp_path)
+
+    assert local_continuations(tmp_path, first) == [second]
+    assert local_continuations(tmp_path, second) == [third]
+    assert local_continuations(tmp_path, third) == []
+
+
+def test_an_archived_fork_is_found(tmp_path: Path) -> None:
+    first, fork = _ids(2)
+    _rollout(tmp_path, first)
+    _rollout(tmp_path, fork, continues=first, store="archived_sessions")
+
+    assert local_continuations(tmp_path, first) == [fork]
+
+
+def test_a_home_without_rollouts_has_none(tmp_path: Path) -> None:
+    assert local_continuations(tmp_path / "none", _ids(1)[0]) == []
+
+
+@pytest.mark.parametrize("name", ["dangling", "compressed", "unknown form"])
+def test_a_rollout_that_cannot_be_checked_is_reported(
+    tmp_path: Path, name: str
+) -> None:
+    thread_id, other = _ids(2)
+    day = tmp_path / "sessions" / "2026" / "12" / "31"
+    day.mkdir(parents=True)
+    path = day / f"rollout-2026-12-31T10-00-00-{other}.jsonl"
+    if name == "dangling":
+        path.symlink_to(tmp_path / "gone")
+    elif name == "compressed":
+        path.with_name(path.name + ".zst").write_bytes(b"compressed")
+    else:
+        path.write_text(f'["history_base", "{thread_id}"]\n')
+
+    with pytest.raises(ThreadCheckError, match=path.name):
+        local_continuations(tmp_path, thread_id)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any folder")
+def test_a_folder_that_cannot_be_listed_is_reported(tmp_path: Path) -> None:
+    first = _ids(1)[0]
+    folder = _rollout(tmp_path, first).parent
+    folder.chmod(0)
+    try:
+        with pytest.raises(ThreadCheckError, match="cannot list"):
+            local_continuations(tmp_path, first)
+    finally:
+        folder.chmod(0o700)
+
+
+# ── over SSH ────────────────────────────────────────────────────────────────
+
+
+def _host(tmp_path: Path, home: Path, fails: bool = False) -> SshLaunchTargetConfig:
+    """A launch target whose ``ssh`` runs the command here, with ``home``."""
+    ssh = tmp_path / "ssh"
+    ssh.write_text(
+        "#!/bin/sh\n"
+        "for command; do :; done\n"
+        + ("exit 255\n" if fails else f'CODEX_HOME="{home}" sh -c "$command"\n')
+    )
+    ssh.chmod(0o755)
+    return SshLaunchTargetConfig(
+        id="box", name="Box", ssh_destination="box", ssh_bin=str(ssh)
+    )
+
+
+@pytest.mark.asyncio
+async def test_remote_finds_the_threads_that_continue_one(tmp_path: Path) -> None:
+    home = tmp_path / "a home"
+    first, second, third = _fork_of_fork(home)
+    archived = _ids(1)[0]
+    _rollout(home, archived, continues=first, store="archived_sessions")
+    target = _host(tmp_path, home)
+
+    assert sorted(await remote_continuations(target, first)) == sorted(
+        [second, archived]
+    )
+    assert await remote_continuations(target, third) == []
+
+
+@pytest.mark.asyncio
+async def test_remote_home_without_rollouts_has_none(tmp_path: Path) -> None:
+    target = _host(tmp_path, tmp_path / "none")
+
+    assert await remote_continuations(target, _ids(1)[0]) == []
+
+
+@pytest.mark.asyncio
+async def test_remote_host_that_does_not_answer_is_reported(tmp_path: Path) -> None:
+    target = _host(tmp_path, tmp_path, fails=True)
+
+    with pytest.raises(ThreadCheckError, match="Box did not answer"):
+        await remote_continuations(target, _ids(1)[0])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["compressed", "dangling"])
+async def test_remote_rollout_that_cannot_be_read_is_reported(
+    tmp_path: Path, name: str
+) -> None:
+    thread_id, other = _ids(2)
+    path = _rollout(tmp_path / "home", other)
+    if name == "compressed":
+        path = path.with_name(path.name + ".zst")
+        path.write_bytes(b"compressed")
+    else:
+        path.unlink()
+        path.symlink_to(tmp_path / "gone")
+
+    with pytest.raises(ThreadCheckError) as excinfo:
+        await remote_continuations(_host(tmp_path, tmp_path / "home"), thread_id)
+
+    assert "Box cannot read a rollout" in str(excinfo.value)
+    assert path.name in str(excinfo.value)
+
+
+# ── the API ─────────────────────────────────────────────────────────────────
+
+
+def _session(tmp_path: Path, thread_id: str) -> SessionRecord:
+    now = datetime.now(UTC)
+    return SessionRecord(
+        id="codex-fork",
+        backend="codex",
+        transport="codex_app_server",
+        source=SessionSource.MANAGED,
+        title="The fork",
+        cwd=str(tmp_path),
+        status=SessionStatus.EXITED,
+        created_at=now,
+        updated_at=now,
+        last_event_at=now,
+        raw_log_path=str(tmp_path / "raw"),
+        structured_log_path=str(tmp_path / "events"),
+        transport_state={"thread_id": thread_id},
+    )
+
+
+@pytest.mark.asyncio
+async def test_delete_is_refused_while_another_thread_continues_the_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "codex-home"
+    monkeypatch.setenv("CODEX_HOME", str(home))
+    first, fork = _ids(2)
+    parent = _rollout(home, first)
+    child = _rollout(home, fork, continues=first)
+    app = create_app(Settings(data_dir=tmp_path / "data"))
+    storage = app.state.context.storage
+    storage.create_session(_session(tmp_path, fork))
+    headers = {"Authorization": f"Bearer {app.state.context.tokens.issue().token}"}
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+
+        async def delete(thread_id: str) -> httpx.Response:
+            url = f"/api/backends/codex/threads/{thread_id}"
+            return await client.delete(url, headers=headers)
+
+        named = await delete(first)
+        storage.delete_session_record("codex-fork")
+        unnamed = await delete(first)
+
+        compressed = parent.with_name(parent.name + ".zst")
+        compressed.write_bytes(b"compressed")
+        unchecked = await delete(first)
+        compressed.unlink()
+
+        assert parent.exists()
+        assert (await delete(fork)).status_code == 200
+        assert (await delete(first)).status_code == 200
+
+    assert named.status_code == unnamed.status_code == unchecked.status_code == 409
+    assert named.json()["detail"] == (
+        f'thread {first} is in use by session "The fork"; delete that session first'
+    )
+    assert unnamed.json()["detail"] == (
+        f"thread {first} is in use by thread {fork}; delete that thread first"
+    )
+    assert unchecked.json()["detail"].startswith(f"thread {first} was not deleted")
+    assert compressed.name in unchecked.json()["detail"]
+    assert not parent.exists() and not child.exists()

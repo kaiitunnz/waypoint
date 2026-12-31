@@ -416,6 +416,14 @@ for a selected model whose `supported_efforts` is `null` (see below).
 `list_threads` returns plugin-specific summary objects; the API serialises via
 `model_dump`.
 
+A thread that a Waypoint session uses is not deleted. An agent whose threads can
+continue one another's history implements `ThreadContinuations`
+(`continuing_threads`), and a thread that another one continues is not deleted
+either: the refusal names each one, by its session's title where it has one.
+The check raises `ThreadCheckError` when it cannot read every record, which
+refuses the delete too. Codex implements it, as a fork's rollout can hold only
+what follows and name the thread it continues.
+
 Each model entry (`BackendModelOption`) carries a three-state
 `supported_efforts`: `null` (the default) means efforts are unknown, so the
 picker offers `effort_levels` and forwards the chosen level to the CLI

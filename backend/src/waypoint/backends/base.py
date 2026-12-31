@@ -157,6 +157,28 @@ class FreshThreadRestarting(Protocol):
         ...
 
 
+class ThreadCheckError(RuntimeError):
+    """Whether another thread continues one cannot be told."""
+
+
+@runtime_checkable
+class ThreadContinuations(Protocol):
+    """An agent whose threads can continue one another's history, so that
+    deleting one can leave another unable to resume."""
+
+    async def continuing_threads(
+        self,
+        runtime: "SessionRuntime",
+        thread_id: str,
+        launch_target_id: str | None,
+        account_profile_id: str | None,
+    ) -> list[str]:
+        """The ids of the threads that continue ``thread_id``, where
+        ``delete_thread`` would delete it from. Raises ``ThreadCheckError`` when
+        that cannot be told."""
+        ...
+
+
 @runtime_checkable
 class QuestionLifecycle(Protocol):
     """An agent that reports the liveness of its open AskUserQuestion requests

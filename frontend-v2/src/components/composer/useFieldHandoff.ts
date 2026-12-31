@@ -46,5 +46,7 @@ export function useFieldHandoff(ref: RefObject<HTMLTextAreaElement | null>, hand
     if (!caret || (active && active !== document.body && active !== node)) return;
     node.focus({ preventScroll: true });
     node.setSelectionRange(caret.start, caret.end);
+    // A field at its full height does not scroll to a caret set from here.
+    if (caret.end === node.value.length) node.scrollTop = node.scrollHeight;
   }, [ref, handoff, sessionId, disabled]);
 }

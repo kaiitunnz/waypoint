@@ -32,8 +32,8 @@ def diff_of(path: str, lines: int = 1) -> str:
 def diff_note(
     storage: Storage, session: str, turn: str, diff: str, *, old: bool = True
 ) -> None:
-    """A turn diff note as stored before the turn's last one alone was kept (``old``), or
-    as it is stored now."""
+    """A turn diff note. An ``old`` one has a running status and the diff in its
+    payload beside the preview; any other has the preview alone."""
     preview = build_preview("aggregate", files_from_unified_diff(diff, "Turn changes"))
     payload: dict[str, Any] = {"threadId": "thread", "turnId": turn}
     if old:

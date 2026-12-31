@@ -1673,7 +1673,7 @@ merged by the clients' own rules, with:
   what it holds of the item with it and drops later deliveries up to that
   sequence.
 
-A session never reuses a sequence a merge freed.
+A session never reuses a sequence a merge or a clean-up freed.
 
 An item must not continue across a server restart, or across a session's exit
 and resume. The server merges an item it saw begin, and leaves one whose events
@@ -1719,6 +1719,12 @@ the session removes it. Its id is a digest of its content. One over
 `max_upload_bytes`, one that is not valid base64, or one that cannot be written
 is taken out of the event and not stored.
 
+For any agent with `ResultPictures`, `waypoint maintenance clean-history` rewrites
+a stored tool result that still holds its pictures to the event a client is
+served. It leaves as it is a row with a picture that cannot be stored, a call
+holding a picture that no result of its session keeps, and a row of a turn that
+may still run.
+
 `AttachmentSpec` carries `width` and `height`, as displayed, for a PNG, JPEG,
 GIF, WebP or BMP picture. Both come from the file's header, so a picture cut
 short after its header still has them (a truncated WebP does not). A picture of
@@ -1757,9 +1763,6 @@ so, with `holds_more` set where it keeps content its preview shows only part of.
 Both are pure, and read stored events. The command deletes the earlier notes of
 a turn that is over, one that completed, that a later turn followed, or whose
 session exited. Codex implements it for its turn diff notes.
-
-The command also rewrites a stored tool result that still holds its pictures, for
-any agent with `ResultPictures`, to the event a client is served.
 
 ## Frontend catalog
 

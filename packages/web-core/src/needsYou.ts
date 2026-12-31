@@ -196,6 +196,14 @@ export function titleAndPath<T extends ShownTitle>(title: T, path: string | null
   return { title, path: namesPath(plainTitle(title), path, cwd) ? null : path };
 }
 
+// An ask's body, unless it says no more than the request's own title and the file, which a
+// card showing the path has said already.
+export function bodyBeyondFile(body: string | null, title: string, path: string | null, cwd: string): string | null {
+  if (body === null || path === null) return body;
+  const repeats = pathSpellings(path, cwd).flatMap((spelling) => [spelling, `${title} ${spelling}`, `${title} on ${spelling}`]);
+  return repeats.includes(body.trim()) ? null : body;
+}
+
 export interface AskLine {
   text: string;
   // A command or path, set in mono.

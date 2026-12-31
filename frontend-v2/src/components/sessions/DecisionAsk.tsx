@@ -1,6 +1,6 @@
 "use client";
 
-import { namesPath, needsHref, titleAndPath } from "@waypoint/web-core/needsYou";
+import { bodyBeyondFile, needsHref, titleAndPath } from "@waypoint/web-core/needsYou";
 import { askBodyLine, askPreview, askTitle, decisionView, inlineCommand, planPreview } from "@waypoint/web-core/pendingAskActions";
 import { revealRegionProps } from "@waypoint/web-core/revealField";
 import type { PendingApprovalAsk, PendingPlanAsk } from "@waypoint/web-core/types";
@@ -52,9 +52,7 @@ export function DecisionAsk({ ask, agent, now, openHref }: DecisionAskProps) {
         <PathLabel {...splitPath(below)} full={below} />
       </div>
     ) : null;
-  // A body that only says again which file is asked about is left out.
-  const line = askBodyLine(ask, cwd);
-  const body = line !== null && file !== null && namesPath(line, file, cwd) ? null : line;
+  const body = bodyBeyondFile(askBodyLine(ask, cwd), ask.title, file, cwd);
   const gist =
     planBody !== null ? (
       <p className={styles.clamp}>{planPreview(planBody)}</p>

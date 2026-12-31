@@ -6,6 +6,7 @@ import {
   askRow,
   askLine,
   askUserQuestions,
+  bodyBeyondFile,
   buildQueue,
   decodeNeedsId,
   gateRouteId,
@@ -359,5 +360,34 @@ describe("titleAndPath", () => {
     expect(titleAndPath(plain("Approve Edit"), path, cwd)).toEqual({ title: plain("Approve Edit"), path });
     expect(titleAndPath(plain("edit: edit (lib/src/parser/tokenizer.py)"), path, cwd)).toEqual({ title: plain("edit: edit (lib/src/parser/tokenizer.py)"), path });
     expect(titleAndPath(plain("Approve Bash"), null, cwd)).toEqual({ title: plain("Approve Bash"), path: null });
+  });
+});
+
+describe("bodyBeyondFile", () => {
+  const cwd = "/work/app";
+  const path = "/work/app/src/parser/tokenizer.py";
+  const left = (body: string | null, file: string | null = path) => bodyBeyondFile(body, "Approve Edit", file, cwd);
+
+  it("leaves out a body that is the request's title and the file, or the file alone", () => {
+    for (const body of [`Approve Edit on ${path}`, "Approve Edit on src/parser/tokenizer.py", "Approve Edit src/parser/tokenizer.py", path]) {
+      expect(left(body)).toBeNull();
+    }
+  });
+
+  it("keeps a body that says more than that, or names another file", () => {
+    for (const body of [
+      `Approve Edit on ${path}. It also rewrites the lock file.`,
+      `The sandbox blocks writing to ${path}`,
+      `Approve Write on ${path}`,
+      `Approve Edit on ${path}.bak`,
+      "Approve Edit on src/parser/lexer.py",
+    ]) {
+      expect(left(body)).toBe(body);
+    }
+  });
+
+  it("keeps any body where there is no file, and has none to keep where there is no body", () => {
+    expect(left("Approve Edit on *", null)).toBe("Approve Edit on *");
+    expect(left(null)).toBeNull();
   });
 });

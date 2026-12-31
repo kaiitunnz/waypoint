@@ -419,7 +419,8 @@ for a selected model whose `supported_efforts` is `null` (see below).
 A thread that a Waypoint session uses is not deleted. An agent whose threads can
 continue one another's history implements `ThreadContinuations`
 (`continuing_threads`), and a thread that another one continues is not deleted
-either: the refusal names each one, by its session's title where it has one.
+either: the refusal names each one by its session's title, else by the title
+`list_threads` gives it, else by its id.
 The check raises `ThreadCheckError` when it cannot read every record, which
 refuses the delete too. Codex implements it, as a fork's rollout can hold only
 what follows and name the thread it continues. For the same reason it implements

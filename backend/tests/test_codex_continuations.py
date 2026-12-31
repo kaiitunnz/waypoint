@@ -16,6 +16,7 @@ from waypoint.backends.codex.continuations import (
     local_continuations,
     remote_continuations,
 )
+from waypoint.backends.codex.schemas import CodexThreadSummary
 from waypoint.launch_targets import SshLaunchTargetConfig
 from waypoint.schemas import SessionRecord, SessionSource, SessionStatus
 from waypoint.settings import Settings
@@ -205,6 +206,17 @@ async def test_delete_is_refused_while_another_thread_continues_the_one(
     app = create_app(Settings(data_dir=tmp_path / "data"))
     storage = app.state.context.storage
     storage.create_session(_session(tmp_path, fork))
+    # What the list of threads to import holds, or the error reading it raises.
+    listed: list[CodexThreadSummary] = []
+    listings: list[Exception | None] = []
+
+    async def list_threads(*_: Any) -> list[CodexThreadSummary]:
+        if listings and (error := listings.pop()):
+            raise error
+        return listed
+
+    plugin = app.state.context.runtime.registry.get("codex")
+    monkeypatch.setattr(plugin, "list_threads", list_threads)
     headers = {"Authorization": f"Bearer {app.state.context.tokens.issue().token}"}
 
     async with httpx.AsyncClient(
@@ -218,6 +230,21 @@ async def test_delete_is_refused_while_another_thread_continues_the_one(
         named = await delete(first)
         storage.delete_session_record("codex-fork")
         unnamed = await delete(first)
+        now = datetime.now(UTC)
+        listed.append(
+            CodexThreadSummary(
+                id=fork,
+                title="Fix the login",
+                cwd=str(tmp_path),
+                created_at=now,
+                updated_at=now,
+            )
+        )
+        titled = await delete(first)
+        listed.append(listed[0].model_copy(update={"id": first}))
+        namesake = await delete(first)
+        listings.append(RuntimeError("no app-server"))
+        unlisted = await delete(first)
 
         archive = home / "archived_sessions" / child.name
         archive.parent.mkdir()
@@ -234,14 +261,21 @@ async def test_delete_is_refused_while_another_thread_continues_the_one(
         assert (await delete(fork)).status_code == 200
         assert (await delete(first)).status_code == 200
 
-    refused = (named, unnamed, archived, unchecked)
-    assert [response.status_code for response in refused] == [409] * 4
+    refused = (named, unnamed, titled, namesake, unlisted, archived, unchecked)
+    assert [response.status_code for response in refused] == [409] * 7
     assert named.json()["detail"] == (
         "In use by session “The fork”; delete that session first"
     )
     assert unnamed.json()["detail"] == (
         f"In use by thread {fork}; delete that thread first"
     )
+    assert titled.json()["detail"] == (
+        "In use by thread “Fix the login”; delete that thread first"
+    )
+    assert namesake.json()["detail"] == (
+        "In use by another thread “Fix the login”; delete that thread first"
+    )
+    assert unlisted.json()["detail"] == unnamed.json()["detail"]
     assert archived.json()["detail"] == (
         f"In use by archived thread {fork}; delete that thread first"
     )

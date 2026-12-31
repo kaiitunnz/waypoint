@@ -223,17 +223,25 @@ def _attachment_headers(spec: AttachmentSpec) -> dict[str, str]:
 
 
 def _continued_thread_detail(
-    continuing: list[ContinuingThread], using: dict[str | None, SessionRecord]
+    thread_id: str,
+    continuing: list[ContinuingThread],
+    using: dict[str | None, SessionRecord],
+    titles: dict[str, str],
 ) -> str:
     """Why a thread is kept, naming each thread that continues it by its session
-    where it has one."""
+    where it has one, else by its title in the list of threads to import."""
     names = []
     for other in continuing:
         if session := using.get(other.thread_id):
             names.append(f"session “{session.title or session.id}”")
         else:
             kind = "archived thread" if other.archived else "thread"
-            names.append(f"{kind} {other.thread_id}")
+            title = titles.get(other.thread_id)
+            # A fork takes its source's title until one of them is renamed.
+            if title and title == titles.get(thread_id):
+                kind = "another thread"
+            name = f"“{title}”" if title else other.thread_id
+            names.append(f"{kind} {name}")
     if len(names) == 1:
         noun = "session" if using.get(continuing[0].thread_id) else "thread"
         first = f"delete that {noun} first"
@@ -738,9 +746,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     detail=f"Not deleted, as its forks cannot be checked: {exc}",
                 ) from exc
             if continuing:
+                titles: dict[str, str] = {}
+                # The list leaves archived threads out.
+                if any(
+                    other.thread_id not in using and not other.archived
+                    for other in continuing
+                ):
+                    try:
+                        listed = await plugin.list_threads(
+                            context.runtime, launch_target_id, account_profile_id
+                        )
+                        titles = {thread.id: thread.title for thread in listed}
+                    except Exception:  # the refusal stands without a title
+                        log.warning("could not name %s threads", backend, exc_info=True)
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,
-                    detail=_continued_thread_detail(continuing, using),
+                    detail=_continued_thread_detail(
+                        thread_id, continuing, using, titles
+                    ),
                 )
         deleted = await plugin.delete_thread(
             context.runtime, thread_id, launch_target_id, account_profile_id

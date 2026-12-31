@@ -91,6 +91,52 @@ def _u(path):
     return os.path.expanduser(path)
 
 
+def file_size(path: str) -> int | None:
+    """The length of the file at ``path``, ``None`` where there is none."""
+    try:
+        return os.stat(path).st_size
+    except FileNotFoundError:
+        return None
+
+
+def starts_with(path: str, start: str) -> bool:
+    """Whether the file at ``path`` starts with all of the one at ``start``."""
+    with open(start, "rb") as shorter, open(path, "rb") as longer:
+        while True:
+            chunk = shorter.read(1 << 20)
+            if not chunk:
+                return True
+            if longer.read(len(chunk)) != chunk:
+                return False
+
+
+def copy_file(
+    src: str, dst: str, mode: int, replaces: int | None, within: float | None = None
+) -> None:
+    """Put a copy of ``src`` at ``dst``, whole or not at all. Raises ``OSError``,
+    leaving ``dst``, unless it still holds ``replaces`` bytes (``None``: no file)
+    and, with ``within``, no more than that many seconds have passed."""
+    started = time.monotonic()
+    final = os.path.realpath(dst)
+    handle, staged = tempfile.mkstemp(
+        suffix=".waypoint-copy", dir=os.path.dirname(final)
+    )
+    os.close(handle)
+    try:
+        shutil.copy2(src, staged)
+        os.chmod(staged, mode)
+        # Another switch, or an agent, may have written since the choice.
+        if file_size(final) != replaces:
+            raise OSError(dst + " changed while it was being copied")
+        # The caller may have given up, and a session started on ``dst``.
+        if within is not None and time.monotonic() - started > within:
+            raise OSError(dst + " was not copied within the time limit")
+        os.replace(staged, final)
+    finally:
+        if os.path.exists(staged):
+            os.remove(staged)
+
+
 def op_exists(path):
     emit({"exists": os.path.exists(_u(path))})
 
@@ -112,27 +158,16 @@ def op_readlink(path):
 
 def op_size(path):
     try:
-        emit({"size": os.stat(_u(path)).st_size})
-    except FileNotFoundError:
-        emit({"size": None})
+        emit({"size": file_size(_u(path))})
     except OSError as exc:
         emit({"error": str(exc)})
 
 
 def op_starts_with(path, start):
     try:
-        with open(_u(start), "rb") as shorter, open(_u(path), "rb") as longer:
-            while True:
-                chunk = shorter.read(1 << 20)
-                if not chunk:
-                    break
-                if longer.read(len(chunk)) != chunk:
-                    emit({"starts": False})
-                    return
+        emit({"starts": starts_with(_u(path), _u(start))})
     except OSError as exc:
         emit({"error": str(exc)})
-        return
-    emit({"starts": True})
 
 
 def op_listdir(path):
@@ -191,36 +226,12 @@ def op_symlink(path, target):
 
 
 def op_copy_file(src, dst, mode, replaces, within):
-    # A copy that fails part way leaves what was at ``dst`` as it was.
-    started = time.monotonic()
-    staged = None
+    held = None if replaces == "none" else int(replaces)
     try:
-        final = os.path.realpath(_u(dst))
-        handle, staged = tempfile.mkstemp(
-            suffix=".waypoint-copy", dir=os.path.dirname(final)
-        )
-        os.close(handle)
-        shutil.copy2(_u(src), staged)
-        os.chmod(staged, int(mode))
-        # Another switch, or an agent, may have written since the choice.
-        try:
-            held = str(os.stat(final).st_size)
-        except FileNotFoundError:
-            held = "none"
-        if held != replaces:
-            emit({"error": dst + " changed while it was being copied"})
-            return
-        # The caller may have given up, and a session started on ``dst``.
-        if time.monotonic() - started > float(within):
-            emit({"error": dst + " was not copied within the time limit"})
-            return
-        os.replace(staged, final)
+        copy_file(_u(src), _u(dst), int(mode), held, float(within))
     except OSError as exc:
         emit({"error": str(exc)})
         return
-    finally:
-        if staged is not None and os.path.exists(staged):
-            os.remove(staged)
     emit({"ok": True})
 
 

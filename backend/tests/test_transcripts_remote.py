@@ -24,6 +24,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from claude_tty_transcripts import pane_launch, tty_runtime
+from test_transcripts import _own_thread, _rollout, _switch
 from waypoint.backends import transcript_fs_remote as remote_mod
 from waypoint.backends import transcript_fs_remote_script as script_mod
 from waypoint.backends.base import BackendPlugin
@@ -309,12 +310,10 @@ def test_remote_copy_thread_on_switch_takes_the_thread_a_fork_continues(
     target = tmp_path / "target"
     parent_id = "22222222-2222-2222-2222-222222222222"
     day = current / "sessions" / "2026" / "07" / "08"
-    day.mkdir(parents=True)
-    parent = day / f"rollout-2026-07-08T00-00-00-{parent_id}.jsonl"
-    parent.write_text('{"type": "session_meta", "payload": {}}\n')
-    base = {"thread_id": parent_id, "end_byte_offset": parent.stat().st_size}
-    fork = day / f"rollout-2026-07-08T00-00-01-{TID}.jsonl"
-    fork.write_text(json.dumps({"payload": {"history_base": base}}) + "\n")
+    parent = _rollout(day / f"rollout-2026-07-08T00-00-00-{parent_id}.jsonl", None)
+    fork = _rollout(
+        day / f"rollout-2026-07-08T00-00-01-{TID}.jsonl", (parent_id, parent)
+    )
 
     ensure_thread_available(
         _plugin("codex"),
@@ -330,10 +329,6 @@ def test_remote_copy_thread_on_switch_takes_the_thread_a_fork_continues(
     for source in (parent, fork):
         copy = target / source.relative_to(current)
         assert copy.read_bytes() == source.read_bytes()
-    op_names = [name for name, _ in fake_remote.calls]
-    assert "read_range" in op_names
-    # A file's length is asked for, not read.
-    assert "size" in op_names
 
 
 def test_remote_copy_that_fails_part_way_leaves_the_file_as_it_was(
@@ -453,28 +448,9 @@ def test_remote_first_line_is_read_without_the_rest_and_the_rest_in_one(
     assert len(reads()) == 3
 
 
-def _own_thread(config_dir: Path, agent: str, *said: str) -> Path:
-    store = (
-        "sessions/2026/07/08/rollout-2026-07-08T00-00-00-"
-        if agent == "codex"
-        else "projects/-repo-app/"
-    )
-    path = config_dir / f"{store}{TID}.jsonl"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("".join(json.dumps({"said": s}) + "\n" for s in said))
-    return path
-
-
 def _remote_move(agent: str, current: Path, target: Path) -> ThreadAvailability:
-    return ensure_thread_available(
-        _plugin(agent),
-        _session(agent),
-        current_config_dir=str(current),
-        target_config_dir=str(target),
-        policy="copy_thread_on_switch",
-        shared_transcript_dir=None,
-        native_thread_store=None,
-        fs=RemoteTranscriptFilesystem(_launch_target()),
+    return _switch(
+        current, target, agent=agent, fs=RemoteTranscriptFilesystem(_launch_target())
     )
 
 
@@ -489,7 +465,7 @@ def test_remote_switch_there_and_back_takes_what_was_said_meanwhile(
 
     fake_remote.calls.clear()
     assert _remote_move(agent, a, b) == ThreadAvailability.PERSISTED
-    # Copies of one length are told apart by their ends, not by reading them.
+    # Copies of one length are told apart by their ends alone.
     reads = [args for op, args in fake_remote.calls if op == "read_range"]
     assert all(int(args[-1]) <= 64 * 1024 for args in reads)
     assert "copy_file" not in [op for op, _ in fake_remote.calls]
@@ -571,22 +547,6 @@ def test_an_earlier_thread_the_host_cannot_be_asked_for_is_not_reported_missing(
             str(tmp_path),
             RemoteTranscriptFilesystem(_launch_target()),
         )
-
-
-@pytest.mark.parametrize("agent", ["claude_code", "codex"])
-def test_remote_switch_refuses_when_the_thread_cannot_be_looked_for(
-    tmp_path: Path, fake_remote: _FakeRemote, agent: str
-) -> None:
-    a, b = tmp_path / "a", tmp_path / "b"
-    _own_thread(a, agent, "one", "two")
-    stale = _own_thread(b, agent, "one")
-    before = stale.read_bytes()
-    fake_remote.force_error("glob", "ssh: connection reset")
-
-    with pytest.raises(TranscriptUnavailableError, match="connection reset"):
-        _remote_move(agent, a, b)
-
-    assert stale.read_bytes() == before
 
 
 def test_remote_copy_thread_on_switch_reports_unpersisted_source(

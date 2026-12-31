@@ -155,8 +155,8 @@ def read_report(client: CodexClient, source: ReportSource) -> str | None:
 
 
 def unsupported_call(exc: JsonRpcError) -> bool:
-    """A CLI without the call, such as the paginated thread reads: an unknown
-    method, or a known one it does not serve yet."""
+    """Whether the CLI lacks the call: an unknown method, or a known one it does
+    not serve yet."""
     return isinstance(exc, MethodNotFoundError) or "unknown variant" in exc.message
 
 

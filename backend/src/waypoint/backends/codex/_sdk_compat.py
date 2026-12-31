@@ -14,13 +14,11 @@ return 400. We widen the union in place with an ``UnknownThreadItem`` fallback
 that preserves the whole item payload, so an unknown type degrades to a generic
 passthrough instead of failing the response. An after-validator rejects the
 *known* type literals so a genuinely malformed known item still fails loudly.
+Remove the widening once the pinned SDK's union catches up to the CLI.
 
 The ``ReasoningEffort`` enum grows in practice (codex 0.144.0 added ``max`` and
 ``ultra``), but the SDK's own ``ReasoningEffort`` is now an open ``str`` enum
 whose ``_missing_`` preserves any unknown string value, so no shim is needed.
-
-The widening is scoped deliberately -- a genuinely malformed response still fails
-loudly. Remove it once the pinned SDK's union catches up to the CLI.
 
 ``install_ended_turn_rerouting`` -- a notification can name a turn that has
 already completed: a subagent that finishes after its parent's turn ended

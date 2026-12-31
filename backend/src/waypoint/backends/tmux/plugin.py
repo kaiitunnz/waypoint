@@ -238,7 +238,7 @@ class TmuxPlugin:
         config_dir: str,
         fs: TranscriptFilesystem,
     ) -> list[EarlierTranscript]:
-        # Same delegation again: the wrapped agent knows what its files continue.
+        # The wrapped agent knows what its files continue.
         registry = get_registry()
         if session.backend == self.id or not registry.has_backend(session.backend):
             return []

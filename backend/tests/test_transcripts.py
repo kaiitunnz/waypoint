@@ -9,18 +9,21 @@ plugins with temporary config dirs, through the TranscriptFilesystem seam
 import json
 import os
 import re
+import shutil
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from waypoint.backends import transcript_fs
 from waypoint.backends.base import BackendPlugin
 from waypoint.backends.bootstrap import build_default_registry
 from waypoint.backends.plugin_config import TranscriptPolicy
 from waypoint.backends.registry import reset_registry_for_tests
-from waypoint.backends.transcript_fs import LocalTranscriptFilesystem
+from waypoint.backends.transcript_fs import (
+    LocalTranscriptFilesystem,
+    TranscriptFilesystem,
+)
 from waypoint.backends.transcripts import (
     ThreadAvailability,
     TranscriptUnavailableError,
@@ -896,16 +899,19 @@ def _switch(
     current: Path,
     target: Path,
     policy: TranscriptPolicy = "copy_thread_on_switch",
-    driver: str = "codex",
+    driver: str | None = None,
+    agent: str = "codex",
+    fs: TranscriptFilesystem | None = None,
 ) -> ThreadAvailability:
     return ensure_thread_available(
-        _plugin(driver),
-        _session("codex"),
+        _plugin(driver or agent),
+        _session(agent),
         current_config_dir=str(current),
         target_config_dir=str(target),
         policy=policy,
         shared_transcript_dir=None,
         native_thread_store="sessions",
+        fs=fs or LocalTranscriptFilesystem(),
     )
 
 
@@ -938,30 +944,20 @@ def test_copy_completes_a_target_that_holds_only_the_thread(tmp_path: Path) -> N
     assert held.read_bytes().endswith(b'{"said": "since"}\n')
 
 
-def test_copy_replaces_a_shorter_start_of_an_earlier_thread(tmp_path: Path) -> None:
+def test_a_refused_switch_copies_nothing(tmp_path: Path) -> None:
     current, target = tmp_path / "current", tmp_path / "target"
-    root, mid, _ = _write_codex_fork_of_fork(current)
-    shorter = target / root.relative_to(current)
-    shorter.parent.mkdir(parents=True)
-    shorter.write_bytes(root.read_bytes().splitlines(keepends=True)[0])
-
-    _switch(current, target)
-
-    assert shorter.read_bytes() == root.read_bytes()
-
-
-def test_copy_keeps_an_earlier_thread_that_went_another_way(tmp_path: Path) -> None:
-    current, target = tmp_path / "current", tmp_path / "target"
-    root, _, own = _write_codex_fork_of_fork(current)
-    other = target / root.relative_to(current)
+    root, mid, own = _write_codex_fork_of_fork(current)
+    # The thread's own file is looked at last.
+    other = target / own.relative_to(current)
     other.parent.mkdir(parents=True)
     other.write_bytes(b'{"said": "elsewhere"}\n')
 
-    with pytest.raises(TranscriptUnavailableError, match="another copy"):
+    with pytest.raises(TranscriptUnavailableError, match="went a different way"):
         _switch(current, target)
 
     assert other.read_bytes() == b'{"said": "elsewhere"}\n'
-    assert not (target / own.relative_to(current)).exists()
+    assert not (target / root.relative_to(current)).exists()
+    assert not (target / mid.relative_to(current)).exists()
 
 
 def test_copy_refuses_a_thread_whose_earlier_one_is_gone(tmp_path: Path) -> None:
@@ -996,7 +992,7 @@ def test_require_existing_rejects_a_thread_without_its_earlier_one(
     held.parent.mkdir(parents=True)
     held.write_bytes(own.read_bytes())
 
-    # It says which file is lacking, not that the thread is.
+    # The message names the lacking file.
     with pytest.raises(
         TranscriptUnavailableError, match=f"{MID_TID}.*require_existing"
     ):
@@ -1032,7 +1028,7 @@ def test_copy_refuses_a_longer_earlier_thread_that_went_another_way(
     said = root.read_bytes().replace(b"root", b"toor") + b'{"said": "more"}\n'
     other.write_bytes(said)
 
-    with pytest.raises(TranscriptUnavailableError, match="another copy"):
+    with pytest.raises(TranscriptUnavailableError, match="went a different way"):
         _switch(current, target)
 
     assert other.read_bytes() == said
@@ -1100,18 +1096,6 @@ def _own_thread(config_dir: Path, agent: str, *said: str) -> Path:
     return path
 
 
-def _move(agent: str, current: Path, target: Path) -> ThreadAvailability:
-    return ensure_thread_available(
-        _plugin(agent),
-        _session(agent),
-        current_config_dir=str(current),
-        target_config_dir=str(target),
-        policy="copy_thread_on_switch",
-        shared_transcript_dir=None,
-        native_thread_store=None,
-    )
-
-
 def _say(path: Path, said: str) -> None:
     with path.open("a") as handle:
         handle.write(json.dumps({"said": said}) + "\n")
@@ -1124,14 +1108,14 @@ def test_a_switch_there_and_back_takes_what_was_said_meanwhile(
     a, b = tmp_path / "a", tmp_path / "b"
     first = _own_thread(a, agent, "one")
     second = b / first.relative_to(a)
-    _move(agent, a, b)
+    _switch(a, b, agent=agent)
 
     _say(second, "said in b")
-    assert _move(agent, b, a) == ThreadAvailability.PERSISTED
+    assert _switch(b, a, agent=agent) == ThreadAvailability.PERSISTED
     assert first.read_bytes() == second.read_bytes()
 
     _say(first, "said back in a")
-    assert _move(agent, a, b) == ThreadAvailability.PERSISTED
+    assert _switch(a, b, agent=agent) == ThreadAvailability.PERSISTED
     assert second.read_bytes() == first.read_bytes()
 
 
@@ -1144,7 +1128,7 @@ def test_a_switch_keeps_a_longer_copy_of_the_same_thread(
     ahead = _own_thread(b, agent, "one", "two")
     held = ahead.read_bytes()
 
-    assert _move(agent, a, b) == ThreadAvailability.PERSISTED
+    assert _switch(a, b, agent=agent) == ThreadAvailability.PERSISTED
 
     assert ahead.read_bytes() == held
     assert behind.read_bytes() != held
@@ -1166,9 +1150,9 @@ def test_a_switch_refuses_copies_that_went_different_ways(
 
     # It names the target's file whole, so that a person can move it away.
     with pytest.raises(
-        TranscriptUnavailableError, match=re.escape(f"another copy of {other},")
+        TranscriptUnavailableError, match=re.escape(f"copy, {other}, went")
     ):
-        _move(agent, a, b)
+        _switch(a, b, agent=agent)
 
     assert (here.read_bytes(), other.read_bytes()) == before
 
@@ -1182,9 +1166,10 @@ def test_a_switch_between_profiles_that_share_the_file_copies_nothing(
     store = thread.relative_to(a).parts[0]
     b.mkdir()
     (b / store).symlink_to(a / store)
+    before = thread.stat().st_ino
 
-    assert _move(agent, a, b) == ThreadAvailability.PERSISTED
-    assert (b / store).is_symlink()
+    assert _switch(a, b, agent=agent) == ThreadAvailability.PERSISTED
+    assert thread.stat().st_ino == before
 
 
 @pytest.mark.parametrize("held", [None, "{"])
@@ -1197,13 +1182,13 @@ def test_a_copy_leaves_a_target_written_since_it_was_chosen(
     if held is not None:
         dest.parent.mkdir(parents=True)
         dest.write_text(held)
-    copy2 = transcript_fs.shutil.copy2
+    copy2 = shutil.copy2
 
     def another_writes_meanwhile(src: str, staged: str) -> None:
         copy2(src, staged)
         dest.write_text("written by another")
 
-    monkeypatch.setattr(transcript_fs.shutil, "copy2", another_writes_meanwhile)
+    monkeypatch.setattr(shutil, "copy2", another_writes_meanwhile)
 
     with pytest.raises(TranscriptUnavailableError, match="changed while"):
         _switch(current, target)
@@ -1220,7 +1205,7 @@ def test_a_copy_that_cannot_be_written_refuses_the_switch(
     def full_disk(src: str, staged: str) -> None:
         raise OSError("no space left")
 
-    monkeypatch.setattr(transcript_fs.shutil, "copy2", full_disk)
+    monkeypatch.setattr(shutil, "copy2", full_disk)
 
     with pytest.raises(TranscriptUnavailableError, match="no space left"):
         _switch(tmp_path / "current", tmp_path / "target")

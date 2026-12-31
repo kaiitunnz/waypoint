@@ -3,14 +3,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import (
-    TYPE_CHECKING,
-    Any,
-    Literal,
-    NamedTuple,
-    Protocol,
-    runtime_checkable,
-)
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple, Protocol, runtime_checkable
 
 from pydantic import BaseModel
 
@@ -189,9 +182,9 @@ class ThreadContinuations(Protocol):
         launch_target_id: str | None,
         account_profile_id: str | None,
     ) -> list[ContinuingThread]:
-        """The threads that continue ``thread_id``, where
-        ``delete_thread`` would delete it from. Raises ``ThreadCheckError`` when
-        that cannot be told."""
+        """The threads that continue ``thread_id``, looked for where
+        ``delete_thread`` deletes it. Raises ``ThreadCheckError`` when that
+        cannot be told."""
         ...
 
 

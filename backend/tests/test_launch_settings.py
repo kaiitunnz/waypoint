@@ -8,6 +8,7 @@ GET projection are covered directly.
 
 import asyncio
 import json
+import shutil
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -16,7 +17,6 @@ from typing import Any
 import pytest
 from fastapi import HTTPException
 
-from waypoint.backends import transcript_fs
 from waypoint.backends.account_profiles import probe_account
 from waypoint.backends.transcripts import ThreadAvailability
 from waypoint.restores import RESTORING_DETAIL
@@ -1274,9 +1274,9 @@ async def test_a_profile_switch_takes_what_the_agent_wrote_as_it_ended(
         # What an agent writes as it ends, after the first copy was taken.
         with thread.open("a") as handle:
             handle.write('\n{"type": "cost-state"}\n')
-        monkeypatch.setattr(transcript_fs.shutil, "copy2", copy_after_teardown)
+        monkeypatch.setattr(shutil, "copy2", copy_after_teardown)
 
-    copy2 = transcript_fs.shutil.copy2
+    copy2 = shutil.copy2
     loop = asyncio.get_running_loop()
     refused: list[str] = []
     seen: list[tuple[SessionStatus, bool]] = []

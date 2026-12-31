@@ -62,7 +62,7 @@ class RestoreCoordinator:
         # goes, each with the deadline on tearing it down.
         self._restarting: dict[str, asyncio.Timeout] = {}
         # Sessions whose restart has work to do between teardown and restore.
-        self._replacing: set[str] = set()
+        self._between_processes: set[str] = set()
         # Sessions being closed, which take no new restore.
         self._closing: Counter[str] = Counter()
         # Teardowns in flight, which can outlive the request that began them.
@@ -84,7 +84,7 @@ class RestoreCoordinator:
         return self._boot_tasks.get(session_id)
 
     def is_restoring(self, session_id: str) -> bool:
-        return session_id in self._restoring or session_id in self._replacing
+        return session_id in self._restoring or session_id in self._between_processes
 
     def holds_sends(self, session_id: str) -> bool:
         """Whether sends queue for the session: it is restoring or about to."""
@@ -154,16 +154,16 @@ class RestoreCoordinator:
                 self._restoring.pop(session_id, None)
 
     @contextmanager
-    def replacing(self, session_id: str) -> Iterator[None]:
+    def between_processes(self, session_id: str) -> Iterator[None]:
         """Hold the session as being restored while a restart, its old process
         gone, does what comes before the restore. That work bounds itself, so the
         restart's deadline is lifted."""
         self._disarm(session_id)
-        self._replacing.add(session_id)
+        self._between_processes.add(session_id)
         try:
             yield
         finally:
-            self._replacing.discard(session_id)
+            self._between_processes.discard(session_id)
 
     def _disarm(self, session_id: str) -> None:
         if deadline := self._restarting.get(session_id):

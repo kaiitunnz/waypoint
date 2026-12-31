@@ -4623,7 +4623,7 @@ class SessionRuntime:
         await self._cancel_context_usage_source(session.id)
         if copy_again is not None:
             # The agent wrote on until it ended, an interrupted reply included.
-            with self.restores.replacing(session.id):
+            with self.restores.between_processes(session.id):
                 await asyncio.sleep(_AGENT_EXIT_SECONDS)
                 try:
                     await asyncio.to_thread(copy_again)

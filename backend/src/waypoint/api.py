@@ -229,8 +229,7 @@ def _continued_thread_detail(
     titles: dict[str, str],
     agent: str,
 ) -> str:
-    """Why a thread is kept, naming each thread that continues it by its session
-    where it has one, else by its title in the list of threads to import."""
+    """Why a thread is kept, naming each thread that continues it."""
     names = []
     own = titles.get(thread_id)
     for other in continuing:
@@ -776,8 +775,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         thread_id, continuing, using, titles, plugin.label
                     ),
                 )
-        # The check above takes seconds on a large home, time enough for a
-        # session to start on the thread.
+        # A session can start on the thread while it is checked.
         refuse_while_in_use()
         deleted = await plugin.delete_thread(
             context.runtime, thread_id, launch_target_id, account_profile_id

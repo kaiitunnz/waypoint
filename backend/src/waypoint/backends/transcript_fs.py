@@ -9,19 +9,15 @@ policy branching.
 """
 
 import os
-import shutil
-import tempfile
 from collections.abc import Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
+from waypoint.backends import transcript_fs_remote_script as host_fs
 from waypoint.schemas import SessionRecord
 
 if TYPE_CHECKING:
     from waypoint.backends.base import BackendPlugin
-
-# How much of two files is compared at a time.
-_COMPARE_BYTES = 1024 * 1024
 
 
 class TranscriptFilesystem(Protocol):
@@ -84,12 +80,9 @@ class TranscriptFilesystem(Protocol):
         """
         ...
 
-    def glob(self, root: str, pattern: str) -> list[str]:
-        """The full paths ``pattern`` matches under ``root``, ``[]`` for none."""
-        ...
-
     def matches(self, root: str, pattern: str) -> list[str]:
-        """``glob``, raising when it cannot be told what is there."""
+        """The full paths ``pattern`` matches under ``root``, ``[]`` for none.
+        Over SSH, raises when the host cannot be asked."""
         ...
 
     def lines(self, path: str) -> Iterator[bytes]:
@@ -127,7 +120,7 @@ class TranscriptFilesystem(Protocol):
 
 
 class LocalTranscriptFilesystem:
-    """Today's pathlib/shutil behavior, exposed through the seam."""
+    """The seam over this machine's filesystem."""
 
     def exists(self, path: str) -> bool:
         return Path(path).exists()
@@ -159,50 +152,26 @@ class LocalTranscriptFilesystem:
         Path(path).symlink_to(target, target_is_directory=True)
 
     def copy_file(self, src: str, dst: str, mode: int, replaces: int | None) -> None:
-        # A copy that fails part way leaves what was at ``dst`` as it was.
-        final = os.path.realpath(dst)
-        handle, staged = tempfile.mkstemp(
-            suffix=".waypoint-copy", dir=os.path.dirname(final)
-        )
-        os.close(handle)
-        try:
-            shutil.copy2(src, staged)
-            os.chmod(staged, mode)
-            # Another switch, or an agent, may have written since the choice.
-            if self.size(final) != replaces:
-                raise OSError(f"{dst} changed while it was being copied")
-            os.replace(staged, final)
-        finally:
-            Path(staged).unlink(missing_ok=True)
+        host_fs.copy_file(src, dst, mode, replaces)
 
     def expanduser(self, path: str) -> str:
         return os.path.expanduser(path)
 
-    def glob(self, root: str, pattern: str) -> list[str]:
+    def matches(self, root: str, pattern: str) -> list[str]:
         base = Path(root).expanduser()
         if not base.is_dir():
             return []
         return sorted(str(match) for match in base.glob(pattern))
-
-    def matches(self, root: str, pattern: str) -> list[str]:
-        return self.glob(root, pattern)
 
     def lines(self, path: str) -> Iterator[bytes]:
         with Path(path).open("rb") as handle:
             yield from handle
 
     def size(self, path: str) -> int | None:
-        try:
-            return Path(path).stat().st_size
-        except FileNotFoundError:
-            return None
+        return host_fs.file_size(path)
 
     def starts_with(self, path: str, start: str) -> bool:
-        with Path(start).open("rb") as shorter, Path(path).open("rb") as longer:
-            while chunk := shorter.read(_COMPARE_BYTES):
-                if longer.read(len(chunk)) != chunk:
-                    return False
-        return True
+        return host_fs.starts_with(path, start)
 
     def read_bytes(self, path: str, offset: int, limit: int) -> bytes:
         with Path(path).open("rb") as handle:
@@ -215,4 +184,4 @@ class LocalTranscriptFilesystem:
         pattern = plugin.native_thread_artifact_glob(session)
         if pattern is None:
             return []
-        return self.glob(config_dir, pattern)
+        return self.matches(config_dir, pattern)

@@ -102,10 +102,7 @@ from waypoint.backends.plugin_config import (
 from waypoint.backends.tmux.plugin import TmuxPlugin
 from waypoint.backends.transcript_fs import TranscriptFilesystem
 from waypoint.backends.transcript_fs_remote import transcript_lines
-from waypoint.backends.transcripts import (
-    EarlierTranscript,
-    TranscriptUnavailableError,
-)
+from waypoint.backends.transcripts import EarlierTranscript, TranscriptUnavailableError
 from waypoint.fork_points import (
     BEFORE,
     CompactionCommand,

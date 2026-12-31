@@ -16,12 +16,13 @@ itself fails (timeout, dropped connection, bad output) rather than raising —
 the worst outcome is a wrong turn that itself degrades to a clean,
 non-destructive
 :class:`~waypoint.backends.transcripts.TranscriptUnavailableError` further down
-the policy (a stale symlink target compares unequal, a copy finds no source, a
-final re-check reports the thread still unavailable). ``matches``, ``glob_artifacts`` and
-``size`` raise that error instead: a switch that took "cannot tell" for "not
-there" would use or copy over an older thread. ``copy_boundary`` raises it too:
-its caller waits for a copy that is not written yet, and must not wait for a
-host that could not be asked. Mutating ops
+the policy (a stale symlink target compares unequal, a final re-check reports
+the thread still unavailable). ``matches``,
+``glob_artifacts``, ``size``, ``starts_with``, ``read_bytes`` and ``lines``
+raise that error instead: a switch that took "cannot tell" for "not there"
+would use or copy over an older thread. ``copy_boundary`` raises it too: its
+caller waits for a copy that is not written yet, and must not wait for a host
+that could not be asked. Mutating ops
 (``mkdir``/``chmod``/``rmdir``/``symlink``/``copy_file``/``readlink``/
 ``remove_files``/``replace_tree``/``remove_tree``) instead raise immediately on
 any failure — remote or transport — since there is no safe default for "did the
@@ -296,7 +297,7 @@ class RemoteTranscriptFilesystem:
             mtime_ns=mtime_ns,
         )
 
-    # -- mutating ops: raise on any failure, transport or remote
+    # -- ops that raise on any failure, transport or remote
 
     def starts_with(self, path: str, start: str) -> bool:
         # Compared on the host: the files can be large.
@@ -372,8 +373,7 @@ class RemoteTranscriptFilesystem:
             if not (data := self.read_bytes(path, offset, limit)):
                 break
             offset += len(data)
-            # Only the first read is small: a reader of the first record alone
-            # pays for no more, and a whole read costs one call more.
+            # A reader of only the first record pays for one small read.
             limit = _LINES_CHUNK_BYTES
             pieces = (rest + data).split(b"\n")
             rest = pieces.pop()

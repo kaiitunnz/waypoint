@@ -105,16 +105,13 @@ A forked Codex thread can continue its source's file (Codex 0.177 or newer), and
 then needs that file too, and so on back to the first. Every policy asks for the
 whole chain.
 
-A target of `copy_thread_on_switch` can already hold a copy of a file, left by an
+A target of `copy_thread_on_switch` can already hold a copy of a file, from an
 earlier switch. A shorter one is brought up to date and a longer one is kept.
 The switch is refused, with nothing copied, where the two copies went different
-ways, or where a file is missing or cannot be read.
-
-The thread is copied before the agent stops and again after. If the second copy
-fails, the session starts on the first, which lacks what the agent wrote as it
-ended, and a later switch back can find two copies that differ. A refusal over
-two different copies names the target's file: move it away and switch again to
-take the current profile's.
+ways, or where a file the thread needs is missing from the current profile or
+cannot be read. Copies can also go different ways where a switch could not copy
+what the agent wrote as it stopped. A refusal over two copies names the
+target's file: move it away and switch again to take the current profile's.
 
 #### How `symlink_shared` resolves transcripts
 

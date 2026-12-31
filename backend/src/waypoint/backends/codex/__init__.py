@@ -1,4 +1,4 @@
-from waypoint.backends.codex import (  # noqa: F401  (installs SDK enum tolerance on import)
+from waypoint.backends.codex import (  # noqa: F401  (installs the SDK shims on import)
     _sdk_compat,
 )
 from waypoint.backends.codex.permission_modes import (

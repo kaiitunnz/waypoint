@@ -285,7 +285,7 @@ def _walk(storage: Storage, session_id: str) -> Iterator[EventMark]:
         after = page[-1].sequence
 
 
-def _has_exited(storage: Storage, session_id: str) -> bool:
+def has_exited(storage: Storage, session_id: str) -> bool:
     session = storage.get_session(session_id)
     return session is not None and session.status == SessionStatus.EXITED
 
@@ -337,7 +337,7 @@ def merge_stored_items(
         spans = finished_item_spans(
             _walk(storage, session.id),
             plugin,
-            session_ended=partial(_has_exited, storage, session.id),
+            session_ended=partial(has_exited, storage, session.id),
         )
         merged = MergeStats()
         for batch in _batches(spans, batch_rows):

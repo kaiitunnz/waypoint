@@ -191,6 +191,7 @@ from waypoint.thread_refusals import (
     unchecked,
     used_by_session,
 )
+from waypoint.tool_pictures import KEEPS_TOOL_PICTURES_HEALTH_KEY
 from waypoint.usage_dashboard import add_provider_usage, build_dashboard
 from waypoint.workspace_fs import (
     LocalWorkspaceFilesystem,
@@ -398,7 +399,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/health")
     async def health() -> dict[str, Any]:
-        return {"status": "ok", MERGES_ITEMS_HEALTH_KEY: True}
+        return {
+            "status": "ok",
+            MERGES_ITEMS_HEALTH_KEY: True,
+            KEEPS_TOOL_PICTURES_HEALTH_KEY: True,
+        }
 
     @app.post("/api/auth/login")
     async def login(request: LoginRequest) -> Any:

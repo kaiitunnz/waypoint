@@ -436,6 +436,34 @@ class StreamedItems(Protocol):
         ...
 
 
+class SlimmedNote(NamedTuple):
+    """A turn's note as the agent stores it today."""
+
+    metadata: dict[str, Any]
+    # It keeps a copy of content its preview shows only part of.
+    holds_more: bool
+
+
+@runtime_checkable
+class SupersededTurnNotes(StreamedItems, Protocol):
+    """An agent that stored a turn's note again at each change to it, where only
+    the turn's last one is needed (see ``waypoint.history_cleanup``). Turns start
+    and end as ``stream_mark`` says."""
+
+    # What the clean-up calls these notes, in the plural.
+    superseded_note_name: str
+
+    def superseded_note_turn(self, metadata: Mapping[str, Any]) -> str | None:
+        """The turn whose note this is one state of, or ``None`` for any other
+        event. Pure."""
+        ...
+
+    def slim_note(self, metadata: Mapping[str, Any]) -> SlimmedNote | None:
+        """A turn's last note as it is stored today, or ``None`` where it already
+        is so. Pure."""
+        ...
+
+
 @runtime_checkable
 class ResultPictures(Protocol):
     """An agent whose tool results can hold pictures in their events (see

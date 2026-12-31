@@ -5,6 +5,7 @@ The per-type mapping to ``(kind, text, status)`` lives in
 plan/todo shapes that both the live adapter and history import share.
 """
 
+from collections.abc import Mapping
 from dataclasses import asdict, is_dataclass
 from typing import Any
 
@@ -96,6 +97,12 @@ def extract_item(payload: dict[str, Any]) -> dict[str, Any]:
 
 # A turn's whole diff so far, resent at every edit.
 TURN_DIFF_METHOD = "turn/diff/updated"
+
+
+def without_diff(payload: Mapping[str, Any]) -> dict[str, Any]:
+    """A turn diff's payload as stored: the note's preview carries the diff."""
+    return {key: value for key, value in payload.items() if key != "diff"}
+
 
 # Codex item types whose completed form carries a terminal status (commands
 # also carry an exitCode).

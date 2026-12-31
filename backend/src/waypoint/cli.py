@@ -10,7 +10,7 @@ import sqlite3
 import subprocess
 import sys
 import time
-from collections.abc import AsyncIterator, Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from importlib.metadata import PackageNotFoundError
@@ -25,6 +25,7 @@ import yaml
 from websockets.exceptions import WebSocketException
 
 from waypoint.api import create_app
+from waypoint.attachments import AttachmentStore
 from waypoint.backends.account_profiles import (
     account_profile_static_checks,
     backend_hosts_account_profiles,
@@ -44,6 +45,11 @@ from waypoint.context_watch.contracts import DEFAULT_FIRST, DEFAULT_SECOND, Watc
 from waypoint.context_watch.texts import PROMPTS
 from waypoint.events import FORK_FAILED_METHOD, FORK_SUMMARY_METHOD
 from waypoint.fork_summaries import SUMMARY_DEADLINE_SECONDS
+from waypoint.history_cleanup import (
+    CleanupReport,
+    SessionCleanup,
+    clean_history,
+)
 from waypoint.item_streams import (
     MERGE_LOCK_BUDGET,
     MERGES_ITEMS_HEALTH_KEY,
@@ -64,6 +70,7 @@ from waypoint.schemas import (
 from waypoint.settings import Settings, load_settings
 from waypoint.storage import MergeStats, Storage
 from waypoint.telemetry.ingest import TelemetryIngester
+from waypoint.tool_pictures import KEEPS_TOOL_PICTURES_HEALTH_KEY, ToolPictures
 from waypoint.transports.base import RESTART_REQUIRED_DETAIL
 
 # Statuses that, by default, end a `sessions wait`: the session is idle,
@@ -6946,6 +6953,180 @@ def maintenance_merge_streamed_events(
     )
 
 
+def _session_cleanup_line(cleanup: SessionCleanup) -> str:
+    parts = []
+    if notes := cleanup.notes:
+        parts.append(
+            f"{notes.removed:,} notes removed, {notes.slimmed:,} rewritten, "
+            f"{notes.freed / 1e6:.1f} MB"
+        )
+    if pictures := cleanup.pictures:
+        parts.append(
+            f"{pictures.events:,} events without their pictures, "
+            f"{pictures.freed / 1e6:.1f} MB"
+        )
+    if cleanup.changed:
+        parts.append(f"{cleanup.changed:,} changed while read")
+    return "; ".join(parts)
+
+
+def _cleanup_summary(report: CleanupReport, *, applied: bool) -> Iterator[str]:
+    """What a run of clean-history freed, or would free."""
+    notes, pictures = report.total.notes, report.total.pictures
+    done = "gives" if applied else "would give"
+    if notes:
+        name = " and ".join(sorted(report.note_names)) or "notes"
+        yield (
+            f"Superseded {name}: {notes.removed:,} "
+            f"{'removed' if applied else 'to remove'} and {notes.slimmed:,} "
+            f"{'rewritten' if applied else 'to rewrite'} in "
+            f"{report.note_sessions:,} sessions; the database {done} back "
+            f"{notes.freed / 1e6:.1f} MB."
+        )
+    if notes.kept_whole:
+        yield (
+            f"  {notes.kept_whole:,} of the last notes "
+            f"{'still hold' if applied else 'would keep'} their whole diff, "
+            "which their preview shows only part of."
+        )
+    if pictures:
+        take = "take" if applied else "would take"
+        yield (
+            f"Pictures in old events: {pictures.events:,} events in "
+            f"{report.picture_sessions:,} sessions; the database {done} back "
+            f"{pictures.freed / 1e6:.1f} MB, and new picture files {take} "
+            f"{pictures.file_bytes / 1e6:.1f} MB ({pictures.files:,} files; "
+            f"{pictures.saved_before:,} pictures were saved already)."
+        )
+    left = [
+        f"{count:,} {why}"
+        for count, why in (
+            (pictures.too_large, "with a picture too large to keep"),
+            (pictures.unreadable, "with a picture that is not base64"),
+            (pictures.unwritable, "whose picture could not be written"),
+            (pictures.unkept_calls, "calls with a picture no result keeps"),
+            (pictures.running, "of a turn that may still run"),
+        )
+        if count
+    ]
+    if left:
+        yield f"  Events left as they are: {', '.join(left)}."
+    if report.total.changed:
+        yield f"{report.total.changed:,} rows changed while read; run it again."
+
+
+def _sqlite_temp_dir() -> Path:
+    """Where SQLite puts the temporary file of a vacuum, by its own order."""
+    for candidate in (
+        os.environ.get("SQLITE_TMPDIR"),
+        os.environ.get("TMPDIR"),
+        "/var/tmp",
+        "/usr/tmp",
+        "/tmp",
+    ):
+        if candidate and os.path.isdir(candidate):
+            if os.access(candidate, os.W_OK | os.X_OK):
+                return Path(candidate)
+    return Path(".")
+
+
+def _vacuum_advice(database: Path, kept_bytes: int) -> str:
+    """The next step after a clean-up, with the free space it needs and where."""
+    temp = _sqlite_temp_dir()
+    # VACUUM writes the new database to a temporary file and then, through the
+    # write-ahead log, back into place: each takes about its size.
+    need = kept_bytes * 1.1
+    if temp.stat().st_dev == database.parent.stat().st_dev:
+        where = (
+            f"about {2 * need / 1e9:.1f} GB free on the disk that holds "
+            f"{database.parent} and {temp}"
+        )
+    else:
+        where = (
+            f"about {need / 1e9:.1f} GB free beside the database in "
+            f"{database.parent}, and as much in {temp} for a temporary file "
+            "(SQLITE_TMPDIR chooses another folder)"
+        )
+    return (
+        "The database file shrinks only by `waypoint maintenance vacuum`, run "
+        f"with the server stopped. It needs {where}."
+    )
+
+
+@maintenance_app.command("clean-history")
+def maintenance_clean_history(
+    ctx: typer.Context,
+    session: Annotated[
+        list[str] | None,
+        typer.Option("--session", help="Only this session. Repeatable."),
+    ] = None,
+    yes: Annotated[
+        bool,
+        typer.Option(
+            "--yes",
+            help="Confirm the clean-up. Without this flag the command is a dry run.",
+        ),
+    ] = False,
+) -> None:
+    """Free the space old history takes; conversations stay whole.
+
+    Removes the turn diff notes that a later note of the same turn replaced, and
+    moves the pictures tool results hold in the database into attachment files.
+    Without --yes it only says what it would free. It runs beside the server, which
+    must be on this version, and running it again finishes a stopped run. The
+    database file shrinks after `maintenance vacuum`, with the server stopped.
+    """
+    settings = _settings_from_ctx(ctx)
+    if not settings.database_path.is_file():
+        typer.echo(f"No database at {settings.database_path}.", err=True)
+        raise typer.Exit(code=1)
+    if yes:
+        backend = _probe_backend(settings)
+        if backend.listening and not backend.keeps_tool_pictures:
+            typer.echo(
+                f"Cannot confirm that the server at {base_url(settings)} serves "
+                "pictures kept as files. Restart it on this version, or stop it, "
+                "before cleaning its history.",
+                err=True,
+            )
+            raise typer.Exit(code=1)
+
+    session_ids = dict.fromkeys(session or ())
+    storage = Storage(settings.database_path, read_only=not yes)
+    try:
+        if unknown := [one for one in session_ids if not storage.get_session(one)]:
+            raise typer.BadParameter(
+                f"No session {', '.join(unknown)}.", param_hint="--session"
+            )
+        attachments = AttachmentStore(settings.attachments_dir)
+        registry = get_registry()
+        report = clean_history(
+            storage,
+            registry,
+            ToolPictures(storage, registry, attachments, settings),
+            attachments,
+            apply=yes,
+            session_ids=session_ids,
+            on_session=lambda session_id, cleanup: typer.echo(
+                f"{session_id}: {_session_cleanup_line(cleanup)}"
+            ),
+        )
+        kept = storage.used_bytes()
+    finally:
+        storage.close()
+    summary = list(_cleanup_summary(report, applied=yes))
+    for line in summary or ["Nothing to clean."]:
+        typer.echo(line)
+    if not yes:
+        if report.total:
+            typer.echo("Dry run: nothing was changed. Run with --yes to clean.")
+            # What the database would hold once cleaned.
+            kept -= report.total.notes.freed + report.total.pictures.freed
+        else:
+            return
+    typer.echo(_vacuum_advice(settings.database_path, max(kept, 0)))
+
+
 @maintenance_app.command("vacuum")
 def maintenance_vacuum(ctx: typer.Context) -> None:
     """Run SQLite VACUUM."""
@@ -7027,6 +7208,8 @@ class _Backend(NamedTuple):
     listening: bool
     # Whether it says it merges streamed items.
     merges_items: bool
+    # Whether it says it serves the pictures a cleaned row no longer holds.
+    keeps_tool_pictures: bool
 
 
 def _probe_backend(settings: Settings) -> _Backend:
@@ -7037,11 +7220,14 @@ def _probe_backend(settings: Settings) -> _Backend:
         response = httpx.get(f"{base_url(settings)}/health", timeout=5.0)
         body = response.json()
     except httpx.ConnectError:
-        return _Backend(False, False)
+        return _Backend(False, False, False)
     except (httpx.HTTPError, ValueError):
-        return _Backend(True, False)
+        return _Backend(True, False, False)
+    body = body if isinstance(body, dict) else {}
     return _Backend(
-        True, isinstance(body, dict) and body.get(MERGES_ITEMS_HEALTH_KEY) is True
+        True,
+        body.get(MERGES_ITEMS_HEALTH_KEY) is True,
+        body.get(KEEPS_TOOL_PICTURES_HEALTH_KEY) is True,
     )
 
 

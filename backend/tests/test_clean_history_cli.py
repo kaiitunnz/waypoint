@@ -1,0 +1,135 @@
+"""The ``waypoint maintenance clean-history`` command."""
+
+from pathlib import Path
+from typing import Any
+
+import click
+import httpx
+import pytest
+from typer.testing import CliRunner
+
+from history_data import old_history
+from waypoint.api import create_app
+from waypoint.cli import app
+from waypoint.settings import Settings, load_settings
+from waypoint.storage import Storage
+from waypoint.tool_pictures import KEEPS_TOOL_PICTURES_HEALTH_KEY
+
+runner = CliRunner()
+
+
+def _config(tmp_path: Path) -> Path:
+    cfg = tmp_path / "waypoint.yaml"
+    cfg.write_text(f"data_dir: {tmp_path / 'data'}\n", encoding="utf-8")
+    return cfg
+
+
+def _database(tmp_path: Path) -> Path:
+    return tmp_path / "data" / "waypoint.db"
+
+
+@pytest.fixture(autouse=True)
+def only_the_test_database(tmp_path: Path) -> None:
+    # The command rewrites whatever database the settings resolve to.
+    resolved = load_settings(_config(tmp_path)).database_path
+    assert resolved.is_relative_to(tmp_path), resolved
+
+
+@pytest.fixture(autouse=True)
+def no_server(monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse(*_args: Any, **_kwargs: Any) -> None:
+        raise httpx.ConnectError("no server")
+
+    monkeypatch.setattr("waypoint.cli.httpx.get", refuse)
+
+
+def _history(tmp_path: Path) -> None:
+    (tmp_path / "data").mkdir()
+    storage = Storage(_database(tmp_path))
+    old_history(storage, big="QUFB" * 100)
+    storage.close()
+
+
+def _run(tmp_path: Path, *args: str) -> Any:
+    return runner.invoke(
+        app,
+        ["--config", str(_config(tmp_path)), "maintenance", "clean-history", *args],
+        catch_exceptions=False,
+        env={"COLUMNS": "200"},
+    )
+
+
+def test_a_dry_run_says_what_it_would_free_and_the_next_step(tmp_path: Path) -> None:
+    _history(tmp_path)
+    content = _database(tmp_path).read_bytes()
+
+    result = _run(tmp_path)
+
+    assert result.exit_code == 0, result.output
+    assert _database(tmp_path).read_bytes() == content
+    assert "Superseded turn diff notes: 4 to remove and 4 to rewrite" in result.output
+    assert "Pictures in old events: " in result.output
+    assert "1 of the last notes would keep their whole diff" in result.output
+    assert "Dry run: nothing was changed. Run with --yes to clean." in result.output
+    assert "`waypoint maintenance vacuum`" in result.output
+    assert "GB free" in result.output
+
+
+def test_apply_cleans_and_a_second_run_finds_nothing(tmp_path: Path) -> None:
+    _history(tmp_path)
+
+    first = _run(tmp_path, "--yes")
+    second = _run(tmp_path, "--yes")
+
+    assert first.exit_code == 0, first.output
+    assert "Superseded turn diff notes: 4 removed and 4 rewritten" in first.output
+    assert "Superseded" not in second.output
+
+
+def test_session_limits_the_run_and_an_unknown_one_is_refused(tmp_path: Path) -> None:
+    _history(tmp_path)
+
+    one = _run(tmp_path, "--session", "claude")
+    unknown = _run(tmp_path, "--session", "nope")
+
+    assert "claude: " in one.output and "codex-done: " not in one.output
+    assert unknown.exit_code != 0
+    # CI colours usage errors, which splits words apart.
+    assert "No session nope" in click.unstyle(unknown.output)
+
+
+def test_apply_runs_only_beside_a_server_that_serves_cleaned_rows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _history(tmp_path)
+    content = _database(tmp_path).read_bytes()
+    health: dict[str, Any] = {"status": "ok"}
+    monkeypatch.setattr(
+        "waypoint.cli.httpx.get",
+        lambda *_a, **_k: httpx.Response(200, json=health),
+    )
+
+    old = _run(tmp_path, "--yes")
+
+    assert old.exit_code == 1
+    assert "Restart it on this version" in old.output
+    assert _database(tmp_path).read_bytes() == content
+    health[KEEPS_TOOL_PICTURES_HEALTH_KEY] = True
+    assert _run(tmp_path, "--yes").exit_code == 0
+
+
+def test_no_database_is_an_error_not_a_new_one(tmp_path: Path) -> None:
+    result = _run(tmp_path)
+
+    assert result.exit_code == 1
+    assert "No database at" in result.output
+    assert not _database(tmp_path).exists()
+
+
+async def test_the_server_says_it_serves_cleaned_rows(tmp_path: Path) -> None:
+    settings = Settings(data_dir=tmp_path / "data")
+    transport = httpx.ASGITransport(app=create_app(settings))
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        body = (await client.get("/health")).json()
+
+    assert body[KEEPS_TOOL_PICTURES_HEALTH_KEY] is True

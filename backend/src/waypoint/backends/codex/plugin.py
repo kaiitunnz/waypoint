@@ -33,6 +33,7 @@ from waypoint.backends.base import (
     DefaultLaunchContract,
     ForkPlan,
     PendingPlanApproval,
+    SlimmedNote,
     StreamMark,
     config_dir_for,
 )
@@ -53,7 +54,11 @@ from waypoint.backends.codex.continuations import (
     local_continuations,
     remote_continuations,
 )
-from waypoint.backends.codex.event_registry import stream_mark
+from waypoint.backends.codex.event_registry import (
+    slim_turn_diff_note,
+    stream_mark,
+    turn_diff_turn,
+)
 from waypoint.backends.codex.forking import (
     CodexCut,
     CodexStart,
@@ -1008,6 +1013,14 @@ class CodexPlugin(DefaultLaunchContract):
 
     def stream_mark(self, metadata: Mapping[str, Any]) -> StreamMark:
         return stream_mark(metadata)
+
+    superseded_note_name = "turn diff notes"
+
+    def superseded_note_turn(self, metadata: Mapping[str, Any]) -> str | None:
+        return turn_diff_turn(metadata)
+
+    def slim_note(self, metadata: Mapping[str, Any]) -> SlimmedNote | None:
+        return slim_turn_diff_note(metadata)
 
     def split_result_pictures(
         self, text: str, metadata: Mapping[str, Any]

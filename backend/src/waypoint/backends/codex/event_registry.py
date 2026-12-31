@@ -16,7 +16,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from waypoint.backends.base import StreamMark
+from waypoint.backends.base import SlimmedNote, StreamMark
 from waypoint.backends.codex import subagents
 from waypoint.backends.codex.command_line import unwrap_shell_command
 from waypoint.backends.codex.normalize import (
@@ -28,6 +28,7 @@ from waypoint.backends.codex.normalize import (
     format_todo_list,
     is_retryable_error,
     map_turn_status,
+    without_diff,
 )
 from waypoint.backends.codex.questions import async_questions, is_async_message
 from waypoint.backends.diff_preview import build_preview, files_from_unified_diff
@@ -857,3 +858,41 @@ def stream_mark(metadata: Mapping[str, Any]) -> StreamMark:
         ends_turn=method == "turn/completed",
         starts_turn=method == "turn/started",
     )
+
+
+def turn_diff_turn(metadata: Mapping[str, Any]) -> str | None:
+    """The turn whose diff a stored event notes, or ``None``."""
+    if metadata.get("method") != TURN_DIFF_METHOD:
+        return None
+    payload = metadata.get("payload")
+    turn = payload.get("turnId") if isinstance(payload, dict) else None
+    return turn if isinstance(turn, str) and turn else None
+
+
+def slim_turn_diff_note(metadata: Mapping[str, Any]) -> SlimmedNote | None:
+    """A turn diff note as it is stored today: no status, and no copy of the diff
+    beside its preview, unless the preview shows only part of it."""
+    if turn_diff_turn(metadata) is None:
+        return None
+    payload = metadata["payload"]
+    slim = {key: value for key, value in metadata.items() if key != "status"}
+    diff = payload.get("diff")
+    holds_more = isinstance(diff, str) and not _previewed(
+        metadata.get("diff_preview"), diff
+    )
+    if "diff" in payload and not holds_more:
+        slim["payload"] = without_diff(payload)
+    return None if slim == metadata else SlimmedNote(slim, holds_more)
+
+
+def _previewed(preview: Any, diff: str) -> bool:
+    """Whether the files of a preview hold the whole diff between them."""
+    if not diff:
+        return True
+    files = preview.get("files") if isinstance(preview, dict) else None
+    if not isinstance(files, list):
+        return False
+    shown = "".join(
+        str(file.get("diff", "")) for file in files if isinstance(file, dict)
+    )
+    return shown in (diff, diff + "\n")

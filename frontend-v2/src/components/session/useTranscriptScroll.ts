@@ -176,13 +176,22 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
   // That view, once uncovered, until it has its height back.
   const restore = useRef<SavedView | null>(null);
 
+  // The browser's own scroll anchoring is off while following: as content above shrinks and a piece lands
+  // below, it would move the view up, which reads as the person's scroll.
+  const anchorByFollow = useCallback(() => {
+    if (scroller.current) scroller.current.style.overflowAnchor = follow.current.following ? "none" : "";
+  }, []);
+  useLayoutEffect(anchorByFollow, [anchorByFollow]);
+
   const setFollow = useCallback(
     (next: Follow) => {
       const changed = next.following !== follow.current.following;
       follow.current = next;
-      if (changed) onFollow(next.following);
+      if (!changed) return;
+      anchorByFollow();
+      onFollow(next.following);
     },
-    [onFollow],
+    [onFollow, anchorByFollow],
   );
   // A transcript that is not on screen holds no place.
   useEffect(() => () => onFollow(true), [onFollow]);

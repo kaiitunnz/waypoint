@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { ApiError, fetchAttachmentPreview, isRestartRequired, setSessionModel } from "./api";
+import { ApiError, fetchAttachmentPreview, getForkOptions, isRestartRequired, setSessionModel } from "./api";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -45,5 +45,17 @@ describe("fetchAttachmentPreview", () => {
       await fetchAttachmentPreview("h", "t", "s1", "a", options);
       expect(fetch.mock.calls[0][0]).toBe(url);
     }
+  });
+});
+
+describe("getForkOptions", () => {
+  it("offers nothing that needs fork points to a server without the route", async () => {
+    respond(404, { detail: "Not Found" });
+    expect(await getForkOptions("h", "t", "s1")).toEqual({ messages: null, compaction: null, summary: null, whole_only: true });
+  });
+
+  it("fails for a session the server does not have", async () => {
+    respond(404, { detail: "session not found" });
+    await expect(getForkOptions("h", "t", "s1")).rejects.toBeInstanceOf(ApiError);
   });
 });

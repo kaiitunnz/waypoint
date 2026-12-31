@@ -8,7 +8,6 @@ import type { OptimisticSends } from "@waypoint/web-core/hooks/useOptimisticSend
 import { useTaskDismissal } from "@waypoint/web-core/hooks/useTaskDismissal";
 import { isModifiedEnterShortcut } from "@waypoint/web-core/keyboard";
 import type { ComposerHandoff } from "@waypoint/web-core/session/composerHandoff";
-import { isSummarizing } from "@waypoint/web-core/session/fork";
 import type { ScreenChrome } from "@waypoint/web-core/session/screenChrome";
 import { canInterrupt, composerAvailability, isExitedSession } from "@waypoint/web-core/session/send";
 import { currentTodoEvent, readTodoEntries, summarizeTodos } from "@waypoint/web-core/todos";
@@ -40,6 +39,8 @@ interface ComposerProps {
   agentName: string;
   chrome: ScreenChrome;
   handoff?: ComposerHandoff;
+  // A new fork's summary is still being made.
+  summarizing: boolean;
   events: EventRecord[];
   latestTodo: EventRecord | null;
   onSession: (session: SessionRecord) => void;
@@ -60,6 +61,7 @@ export function Composer({
   agentName,
   chrome,
   handoff,
+  summarizing,
   events,
   latestTodo,
   onSession,
@@ -101,8 +103,6 @@ export function Composer({
     const control = document.activeElement;
     if (root.current?.contains(control) && (pointer || control?.matches(":focus-visible"))) field.current?.focus();
   }, [pointer, field]);
-  // A new fork takes no message until its summary is made.
-  const summarizing = useMemo(() => session !== null && isSummarizing(events, session.status), [events, session]);
   const { canSend, sending, stopping, failure, send, retry, dismiss, stop } = useComposerSend({
     host,
     token,

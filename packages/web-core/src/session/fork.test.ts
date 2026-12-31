@@ -16,6 +16,8 @@ import {
   keptForkStart,
   olderForkMessages,
   olderForkStarts,
+  oneLine,
+  sameEnd,
 } from "./fork";
 import { buildTranscriptItems } from "./transcript";
 
@@ -32,7 +34,7 @@ const said = (text: string, metadata?: Record<string, unknown>) => event("user_i
 const reply = (text: string) => event("agent_output", text);
 const origin = (coming = false) => event("system_note", "Forked from “A”", { method: "waypoint.fork_origin", ...(coming && { summary_coming: true }) });
 
-const all: ForkOptions = { messages: { from_sequence: 1, start: true }, compaction: { at: "2026-01-01T00:00:10Z", ends: true }, summary: { focus: true } };
+const all: ForkOptions = { messages: { from_sequence: 1 }, compaction: { at: "2026-01-01T00:00:10Z", ends: true }, summary: { focus: true } };
 const none: ForkOptions = { messages: null, compaction: null, summary: null };
 const at = (seconds: number, record: EventRecord): EventRecord => ({ ...record, ts: `2026-01-01T00:00:${String(seconds).padStart(2, "0")}Z` });
 
@@ -80,8 +82,7 @@ describe("the messages a fork can start at", () => {
     expect(listed({ ...all, compaction: { at: null, ends: false } }, null)).toEqual(["four", "three", "two", "one"]);
   });
 
-  it("are none where the session starts no fork at a message", () => {
-    expect(listed({ ...all, messages: { from_sequence: 1, start: false } }, null)).toEqual([]);
+  it("are none where the session cuts no fork at a message", () => {
     expect(listed(none, null)).toEqual([]);
   });
 
@@ -129,7 +130,7 @@ describe("the messages a fork can be cut at", () => {
     const answer = reply("one");
     const note = event("system_note", "Turn complete");
     const events = [early, first, answer, note];
-    const options = { ...all, messages: { from_sequence: first.sequence, start: false } };
+    const options = { ...all, messages: { from_sequence: first.sequence } };
 
     expect([...forkableMessages(events, options)]).toEqual([first.sequence, answer.sequence]);
     expect(forkableMessages(events, none).size).toBe(0);
@@ -160,7 +161,7 @@ describe("the messages a fork can be cut at", () => {
 
 describe("the messages before those held", () => {
   const events = [{ ...said("first held"), sequence: 40 }];
-  const from = (sequence: number): ForkOptions => ({ ...all, messages: { from_sequence: sequence, start: true } });
+  const from = (sequence: number): ForkOptions => ({ ...all, messages: { from_sequence: sequence } });
 
   it("are read only while one of them can be forked at", () => {
     expect(olderForkMessages(events, from(1))).toBe(true);
@@ -206,5 +207,21 @@ describe("isSummarizing", () => {
     expect(isSummarizing([origin(true), said("/compact"), said("next")], "running")).toBe(false);
     // A later fork's own note says nothing of its source's.
     expect(isSummarizing([origin(true), said("/compact"), origin()], "running")).toBe(false);
+  });
+});
+
+
+describe("a message as a row", () => {
+  it("reads as one line of plain text", () => {
+    expect(oneLine("run `ls`\n\n  twice ")).toBe("run ls twice");
+  });
+
+  it("is the same end only with the same cut", () => {
+    expect(sameEnd(null, null)).toBe(true);
+    expect(sameEnd(null, { kind: "compaction" })).toBe(false);
+    expect(sameEnd({ kind: "compaction" }, { kind: "compaction" })).toBe(true);
+    expect(sameEnd({ kind: "through", sequence: 1 }, { kind: "through", sequence: 1 })).toBe(true);
+    expect(sameEnd({ kind: "through", sequence: 1 }, { kind: "through", sequence: 2 })).toBe(false);
+    expect(sameEnd({ kind: "through", sequence: 1 }, { kind: "before", sequence: 1 })).toBe(false);
   });
 });

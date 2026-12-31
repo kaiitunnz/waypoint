@@ -79,6 +79,17 @@ function isCompactCommand(text: string): boolean {
   return text === COMPACT_COMMAND || text.startsWith(`${COMPACT_COMMAND} `);
 }
 
+// A message as one line of plain text.
+export function oneLine(text: string): string {
+  return text.replace(/[`\s]+/g, " ").trim();
+}
+
+export function sameEnd(a: ForkEnd | null, b: ForkEnd | null): boolean {
+  if (!a || !b) return a === b;
+  if (a.kind === "compaction" || b.kind === "compaction") return a.kind === b.kind;
+  return a.kind === b.kind && a.sequence === b.sequence;
+}
+
 export type ForkEndRow = { kind: "message"; point: ForkPoint } | { kind: "compaction"; at: string | null };
 
 // What a fork can end at besides now, the newest first, the compaction between the messages it
@@ -120,7 +131,7 @@ export function forkStartChoices(options: ForkOptions | null, end: ForkEnd | nul
 // and, for an end after the last compaction, none before it. A compaction with no time could be
 // anywhere; the server checks the start against it.
 export function forkStartMessages(options: ForkOptions | null, end: ForkEnd | null, events: EventRecord[]): ForkPoint[] {
-  if (!options?.messages?.start || end?.kind === "compaction") return [];
+  if (!options?.messages || end?.kind === "compaction") return [];
   const at = options.compaction?.at ?? null;
   const since = at !== null && reachesCompaction(at, end, events) ? at : null;
   return forkMessages(events, options).filter(
@@ -133,7 +144,7 @@ export function forkStartMessages(options: ForkOptions | null, end: ForkEnd | nu
 // Whether messages older than those held could add a start: after the last compaction none can,
 // once one from before it is held.
 export function olderForkStarts(options: ForkOptions | null, end: ForkEnd | null, events: EventRecord[]): boolean {
-  if (!options?.messages?.start || end?.kind === "compaction") return false;
+  if (!options?.messages || end?.kind === "compaction") return false;
   const at = options.compaction?.at ?? null;
   const oldest = events[0];
   return at === null || !oldest || !reachesCompaction(at, end, events) || cameAfter(oldest.ts, at);
@@ -155,7 +166,7 @@ export function keptForkStart(from: ForkFrom, options: ForkOptions | null, end: 
 // The request's points; none is a fork of everything. ``focus`` goes only to a summary that
 // takes one.
 export function forkPoints(from: ForkFrom, end: ForkEnd | null, options: ForkOptions | null, focus = ""): ForkPoints | undefined {
-  // The dialog keeps the end it had while "Nothing" hides it.
+  // "Nothing" takes no end.
   if (from === "nothing") return { start: { kind: "nothing" } };
   const points: ForkPoints = {};
   if (typeof from === "number") points.start = { kind: "message", sequence: from };
@@ -166,8 +177,7 @@ export function forkPoints(from: ForkFrom, end: ForkEnd | null, options: ForkOpt
 }
 
 // What a message's own menu asks for: its turn and what follows ("from"), or its turn as the
-// end ("through") or the turns before it ("before", to edit the message in a fork), both
-// starting where the dialog would.
+// end ("through") or the turns before it ("before"), both from the default start.
 export function forkPointsAt(kind: "from" | "through" | "before", sequence: number, options: ForkOptions | null, events: EventRecord[]): ForkPoints | undefined {
   if (kind === "from") return forkPoints(sequence, null, options);
   const end: ForkEnd = { kind, sequence };

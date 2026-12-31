@@ -1,9 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useRef, useState } from "react";
 
-import { forkSession } from "@waypoint/web-core/api";
 import { useForkDialog } from "@waypoint/web-core/hooks/useForkDialog";
 import {
   FORK_END_NOW_LABEL,
@@ -15,6 +13,8 @@ import {
   forkStartMessages,
   keptForkStart,
   olderForkStarts,
+  oneLine,
+  sameEnd,
   type ForkFrom,
 } from "@waypoint/web-core/session/fork";
 import type { ForkEnd, SessionRecord } from "@waypoint/web-core/types";
@@ -25,11 +25,9 @@ import { Dialog } from "@/components/ui/Dialog";
 import { TextInput } from "@/components/ui/Field";
 import { SettingsRow, SettingsSection } from "@/components/ui/Settings";
 import { handleAuthFailure } from "@/lib/auth";
-import { usePointerUI } from "@/lib/layout";
 import { useShellData } from "@/lib/shell-data";
-import { useFailureToast } from "@/lib/useFailureToast";
 
-import { forkForFocus } from "./forkHandoff";
+import { useForkSession } from "./forkHandoff";
 import { ForkPicker, type PickerRow } from "./ForkPicker";
 import styles from "./ForkDialog.module.css";
 
@@ -37,21 +35,10 @@ function quoted(text: string): string {
   return `“${oneLine(text)}”`;
 }
 
-function oneLine(text: string): string {
-  return text.replace(/[`\s]+/g, " ").trim();
-}
-
-function sameEnd(a: ForkEnd | null, b: ForkEnd | null): boolean {
-  if (!a || !b) return a === b;
-  return a.kind === b.kind && (a.kind === "compaction" || a.sequence === (b as { sequence: number }).sequence);
-}
-
 // Chooses where a new session's copy of the conversation starts and ends.
 export function ForkDialog({ session, onClose }: { session: SessionRecord; onClose: () => void }) {
   const { host, token } = useShellData();
-  const router = useRouter();
-  const reportFailure = useFailureToast();
-  const pointer = usePointerUI();
+  const fork = useForkSession(session.id);
   const source = useForkDialog(host, token, session.id, handleAuthFailure);
   // ``null`` while the person has chosen none.
   const [chosen, setChosen] = useState<ForkFrom | null>(null);
@@ -63,13 +50,6 @@ export function ForkDialog({ session, onClose }: { session: SessionRecord; onClo
   const [busy, setBusy] = useState(false);
   const fromTrigger = useRef<HTMLButtonElement>(null);
   const toTrigger = useRef<HTMLButtonElement>(null);
-  const open = useRef(true);
-  useEffect(() => {
-    open.current = true;
-    return () => {
-      open.current = false;
-    };
-  }, []);
 
   const loaded = source.loaded;
   const options = loaded?.options ?? null;
@@ -100,17 +80,7 @@ export function ForkDialog({ session, onClose }: { session: SessionRecord; onClo
   const submit = async () => {
     if (!ready) return;
     setBusy(true);
-    try {
-      const { made, handOver } = await forkForFocus(session.id, pointer, () => forkSession(host, token, session.id, forkPoints(from, end, options, focus)));
-      // A closed dialog leaves the person where they went.
-      if (!open.current) return;
-      handOver();
-      onClose();
-      router.push(`/session/${made.id}`);
-    } catch (error) {
-      reportFailure(error, "Couldn't fork the session");
-      if (open.current) setBusy(false);
-    }
+    if (!(await fork(forkPoints(from, end, options, focus), { beforeOpen: onClose }))) setBusy(false);
   };
 
   const pick = (list: "from" | "to", trigger: typeof fromTrigger) => {

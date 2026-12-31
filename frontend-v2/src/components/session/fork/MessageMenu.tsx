@@ -1,5 +1,7 @@
 import type { RefObject } from "react";
 
+import { oneLine } from "@waypoint/web-core/session/fork";
+
 import { Flyout } from "@/components/ui/Flyout";
 import { Menu, MenuItem } from "@/components/ui/Popover";
 import { Cut } from "@/components/ui/Reveal";
@@ -29,7 +31,7 @@ export function MessageMenu({ fork, sequence, text, own, open, onClose, triggerR
       triggerRef={triggerRef}
       title={own ? "Your message" : "Message"}
       label="Message actions"
-      subtitle={<Cut text={text.replace(/[`\s]+/g, " ")} />}
+      subtitle={<Cut text={oneLine(text)} />}
       width={220}
       align="right"
       flush

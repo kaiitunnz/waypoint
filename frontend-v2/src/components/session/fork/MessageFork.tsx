@@ -1,21 +1,16 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, type ReactNode } from "react";
-import { useRouter } from "next/navigation";
+import { createContext, useCallback, useContext, useMemo, useRef, type ReactNode } from "react";
 
-import { forkSession } from "@waypoint/web-core/api";
 import type { BackendCatalog } from "@waypoint/web-core/backends";
 import { useForkOptions } from "@waypoint/web-core/hooks/useForkOptions";
-import { draftStore } from "@waypoint/web-core/session/draftStore";
 import { forkableMessages, forkPointsAt, forkStartMessages, type ForkableMessages } from "@waypoint/web-core/session/fork";
 import { canFork } from "@waypoint/web-core/session/send";
 import type { EventRecord, ForkPoints, SessionRecord } from "@waypoint/web-core/types";
 
-import { usePointerUI } from "@/lib/layout";
-import { useFailureToast } from "@/lib/useFailureToast";
 import { useShellData } from "@/lib/shell-data";
 
-import { forkForFocus } from "./forkHandoff";
+import { useForkSession } from "./forkHandoff";
 
 // What a message's own menu can do.
 export interface MessageFork {
@@ -44,39 +39,21 @@ interface MessageForkProviderProps {
 
 export function MessageForkProvider({ session, catalog, events, children }: MessageForkProviderProps) {
   const { host, token } = useShellData();
-  const router = useRouter();
-  const reportFailure = useFailureToast();
-  const pointer = usePointerUI();
+  const forkSession = useForkSession(session?.id ?? "");
   const options = useForkOptions(host, token, session, canFork(session, catalog));
   const forkable = useMemo(() => forkableMessages(events, options), [events, options]);
   const startable = useMemo(() => new Set(forkStartMessages(options, null, events).map((point) => point.sequence)), [events, options]);
+  // A menu has no busy state, so a second choice while one is on its way is dropped.
   const forking = useRef(false);
-  const open = useRef(true);
-  useEffect(() => {
-    open.current = true;
-    return () => {
-      open.current = false;
-    };
-  }, []);
 
   const fork = useCallback(
     async (points: ForkPoints | undefined, draft?: string) => {
-      if (!session || forking.current) return;
+      if (forking.current) return;
       forking.current = true;
-      try {
-        const { made, handOver } = await forkForFocus(session.id, pointer, () => forkSession(host, token, session.id, points));
-        if (draft !== undefined) draftStore.write(host, made.id, draft);
-        // A person who left the conversation stays where they went.
-        if (!open.current) return;
-        handOver();
-        router.push(`/session/${made.id}`);
-      } catch (error) {
-        reportFailure(error, "Couldn't fork the session");
-      } finally {
-        forking.current = false;
-      }
+      await forkSession(points, { draft });
+      forking.current = false;
     },
-    [host, token, session, router, reportFailure, pointer],
+    [forkSession],
   );
 
   const offered = forkable.size > 0;

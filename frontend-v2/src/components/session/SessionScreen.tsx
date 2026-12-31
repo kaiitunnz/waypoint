@@ -274,6 +274,8 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
   const turns = useStableTurnKeys(transcript.turns);
   // A turn runs by the same rule that offers Stop.
   const busy = session !== null && isAgentBusy(session, connection);
+  // A new fork takes no message until its summary is made.
+  const summarizing = useMemo(() => session !== null && isSummarizing(events, session.status), [events, session]);
   const turnStartedAt = useTurnStart({
     host,
     token,
@@ -477,9 +479,6 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
       case "reconnect":
         void reconnect();
         break;
-      case "fork":
-        onAction(action, session);
-        break;
       case "settings":
         // One editor and one draft: wherever a pane can open, Settings is its tab.
         if (panels.mode === "none") onAction(action, session);
@@ -488,6 +487,7 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
       case "rename":
       case "pin":
       case "unpin":
+      case "fork":
       case "terminate":
       case "delete":
         onAction(action, session);
@@ -588,13 +588,7 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
         jumps={shown.jumps}
         onFollow={stream.setFollowing}
         pending={optimistic.pending}
-        runningTurn={
-          busy
-            ? session && isSummarizing(rendered, session.status)
-              ? { word: "Summarizing", step: null, startedAt: turnStartedAt }
-              : { step, startedAt: turnStartedAt }
-            : null
-        }
+        runningTurn={busy ? { ...(summarizing ? { word: "Summarizing", step: null } : { step }), startedAt: turnStartedAt } : null}
         reveal={reveal}
         onRevealed={onRevealed}
       />
@@ -702,6 +696,7 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
                         agentName={agentName}
                         chrome={chrome}
                         handoff={handoff}
+                        summarizing={summarizing}
                         events={events}
                         latestTodo={stream.latestTodo}
                         onSession={stream.setSession}

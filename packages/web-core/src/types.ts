@@ -253,8 +253,8 @@ export interface ForkPoints {
 
 // What a session offers besides the beginning and now; ``null`` is not offered.
 export interface ForkOptions {
-  // Messages can end the fork, from this event on, and start it where ``start`` is true.
-  messages: { from_sequence: number; start: boolean } | null;
+  // Messages can start and end the fork, from this sequence on.
+  messages: { from_sequence: number } | null;
   // The last compaction, which can start a fork and may end one.
   compaction: { at: string | null; ends: boolean } | null;
   summary: { focus: boolean } | null;

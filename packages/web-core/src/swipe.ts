@@ -10,12 +10,10 @@ export const SWIPE_HOLD_MS = 450;
 
 export interface SwipeStart {
   pointerType: string;
-  // Where the finger lands, and the width of the screen.
+  // Where the finger lands, across the screen.
   x: number;
   width: number;
-  // Text is selected.
   selecting: boolean;
-  // It lands in something that scrolls sideways.
   scrollsSideways: boolean;
 }
 

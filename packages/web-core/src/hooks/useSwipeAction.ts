@@ -21,8 +21,8 @@ interface SwipeOptions {
   holdMs?: number;
 }
 
-// A left swipe (touch or mouse drag) on a row. Vertical drags are left to the
-// list's scrolling, so the row takes `touch-action: pan-y`.
+// A left swipe (touch or mouse drag) on a row or a message. Vertical drags are left to
+// scrolling, so what takes it has `touch-action: pan-y`.
 export function useSwipeAction({ disabled = false, onAction, threshold = SWIPE_THRESHOLD, limit = threshold * 1.6, lean, mayStart, holdMs }: SwipeOptions) {
   const [offset, setOffset] = useState(0);
   const [swiping, setSwiping] = useState(false);

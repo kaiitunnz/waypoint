@@ -7,6 +7,7 @@ from typing import Any
 import pytest
 from fastapi import HTTPException
 
+from waypoint.backends.opencode.forking import opencode_keys
 from waypoint.events import NOT_DELIVERED_KEY, USER_SHELL_REFUSED_KEY
 from waypoint.fork_points import (
     BEFORE,
@@ -610,3 +611,13 @@ def test_a_refused_held_command_takes_back_no_message() -> None:
     turn_map = map_events(events, [turn("first", "m1")])
 
     assert turn_map.never_taken == frozenset()
+
+
+def test_the_kept_tail_is_found_by_the_agents_own_keys() -> None:
+    # An OpenCode reply's item id is its message's, with the part behind it.
+    events = [said(1, "first"), reply(2, "m1:text:0")]
+    turn_map = map_events(events, [turn("first", "m1")], keys_of=opencode_keys)
+
+    tail = turn_map.kept_tail(CompactionPoint(0, frozenset({"m1"}), ("first",)))
+
+    assert sorted(turn_map.sequences(tail)) == [1, 2]

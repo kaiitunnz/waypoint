@@ -717,6 +717,7 @@ def test_remote_copy_range_rechains_on_the_host_and_names_a_new_format(
     tmp_path: Path, fake_remote: _FakeRemote, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # Lines are longer than a read, so they are joined across them.
+    monkeypatch.setattr(remote_mod, "_LINES_FIRST_BYTES", 8)
     monkeypatch.setattr(remote_mod, "_LINES_CHUNK_BYTES", 8)
     source, copy = tmp_path / "source.jsonl", tmp_path / "copy.jsonl"
     before = b'{"type":"user","uuid":"a","parentUuid":null}\n'
@@ -730,7 +731,7 @@ def test_remote_copy_range_rechains_on_the_host_and_names_a_new_format(
         "uuid": "b",
         "parentUuid": None,
     }
-    assert b"".join(fs.lines(str(copy))) == copy.read_bytes()
+    assert list(fs.lines(str(copy))) == copy.read_bytes().splitlines(keepends=True)
 
     source.write_bytes(before + b'{"type":"user","uuid":"b"}\n')
     with pytest.raises(TranscriptFormatError):

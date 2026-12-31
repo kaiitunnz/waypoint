@@ -1734,6 +1734,33 @@ and never enlarged. It is written on first use and cached. A 404 means there is
 none to give (another format such as SVG, an unreadable file, 16-bit greyscale,
 or over 50 million pixels), and the original then stands in.
 
+### Superseded turn notes (optional)
+
+An agent that reports a turn's state anew at each change to it, such as the
+turn's diff, stores only the last report. History stored with every report is
+cleaned by `waypoint maintenance clean-history`, for an agent that implements
+`SupersededTurnNotes` from
+[`base.py`](../backend/src/waypoint/backends/base.py) on its agent plugin. It
+extends `StreamedItems`, whose `stream_mark` says where turns start and end:
+
+```python
+superseded_note_name: str  # what the command calls these notes
+
+def superseded_note_turn(self, metadata: Mapping[str, Any]) -> str | None: ...
+
+def slim_note(self, metadata: Mapping[str, Any]) -> SlimmedNote | None: ...
+```
+
+The first names the turn of an event that is one state of a turn's note. The
+second returns the last one as it is stored today, or `None` where it already is
+so, with `holds_more` set where it keeps content its preview shows only part of.
+Both are pure, and read stored events. The command deletes the earlier notes of
+a turn that is over, one that completed, that a later turn followed, or whose
+session exited. Codex implements it for its turn diff notes.
+
+The command also rewrites a stored tool result that still holds its pictures, for
+any agent with `ResultPictures`, to the event a client is served.
+
 ## Frontend catalog
 
 `/api/backends` returns every registered plugin's id, label, badges, and

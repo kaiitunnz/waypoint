@@ -1673,7 +1673,7 @@ merged by the clients' own rules, with:
   what it holds of the item with it and drops later deliveries up to that
   sequence.
 
-A session never reuses a sequence a merge freed.
+A session never reuses a sequence a merge or a clean-up freed.
 
 An item must not continue across a server restart, or across a session's exit
 and resume. The server merges an item it saw begin, and leaves one whose events
@@ -1719,6 +1719,11 @@ the session removes it. Its id is a digest of its content. One over
 `max_upload_bytes`, one that is not valid base64, or one that cannot be written
 is taken out of the event and not stored.
 
+For any agent with `ResultPictures`, `waypoint maintenance clean-history` rewrites
+a stored tool result that still holds its pictures to the event a client is
+served. A row stays as it is if a picture of it cannot be stored, if it is a call
+holding a picture no result of its session keeps, or if its turn may still run.
+
 `AttachmentSpec` carries `width` and `height`, as displayed, for a PNG, JPEG,
 GIF, WebP or BMP picture. Both come from the file's header, so a picture cut
 short after its header still has them (a truncated WebP does not). A picture of
@@ -1733,6 +1738,36 @@ lies within 0.42 and 5, cut from the top left, its longest side at most `size`
 and never enlarged. It is written on first use and cached. A 404 means there is
 none to give (another format such as SVG, an unreadable file, 16-bit greyscale,
 or over 50 million pixels), and the original then stands in.
+
+### Superseded turn notes (optional)
+
+An agent that reports a turn's state anew at each change to it, such as the
+turn's diff, stores only the last report. History stored with every report is
+cleaned by `waypoint maintenance clean-history`, for an agent that implements
+`SupersededTurnNotes` from
+[`base.py`](../backend/src/waypoint/backends/base.py) on its agent plugin. It
+extends `StreamedItems`, whose `stream_mark` says where turns start and end:
+
+```python
+superseded_note_name: str  # what the command calls these notes
+
+def turn_note(self, metadata: Mapping[str, Any]) -> TurnNote | None: ...
+
+def slim_note(self, metadata: Mapping[str, Any]) -> SlimmedNote | None: ...
+```
+
+`turn_note` reads the state of a turn's note that an event stores: its `turn`,
+and `superseded_by(later)`, whether a later state holds all of it. `slim_note`
+returns a note as it is stored today, or `None` where it already is so;
+`holds_more` is set where the note keeps content its preview shows only part of.
+All are pure, and read stored events. Of a turn that is over (one that completed,
+that a later turn followed, or whose session exited) the command deletes the
+notes a later one supersedes and slims the rest.
+
+Codex implements it for its turn diff notes. A note is superseded where a later
+one shows every file it shows, each from the same starting blob (the `index` line
+of the diff). Codex up to 0.170 begins a new diff for a turn reopened under the
+same id, and the last note of the earlier diff stays.
 
 ## Frontend catalog
 

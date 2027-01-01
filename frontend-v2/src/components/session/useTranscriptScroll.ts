@@ -2,13 +2,15 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import { arrivedUnder, FOLLOWING, moved, outgrown, regained, resized, scrolled, sent, settled, toggled, uncovered, type CoveredView, type Extent, type Follow } from "@waypoint/web-core/session/follow";
+import { arrivedUnder, FOLLOWING, moved, regained, resized, revealed, scrolled, sent, settled, toggled, uncovered, type CoveredView, type Extent, type Follow } from "@waypoint/web-core/session/follow";
 import type { TranscriptTurn } from "@waypoint/web-core/session/turns";
 
 // How many turns in view are remembered, so one that is replaced or hidden leaves another to hold by.
 const ANCHORS = 6;
 
 const fromEnd = (el: Element) => el.scrollHeight - el.clientHeight - el.scrollTop;
+
+const extentOf = (el: Element): Extent => ({ top: el.scrollTop, height: el.scrollHeight, view: el.clientHeight });
 
 // How long after a cover lifts the saved place is reapplied while the view regains its height.
 const RESTORE_MS = 1500;
@@ -23,6 +25,12 @@ function scrollToEnd(el: Element) {
   const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   el.scrollTo({ top: el.scrollHeight, behavior: reduced ? "auto" : "smooth" });
 }
+
+// How long a pin to the end waits after input that may move the view up. WebKit scrolls off the main thread, and
+// a pin that runs before the move is reported undoes it.
+const HANDS_ON_MS = 150;
+
+const scrollsUp = (event: KeyboardEvent) => event.key === "ArrowUp" || event.key === "PageUp" || event.key === "Home" || (event.key === " " && event.shiftKey);
 
 // Past this many siblings, as a long diff's lines, those out of view are skipped unread. A shorter list is read
 // whole, since it may place a button over what comes before it.
@@ -147,21 +155,23 @@ interface ScrollOptions {
 
 // The transcript's scrolling: it follows the end while you are there, keeps its place
 // when content lands above or a fold is toggled, and says when you are away from the end.
-export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: number, { covered, jumps, onFollow }: ScrollOptions) {
+export function useTranscriptScroll(turns: TranscriptTurn[], sendCount: number, { covered, jumps, onFollow }: ScrollOptions) {
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   // `content` stretches to the view, so the messages' own height says whether they changed.
   const messages = useRef<HTMLDivElement>(null);
   const log = useRef<HTMLDivElement>(null);
   const follow = useRef(FOLLOWING);
-  const sends = useRef(pendingCount);
-  // What was in view, as last laid out. The scroller's height and offset back it up for when none of it
+  const sends = useRef(sendCount);
+  // What was in view, as last laid out. The scroller's extent backs it up for when none of it
   // survives, as a merged first turn does not.
   const placed = useRef<(Placed & Extent) | null>(null);
   // The view's width as last observed.
   const width = useRef<number | null>(null);
   // When a jump on its way to the end was last aimed. A reflow would stop it short.
   const jumpedAt = useRef(-Infinity);
+  // Set while the person's input may still be moving the view.
+  const handsOn = useRef<number | null>(null);
   // The jump arrived, or the person took the view over.
   const endJump = useCallback(() => {
     jumpedAt.current = -Infinity;
@@ -174,13 +184,22 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
   // That view, once uncovered, until it has its height back.
   const restore = useRef<SavedView | null>(null);
 
+  // The browser's own scroll anchoring is off while following: as content above shrinks and a piece lands
+  // below, it would move the view up, which reads as the person's scroll.
+  const anchorByFollow = useCallback(() => {
+    if (scroller.current) scroller.current.style.overflowAnchor = follow.current.following ? "none" : "";
+  }, []);
+  useLayoutEffect(anchorByFollow, [anchorByFollow]);
+
   const setFollow = useCallback(
     (next: Follow) => {
       const changed = next.following !== follow.current.following;
       follow.current = next;
-      if (changed) onFollow(next.following);
+      if (!changed) return;
+      anchorByFollow();
+      onFollow(next.following);
     },
-    [onFollow],
+    [onFollow, anchorByFollow],
   );
   // A transcript that is not on screen holds no place.
   useEffect(() => () => onFollow(true), [onFollow]);
@@ -203,7 +222,7 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
       const last = placed.current?.part;
       part = last && stayed(last, view) ? last : partIn(anchors, view);
     }
-    placed.current = { anchors, part, height: view.scrollHeight, top: view.scrollTop };
+    placed.current = { anchors, part, ...extentOf(view) };
   }, []);
 
   const onScroll = useCallback(() => {
@@ -211,10 +230,7 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
     if (!el || under.current || restore.current) return;
     // A scroll that comes with a reflow is the browser's own, and the observer puts the view back.
     if (width.current !== null && reflowed(el, width.current)) return;
-    const last = placed.current;
-    // Where the content only grew, the observer takes the view to the new end.
-    const grew = last !== null && outgrown(follow.current, { top: el.scrollTop, height: el.scrollHeight }, last);
-    const next = grew ? follow.current : scrolled(follow.current, el.scrollTop, fromEnd(el));
+    const next = placed.current ? scrolled(follow.current, extentOf(el), placed.current) : follow.current;
     if (next !== follow.current) {
       setFollow(next);
       setAway(!next.following);
@@ -223,6 +239,18 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
     if (next.following || el.scrollTop < (placed.current?.top ?? 0)) endJump();
     remember();
   }, [remember, setFollow, endJump]);
+
+  // Lets go for a move of the person's that no scroll event has reported yet, which a pin to the end would undo.
+  const heed = useCallback(
+    (el: Element) => {
+      if (!placed.current || !follow.current.following) return;
+      const next = scrolled(follow.current, extentOf(el), placed.current);
+      if (next.following) return;
+      setFollow(next);
+      setAway(true);
+    },
+    [setFollow],
+  );
 
   // Call before a fold changes size. Opening one leaves the view where it is; closing
   // one also keeps `toggle` where the person pressed it.
@@ -309,7 +337,8 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el) return;
-    if (jumps !== jumped.current) {
+    const jumping = jumps !== jumped.current;
+    if (jumping) {
       jumped.current = jumps;
       setFollow(FOLLOWING);
       setAway(false);
@@ -321,9 +350,11 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
     const before = placed.current;
     // A piece can land between a change of width and the observer's call, laid out in the new width.
     const reflow = width.current !== null && reflowed(el, width.current);
+    // Older turns that leave or land move the offset themselves.
+    if (!jumping && !reflow && head === firstKey.current) heed(el);
     const aim = !follow.current.following && onItsWay(jumpedAt.current);
     if (follow.current.following) {
-      el.scrollTop = el.scrollHeight;
+      if (jumping || handsOn.current === null) el.scrollTop = el.scrollHeight;
     } else if (aim) {
       // Holding the view would stop the jump, which goes on to the new end. Each new aim restarts the easing.
       jumpedAt.current = performance.now();
@@ -340,18 +371,20 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
     // What was taken before a reflow is what to hold by until the observer has put the view back. During a
     // jump the scroll events record, and recording here would hide from them a move back up.
     if (!reflow && !aim) remember();
-  }, [turns, jumps, remember, setFollow]);
+  }, [turns, jumps, remember, setFollow, heed]);
 
   useLayoutEffect(() => {
     const el = scroller.current;
-    const added = pendingCount > sends.current;
-    sends.current = pendingCount;
+    const added = sendCount > sends.current;
+    sends.current = sendCount;
     if (!el || !added) return;
     const next = sent(follow.current);
     if (next === follow.current) return;
     setFollow(next);
+    // Nothing may scroll or resize after this to take "Jump to latest" down.
+    setAway(false);
     el.scrollTop = el.scrollHeight;
-  }, [pendingCount, setFollow]);
+  }, [sendCount, setFollow]);
 
   // Content that grows after layout (markdown, math, images), or a view that shrinks as
   // the composer grows, keeps the end in view while following. A view that changes width, as a turned
@@ -382,22 +415,50 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
         holdThroughReflow(el, placed.current);
         setFollow(resized(follow.current, shifted, el.scrollTop, fromEnd(el)));
       }
-      if (follow.current.following) el.scrollTop = el.scrollHeight;
+      if (!reflow) heed(el);
+      if (follow.current.following && handsOn.current === null) el.scrollTop = el.scrollHeight;
       // Not following and short of the end, what is below raises "Jump to latest".
       setAway(!follow.current.following && fromEnd(el) > 1);
       remember();
     });
     observer.observe(node);
     observer.observe(el);
+    // The input moved nothing, or nothing that let go: the end comes back into view.
+    const release = () => {
+      handsOn.current = null;
+      if (under.current) return;
+      heed(el);
+      if (!follow.current.following) return;
+      el.scrollTop = el.scrollHeight;
+      remember();
+    };
+    const reach = () => {
+      if (handsOn.current !== null) window.clearTimeout(handsOn.current);
+      handsOn.current = window.setTimeout(release, HANDS_ON_MS);
+    };
+    const onWheel = (event: WheelEvent) => {
+      endJump();
+      if (event.deltaY < 0) reach();
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (scrollsUp(event)) reach();
+    };
     // A touch halts a jump without scrolling back.
     el.addEventListener("pointerdown", endJump, { passive: true });
-    el.addEventListener("wheel", endJump, { passive: true });
+    el.addEventListener("wheel", onWheel, { passive: true });
+    el.addEventListener("touchmove", reach, { passive: true });
+    // A key scrolls the transcript even while the page holds the focus.
+    window.addEventListener("keydown", onKey);
     return () => {
       observer.disconnect();
+      if (handsOn.current !== null) window.clearTimeout(handsOn.current);
+      handsOn.current = null;
       el.removeEventListener("pointerdown", endJump);
-      el.removeEventListener("wheel", endJump);
+      el.removeEventListener("wheel", onWheel);
+      el.removeEventListener("touchmove", reach);
+      window.removeEventListener("keydown", onKey);
     };
-  }, [remember, endRestore, setFollow, endJump]);
+  }, [remember, endRestore, setFollow, endJump, heed]);
 
   const jumpToEnd = useCallback(() => {
     restore.current = null;
@@ -406,16 +467,16 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
     if (scroller.current) scrollToEnd(scroller.current);
   }, []);
 
-  // Brings an element into view and stops following the end, as a scroll of the person's would.
+  // Brings an element into view, and stops following the end unless it lands there.
   const reveal = useCallback(
     (target: Element) => {
       const el = scroller.current;
       if (!el) return;
       restore.current = null;
       endJump();
-      setFollow({ following: false, hold: null });
       target.scrollIntoView({ block: "center" });
-      setAway(fromEnd(el) > 1);
+      setFollow(revealed(fromEnd(el)));
+      setAway(!follow.current.following && fromEnd(el) > 1);
       remember();
     },
     [remember, setFollow, endJump],

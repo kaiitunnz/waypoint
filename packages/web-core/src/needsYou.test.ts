@@ -6,6 +6,7 @@ import {
   askRow,
   askLine,
   askUserQuestions,
+  bodyBeyondFile,
   buildQueue,
   decodeNeedsId,
   gateRouteId,
@@ -13,6 +14,7 @@ import {
   needsHref,
   parseNeedsId,
   rowLine,
+  titleAndPath,
 } from "./needsYou";
 import { askPreview, askTitle } from "./pendingAskActions";
 import type { InboxItem, ManagerTicket, PendingApprovalAsk, PendingPlanAsk, PendingQuestionAsk } from "./types";
@@ -307,5 +309,73 @@ describe("an approval titled by the call's summary", () => {
     expect(rowLine(row, askTitle(ask, "/srv/app"))).toBe(command);
     // The ask's own title is not said twice.
     expect(rowLine({ ...row, text: ask.title }, { text: ask.title, marked: false })).toBeNull();
+  });
+});
+
+describe("titleAndPath", () => {
+  const cwd = "/work/app";
+  const path = "/work/app/src/parser/tokenizer.py";
+  const plain = (text: string) => ({ text, marked: false });
+
+  it("takes the path a title only appends, in full or from the session's folder", () => {
+    expect(titleAndPath(plain("edit: edit (src/parser/tokenizer.py)"), path, cwd)).toEqual({ title: plain("edit: edit"), path });
+    expect(titleAndPath(plain(`Subagent · edit: edit (${path})`), path, cwd)).toEqual({ title: plain("Subagent · edit: edit"), path });
+    expect(titleAndPath(plain("edit: edit (etc/hosts)"), "/etc/hosts", "/")).toEqual({ title: plain("edit: edit"), path: "/etc/hosts" });
+  });
+
+  it("drops the line where the title words the path, and keeps the title", () => {
+    for (const text of [`Approve Edit on ${path}`, "edit: edit (README.md, src/parser/tokenizer.py)", "Update `src/parser/tokenizer.py`", "Update src/parser/tokenizer.py first"]) {
+      expect(titleAndPath(plain(text), path, `${cwd}/`)).toEqual({ title: plain(text), path: null });
+    }
+  });
+
+  it("keeps both where the title does not name the file, or there is none", () => {
+    for (const text of [
+      "Approve Edit",
+      "edit: edit (*)",
+      "edit: edit (tokenizer.py)",
+      "edit: edit (src/parser/tokenizer.pyc)",
+      "edit: edit (lib/src/parser/tokenizer.py)",
+      `Approve Edit on ${path}.bak`,
+    ]) {
+      expect(titleAndPath(plain(text), path, cwd)).toEqual({ title: plain(text), path });
+    }
+    expect(titleAndPath(plain("Approve Bash"), null, cwd)).toEqual({ title: plain("Approve Bash"), path: null });
+  });
+
+  it("reads a path's own punctuation as text", () => {
+    const line = (text: string, file: string) => titleAndPath(plain(text), file, cwd).path;
+    expect(line("Update app/(shop)/[id]/page.tsx first", "/work/app/app/(shop)/[id]/page.tsx")).toBeNull();
+    expect(line("Update a+b.txt first", "/work/app/a+b.txt")).toBeNull();
+    expect(line("Update aab.txt first", "/work/app/a+b.txt")).not.toBeNull();
+  });
+});
+
+describe("bodyBeyondFile", () => {
+  const cwd = "/work/app";
+  const path = "/work/app/src/parser/tokenizer.py";
+  const left = (body: string | null, file: string | null = path) => bodyBeyondFile(body, "Approve Edit", file, cwd);
+
+  it("leaves out a body that is the request's title and the file, or the file alone", () => {
+    for (const body of [`Approve Edit on ${path}`, "Approve Edit on src/parser/tokenizer.py", "Approve Edit src/parser/tokenizer.py", path]) {
+      expect(left(body)).toBeNull();
+    }
+  });
+
+  it("keeps a body that says more than that, or names another file", () => {
+    for (const body of [
+      `Approve Edit on ${path}. It also rewrites the lock file.`,
+      `The sandbox blocks writing to ${path}`,
+      `Approve Write on ${path}`,
+      `Approve Edit on ${path}.bak`,
+      "Approve Edit on src/parser/lexer.py",
+    ]) {
+      expect(left(body)).toBe(body);
+    }
+  });
+
+  it("keeps any body where there is no file, and has none to keep where there is no body", () => {
+    expect(left("Approve Edit on *", null)).toBe("Approve Edit on *");
+    expect(left(null)).toBeNull();
   });
 });

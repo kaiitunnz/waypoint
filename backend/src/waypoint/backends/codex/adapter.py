@@ -58,6 +58,7 @@ from waypoint.backends.codex.normalize import (
     plan_metadata_for_item,
     plan_todo_items,
     set_completed_outcome,
+    without_diff,
 )
 from waypoint.backends.codex.questions import apply_async_question
 from waypoint.backends.codex.subagents import (
@@ -1391,8 +1392,7 @@ class CodexAppServerAdapter:
         status: SessionStatus | None = rendered.status
         diff_preview = diff_preview_for_notification(method, payload)
         if method == TURN_DIFF_METHOD:
-            # The preview carries the diff; the payload would be a second copy.
-            payload = {key: value for key, value in payload.items() if key != "diff"}
+            payload = without_diff(payload)
         metadata: dict[str, Any] = {
             "method": method,
             "payload": payload,

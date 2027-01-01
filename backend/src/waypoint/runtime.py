@@ -1853,9 +1853,11 @@ class SessionRuntime:
         preset_name: str | None = None,
         clone_snapshot: CloneLaunchSnapshot | None = None,
         launch_timeout: float | None = None,
+        session_id: str | None = None,
     ) -> SessionRecord:
         """Launch a session. ``launch_timeout`` bounds the launch of one without
-        a terminal pane, whose half-started record is then marked ``error``."""
+        a terminal pane, whose half-started record is then marked ``error``. Pass
+        ``session_id`` to reach the record of a launch that fails."""
         if request.source_mode != SessionSource.MANAGED:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -1864,7 +1866,7 @@ class SessionRuntime:
         # Validate the usage-limit-source selection before spawning anything so a
         # bad selection fails fast rather than after a live process exists.
         usage_selection = self._effective_usage_selection(request)
-        session_id = self._generate_session_id(request.backend)
+        session_id = session_id or self._generate_session_id(request.backend)
         launch_target = self._resolve_launch_target(
             request.launch_target_id, request.backend
         )
@@ -2364,15 +2366,32 @@ class SessionRuntime:
             account_profile_id=account_profile_id,
             **(usage_selection.as_fields() if usage_selection else {}),
         )
-        # Bounded, as later lifecycle calls wait behind it.
-        session = await self.create_session(
-            request, launch_timeout=self.settings.session_restore_timeout_seconds
-        )
-        return self.storage.update_session(
-            session.id,
-            source=SessionSource.ASSISTANT,
-            pinned_at=datetime.now(UTC),
-        )
+        session_id = self._generate_session_id(backend)
+        try:
+            # Bounded, as later lifecycle calls wait behind it.
+            session = await self.create_session(
+                request,
+                launch_timeout=self.settings.session_restore_timeout_seconds,
+                session_id=session_id,
+            )
+            return self.storage.update_session(
+                session.id,
+                source=SessionSource.ASSISTANT,
+                pinned_at=datetime.now(UTC),
+            )
+        except asyncio.CancelledError:
+            # A shutdown cannot wait: it gives the tear-down its own grace.
+            self.restores.begin_tear_down(
+                session_id, partial(self._discard_launch, session_id)
+            )
+            raise
+        except BaseException:
+            # A tear-down that fails is logged, and the launch's error stands.
+            with suppress(Exception):
+                await self.restores.tear_down_within_timeout(
+                    session_id, partial(self._discard_launch, session_id)
+                )
+            raise
 
     def _assistant_workspace_dir(self) -> Path:
         return self.settings.data_dir / "assistant"
@@ -3092,7 +3111,7 @@ class SessionRuntime:
                 new_session, usage_selection
             )
         except BaseException:
-            await self._discard_fork(new_session_id)
+            await self._discard_launch(new_session_id)
             raise
         finally:
             self._fork_titles.discard(new_title)
@@ -3129,7 +3148,7 @@ class SessionRuntime:
                 metadata=mark_important({"method": FORK_ORIGIN_METHOD}),
             )
         except BaseException:
-            await self._discard_fork(created.id)
+            await self._discard_launch(created.id)
             raise
         return self._launched_read(self.get_session(created.id))
 
@@ -3200,15 +3219,15 @@ class SessionRuntime:
             self.storage.update_session(session_id, status=SessionStatus.IDLE)
             self._publish_session_state(session_id)
 
-    async def _discard_fork(self, session_id: str) -> None:
-        """Remove what a fork that failed left behind."""
+    async def _discard_launch(self, session_id: str) -> None:
+        """Remove what a launch that failed left behind."""
         self._close_structured_log(session_id)
         if self.storage.get_session(session_id) is not None:
             try:
                 await self.delete(session_id, force=True)
             except Exception:
                 log.warning(
-                    "cannot delete the failed fork %s", session_id, exc_info=True
+                    "cannot delete the failed launch %s", session_id, exc_info=True
                 )
         await asyncio.to_thread(
             shutil.rmtree, self.settings.sessions_dir / session_id, ignore_errors=True

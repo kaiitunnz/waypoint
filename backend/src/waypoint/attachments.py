@@ -212,6 +212,27 @@ def _write_atomic(path: Path, data: bytes) -> None:
         partial.write_bytes(data)
 
 
+def _sync(path: Path) -> None:
+    """Flush a file's content, or a folder's entries, to the disk."""
+    handle = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(handle)
+    finally:
+        os.close(handle)
+
+
+def picture_id(encoded: str) -> str:
+    """The id of a tool picture: a digest of its base64, so it never names other
+    bytes."""
+    digest = hashlib.sha256(encoded.encode("utf-8", "surrogatepass"))
+    return digest.hexdigest()[:32]
+
+
+def _decode_picture(encoded: str) -> bytes:
+    """Raises ``ValueError`` for text that is not base64."""
+    return base64.b64decode("".join(encoded.split()), validate=True)
+
+
 def _stored_name(sidecar: Any) -> str | None:
     """The file a parsed sidecar names, if it stays inside the session folder. An
     upload named like a sidecar can claim anything."""
@@ -390,19 +411,19 @@ class AttachmentStore:
         encoded: str,
         mime: str,
         filename: str | None = None,
+        dry_run: bool = False,
     ) -> AttachmentSpec:
-        """Store a picture a tool returned or opened, given as base64. The id is a
-        digest of ``encoded``, so it never names other bytes, and a picture stored
-        already is neither decoded nor written again.
+        """Store a picture a tool returned or opened, given as base64. A picture
+        stored already is neither decoded nor written again. A dry run gives the
+        spec and writes nothing.
 
         Raises ``ValueError`` for text that is not base64.
         """
-        digest = hashlib.sha256(encoded.encode("utf-8", "surrogatepass"))
-        attachment_id = digest.hexdigest()[:32]
+        attachment_id = picture_id(encoded)
         if resolved := self.resolve(session_id, attachment_id):
             spec, _ = resolved
             return spec
-        data = base64.b64decode("".join(encoded.split()), validate=True)
+        data = _decode_picture(encoded)
         if (info := read_picture_info(data)) is not None:
             mime, extension = info.mime, info.extension
         else:
@@ -410,10 +431,6 @@ class AttachmentStore:
             if mime not in _DECLARED_IMAGE_TYPES:
                 mime = _DEFAULT_MIME
             extension = _DECLARED_IMAGE_TYPES.get(mime, "bin")
-        pictures_dir = self._session_dir(session_id) / _PICTURES_DIR
-        pictures_dir.mkdir(parents=True, exist_ok=True)
-        stored_name = f"{attachment_id}.{extension}"
-        _write_atomic(pictures_dir / stored_name, data)
         spec = AttachmentSpec(
             id=attachment_id,
             filename=_safe_filename(filename or "", fallback=f"image.{extension}"),
@@ -424,6 +441,12 @@ class AttachmentStore:
             width=info.width if info else None,
             height=info.height if info else None,
         )
+        if dry_run:
+            return spec
+        pictures_dir = self._session_dir(session_id) / _PICTURES_DIR
+        pictures_dir.mkdir(parents=True, exist_ok=True)
+        stored_name = f"{attachment_id}.{extension}"
+        _write_atomic(pictures_dir / stored_name, data)
         sidecar = {
             **spec.model_dump(mode="json"),
             "stored_name": f"{_PICTURES_DIR}/{stored_name}",
@@ -433,6 +456,21 @@ class AttachmentStore:
             json.dumps(sidecar).encode("utf-8"),
         )
         return spec
+
+    def secure_picture(self, session_id: str, encoded: str) -> None:
+        """Make sure a saved picture holds these bytes and has reached the disk.
+        Raises ``OSError`` otherwise."""
+        session_dir = self._session_dir(session_id)
+        located = _locate(session_dir, picture_id(encoded))
+        if located is None:
+            raise FileNotFoundError(f"no stored picture of {session_id}")
+        data = _decode_picture(encoded)
+        if not located.blob.is_file() or located.blob.read_bytes() != data:
+            _write_atomic(located.blob, data)
+        for path in (located.blob, located.sidecar):
+            _sync(path)
+        for folder in (located.blob.parent, session_dir, self._root):
+            _sync(folder)
 
     def resolve(
         self, session_id: str, attachment_id: str

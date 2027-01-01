@@ -18,9 +18,13 @@ export interface PendingSend {
 
 export interface OptimisticSends {
   pending: PendingSend[];
-  // Shows a message at once. Call the returned function when the request ends,
-  // saying whether the transcript will echo it.
+  // Counts what the person sends from this screen.
+  sends: number;
+  // Counts a send and shows its message at once. Call the returned function when the
+  // request ends, saying whether the transcript will echo it.
   add: (text: string, attachments?: AttachmentSpec[]) => (echoes: boolean) => void;
+  // Counts a send that shows no message at once, as a shell command or a queued message.
+  noteSend: () => void;
 }
 
 // Messages shown while they send: each leaves when the transcript echoes it.
@@ -45,7 +49,11 @@ export function useOptimisticSends(events: readonly EventRecord[]): OptimisticSe
     }
   }, [events]);
 
+  const [sends, setSends] = useState(0);
+  const noteSend = useCallback(() => setSends((count) => count + 1), []);
+
   const add = useCallback((text: string, attachments: AttachmentSpec[] = []) => {
+    noteSend();
     const id = `pending-${(counter.current += 1)}`;
     setPending((current) => [...current, { id, text, attachments, ts: new Date().toISOString() }]);
     const drop = () => setPending((current) => current.filter((item) => item.id !== id));
@@ -53,7 +61,7 @@ export function useOptimisticSends(events: readonly EventRecord[]): OptimisticSe
       if (echoes) timeouts.current.add(window.setTimeout(drop, ECHO_TIMEOUT_MS));
       else drop();
     };
-  }, []);
+  }, [noteSend]);
 
-  return { pending, add };
+  return { pending, sends, add, noteSend };
 }

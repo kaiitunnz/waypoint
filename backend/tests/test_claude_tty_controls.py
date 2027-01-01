@@ -1368,3 +1368,31 @@ async def test_a_relaunch_records_the_hook_its_new_pane_loads(path: str) -> None
 
     state = runtime.storage.update_session.call_args.kwargs["transport_state"]
     assert state[HOOK_STATE_KEY] == "/hooks/new"
+
+
+@pytest.mark.asyncio
+async def test_create_session_kills_a_pane_that_got_no_record() -> None:
+    plugin = ClaudeTtyPlugin()
+    _stub_lifecycle(plugin)
+    runtime, created = _launch_runtime()
+    runtime.tmux.kill_session = AsyncMock()
+    runtime.tmux.pipe_output = AsyncMock(side_effect=TmuxError("pipe failed"))
+
+    with pytest.raises(HTTPException) as exc:
+        await plugin.create_session(
+            runtime,
+            SessionCreateRequest(backend="claude_tty", cwd="/tmp", args=[]),
+            session_id="sess-1",
+            launch_target=None,
+            title="t",
+            raw_log=Path("/tmp/raw.log"),
+            structured_log=Path("/tmp/events.jsonl"),
+            git_meta=MagicMock(repo_name=None, branch=None),
+            permission_mode=None,
+            resolved_model=None,
+            resolved_effort=None,
+        )
+
+    assert exc.value.status_code == 400
+    assert not created
+    runtime.tmux.kill_session.assert_awaited_once_with("sess-1")

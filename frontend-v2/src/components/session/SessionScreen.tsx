@@ -300,8 +300,8 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
   const canOpenFiles = composing && session !== null && supportsAttachments(session.backend, catalog);
   const openFiles = useMemo(() => (canOpenFiles ? () => setFilesOpen(true) : null), [canOpenFiles]);
   const context = useMemo(
-    () => ({ host, token, sessionId: id, cwd, agentName, full, structured, exited, openFiles, openPath, openDiff, socketOpens: stream.socketOpens }),
-    [host, token, id, cwd, agentName, full, structured, exited, openFiles, openPath, openDiff, stream.socketOpens],
+    () => ({ host, token, sessionId: id, cwd, agentName, full, structured, exited, openFiles, openPath, openDiff, socketOpens: stream.socketOpens, noteSend: optimistic.noteSend }),
+    [host, token, id, cwd, agentName, full, structured, exited, openFiles, openPath, openDiff, stream.socketOpens, optimistic.noteSend],
   );
 
   const dormant = composerAvailability(session, catalog).dormant;
@@ -549,7 +549,18 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
         title={chrome.heading?.title}
       />
     ) : (
-      <IconButton label="Session details" size="sm" aria-haspopup="dialog" aria-expanded={sheetOpen} data-session-details="" onClick={() => setSheetOpen(true)}>
+      <IconButton
+        label="Session details"
+        size="sm"
+        aria-haspopup="dialog"
+        aria-expanded={sheetOpen}
+        data-session-details=""
+        onClick={(event) => {
+          // WebKit does not focus a clicked button, and the sheet's dialogs return the focus to what had it.
+          event.currentTarget.focus({ preventScroll: true });
+          setSheetOpen(true);
+        }}
+      >
         <Icon name="more" size={20} />
       </IconButton>
     )
@@ -588,6 +599,7 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
         jumps={shown.jumps}
         onFollow={stream.setFollowing}
         pending={optimistic.pending}
+        sends={optimistic.sends}
         runningTurn={busy ? { ...(summarizing ? { word: "Summarizing", step: null } : { step }), startedAt: turnStartedAt } : null}
         reveal={reveal}
         onRevealed={onRevealed}

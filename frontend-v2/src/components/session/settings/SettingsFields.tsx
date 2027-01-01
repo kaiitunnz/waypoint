@@ -95,7 +95,7 @@ export function SettingsFields({ controller, catalog, session, assistant }: Sett
                 value={c.model ?? ""}
                 options={[
                   { value: "", label: defaultModelChoiceLabel(c.defaultModelLabel) },
-                  ...modelChoices(c.models, c.model, current.model ?? null).map((model) => ({ value: model.id, label: model.label, detail: model.description ?? undefined })),
+                  ...modelChoices(c.models, c.model, current.model ?? null).map((model) => ({ value: model.id, label: model.label })),
                 ]}
                 onChange={(value) => c.setModel(value || null)}
                 disabled={busy}

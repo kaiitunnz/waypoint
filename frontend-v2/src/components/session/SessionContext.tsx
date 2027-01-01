@@ -27,6 +27,8 @@ interface SessionContextValue {
   openDiff: ((path: string) => void) | null;
   // The stream's `socketOpens`; absent where no socket feeds the content.
   socketOpens?: number;
+  // Tells the transcript the person sent something that shows no message at once.
+  noteSend?: () => void;
 }
 
 // For cards outside a session screen, which has no explorer to open a path in.

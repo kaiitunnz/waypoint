@@ -53,7 +53,7 @@ export function AssistantFields({ controller, catalog, assistant, session, disab
     ...(threads ?? []).map((thread) => ({
       value: thread.id,
       label: thread.title,
-      detail: [thread.updatedAt ? formatRelativeTime(thread.updatedAt) : null, thread.preview].filter(Boolean).join(" · ") || undefined,
+      identity: [thread.updatedAt ? formatRelativeTime(thread.updatedAt) : null, thread.preview].filter(Boolean).join(" · ") || undefined,
     })),
   ];
   const selectedThread = assistantThreadId ?? "";

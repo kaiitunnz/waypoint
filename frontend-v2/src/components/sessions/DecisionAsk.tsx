@@ -1,6 +1,6 @@
 "use client";
 
-import { needsHref } from "@waypoint/web-core/needsYou";
+import { bodyBeyondFile, needsHref, titleAndPath } from "@waypoint/web-core/needsYou";
 import { askBodyLine, askPreview, askTitle, decisionView, inlineCommand, planPreview } from "@waypoint/web-core/pendingAskActions";
 import { revealRegionProps } from "@waypoint/web-core/revealField";
 import type { PendingApprovalAsk, PendingPlanAsk } from "@waypoint/web-core/types";
@@ -11,6 +11,7 @@ import { PathLabel } from "@/components/session/cards/PathLabel";
 import { Button } from "@/components/ui/Button";
 import { TextInput } from "@/components/ui/Field";
 import { TitleText } from "@/components/ui/SummaryText";
+import { cx } from "@/lib/cx";
 
 import { DecisionButtons, useApprovalReply } from "./ApprovalReply";
 import { AskCard } from "./AskCard";
@@ -36,7 +37,9 @@ export function DecisionAsk({ ask, agent, now, openHref }: DecisionAskProps) {
   // Only a command is decided here, and then the card shows it whole.
   const inline = inlineCommand(ask, fromScreen) !== null;
   const status = <AskStatus availability={ask.availability} phase={reply.phase} />;
-  const title = <TitleText title={askTitle(ask, cwd)} />;
+  const file = preview?.kind === "path" ? preview.path : null;
+  const { title: shownTitle, path: below } = titleAndPath(askTitle(ask, cwd), file, cwd);
+  const title = <TitleText title={shownTitle} />;
   const headline = openHref ? <OpenHeadline href={openHref}>{title}</OpenHeadline> : <h3 className={styles.headline}>{title}</h3>;
   const command =
     preview?.kind === "command" ? (
@@ -45,12 +48,12 @@ export function DecisionAsk({ ask, agent, now, openHref }: DecisionAskProps) {
       </div>
     ) : null;
   const path =
-    preview?.kind === "path" ? (
+    below !== null ? (
       <div className={styles.path}>
-        <PathLabel {...splitPath(preview.path)} full={preview.path} />
+        <PathLabel {...splitPath(below)} full={below} />
       </div>
     ) : null;
-  const body = askBodyLine(ask, cwd);
+  const body = bodyBeyondFile(askBodyLine(ask, cwd), ask.title, file, cwd);
   const gist =
     planBody !== null ? (
       <p className={styles.clamp}>{planPreview(planBody)}</p>
@@ -62,7 +65,7 @@ export function DecisionAsk({ ask, agent, now, openHref }: DecisionAskProps) {
     return (
       <AskCard ask={ask} agent={agent} now={now} linked={openHref === undefined}>
         {headline}
-        <div className={styles.review}>
+        <div className={cx(styles.review, path && !gist && styles.lone)}>
           <div>
             {command}
             {path}

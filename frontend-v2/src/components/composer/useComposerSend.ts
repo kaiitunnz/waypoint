@@ -12,6 +12,7 @@ import { shellDraftOf } from "@waypoint/web-core/session/shellMode";
 import { deliverInput, FollowUpError } from "@waypoint/web-core/sessionDelivery";
 import type { SessionCommandInvocation, SessionRecord } from "@waypoint/web-core/types";
 
+import { useSessionContext } from "@/components/session/SessionContext";
 import { useToast } from "@/components/ui/Toast";
 import { handleAuthFailure } from "@/lib/auth";
 import { useFailureToast } from "@/lib/useFailureToast";
@@ -91,6 +92,7 @@ export function useComposerSend({
   held,
 }: Options) {
   const { toast } = useToast();
+  const { noteSend } = useSessionContext();
   const reportFailure = useFailureToast();
   const mounted = useMountedRef();
   const [sending, setSending] = useState(false);
@@ -131,7 +133,8 @@ export function useComposerSend({
       setDraft(origin.rest);
       resetCompletions();
       // The server records a command as the human's message itself.
-      if (!payload.shell) settle = onPending(payload.text, sent);
+      if (payload.shell) noteSend?.();
+      else settle = onPending(payload.text, sent);
     }
     try {
       if (payload.shell) {
@@ -172,6 +175,8 @@ export function useComposerSend({
           attachments: payload.attachmentIds,
         });
         delivered = true;
+        // An idle session takes it at once.
+        if (payload.mode === "with_previous" && session?.status === "idle") noteSend?.();
         setDraft((current) => (current === origin.draft ? origin.rest : current));
         resetCompletions();
         attachments.release(payload.attachmentIds);

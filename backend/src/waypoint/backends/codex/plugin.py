@@ -33,6 +33,7 @@ from waypoint.backends.base import (
     DefaultLaunchContract,
     ForkPlan,
     PendingPlanApproval,
+    SlimmedNote,
     StreamMark,
     config_dir_for,
 )
@@ -53,7 +54,12 @@ from waypoint.backends.codex.continuations import (
     local_continuations,
     remote_continuations,
 )
-from waypoint.backends.codex.event_registry import stream_mark
+from waypoint.backends.codex.event_registry import (
+    TurnDiffNote,
+    slim_turn_diff_note,
+    stream_mark,
+    turn_diff_note,
+)
 from waypoint.backends.codex.forking import (
     CodexCut,
     CodexStart,
@@ -222,6 +228,7 @@ class CodexPlugin(DefaultLaunchContract):
     compact_command = "/compact"
     compact_takes_focus = False
     compaction_note = "Context compacted"
+    superseded_note_name = "turn diff notes"
     self_compact_allow_rule: str | None = None
     # Driven over its native App Server adapter by default, or the generic
     # tmux pane wrapper as the managed-launch fallback.
@@ -1008,6 +1015,12 @@ class CodexPlugin(DefaultLaunchContract):
 
     def stream_mark(self, metadata: Mapping[str, Any]) -> StreamMark:
         return stream_mark(metadata)
+
+    def turn_note(self, metadata: Mapping[str, Any]) -> TurnDiffNote | None:
+        return turn_diff_note(metadata)
+
+    def slim_note(self, metadata: Mapping[str, Any]) -> SlimmedNote | None:
+        return slim_turn_diff_note(metadata)
 
     def split_result_pictures(
         self, text: str, metadata: Mapping[str, Any]

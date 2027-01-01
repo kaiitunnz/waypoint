@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from functools import partial
 from typing import Any
 
-from waypoint.backends.base import StreamedItems
+from waypoint.backends.base import StreamedItems, StreamMark
 from waypoint.backends.registry import BackendRegistry
 from waypoint.events import ITEM_EVENT_KINDS, metadata_item_id
 from waypoint.schemas import EventRecord, SessionRecord, SessionStatus
@@ -203,6 +203,25 @@ def _streamed_items(
 
 
 @dataclass
+class TurnProgress:
+    """The turns a walk over a session's events has seen end or start."""
+
+    ended: set[str] = field(default_factory=set)
+    # The sequence of the last event that started a turn.
+    last_start: int = 0
+
+    def note(self, sequence: int, mark: StreamMark) -> None:
+        if mark.ends_turn and mark.turn is not None:
+            self.ended.add(mark.turn)
+        if mark.starts_turn:
+            self.last_start = sequence
+
+    def over(self, turn: str | None, last_sequence: int) -> bool:
+        """Whether ``turn`` ended, or another started after ``last_sequence``."""
+        return turn in self.ended or self.last_start > last_sequence
+
+
+@dataclass
 class _StoredItem:
     # The sequence of the item's first event of any kind.
     first_sequence: int
@@ -231,17 +250,13 @@ def finished_item_spans(
     """
     items: dict[str, _StoredItem] = {}
     completed: set[str] = set()
-    ended_turns: set[str] = set()
-    last_turn_start = 0
+    turns = TurnProgress()
     for sequence, kind, metadata in events:
         mark = plugin.stream_mark(metadata)
         item_id = metadata_item_id(metadata)
         if mark.finishes_item and item_id is not None:
             completed.add(item_id)
-        if mark.ends_turn and mark.turn is not None:
-            ended_turns.add(mark.turn)
-        if mark.starts_turn:
-            last_turn_start = sequence
+        turns.note(sequence, mark)
         if item_id is None or kind not in ITEM_EVENT_KINDS:
             continue
         if (item := items.get(item_id)) is None:
@@ -257,12 +272,7 @@ def finished_item_spans(
         for item_id, item in items.items()
         if item.rows >= 2
         and item.has_piece
-        and (
-            ended
-            or item_id in completed
-            or item.turn in ended_turns
-            or last_turn_start > item.last_sequence
-        )
+        and (ended or item_id in completed or turns.over(item.turn, item.last_sequence))
     ]
 
 
@@ -285,7 +295,7 @@ def _walk(storage: Storage, session_id: str) -> Iterator[EventMark]:
         after = page[-1].sequence
 
 
-def _has_exited(storage: Storage, session_id: str) -> bool:
+def has_exited(storage: Storage, session_id: str) -> bool:
     session = storage.get_session(session_id)
     return session is not None and session.status == SessionStatus.EXITED
 
@@ -337,7 +347,7 @@ def merge_stored_items(
         spans = finished_item_spans(
             _walk(storage, session.id),
             plugin,
-            session_ended=partial(_has_exited, storage, session.id),
+            session_ended=partial(has_exited, storage, session.id),
         )
         merged = MergeStats()
         for batch in _batches(spans, batch_rows):

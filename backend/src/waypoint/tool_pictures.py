@@ -6,11 +6,12 @@ Each agent says where its results carry them (``ResultPictures``).
 
 import base64
 import logging
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
+from enum import Enum, auto
 from pathlib import Path
 from typing import Any
 
-from waypoint.attachments import AttachmentStore, append_attachments
+from waypoint.attachments import AttachmentStore, append_attachments, picture_id
 from waypoint.backends.base import ResultPictures
 from waypoint.backends.pictures import InlinePicture, PictureSplit
 from waypoint.backends.registry import BackendRegistry
@@ -26,11 +27,32 @@ from waypoint.storage import Storage
 
 log = logging.getLogger(__name__)
 
+# A server whose ``/health`` lacks this may not serve a picture from the files
+# ``maintenance clean-history`` moves it to.
+KEEPS_TOOL_PICTURES_HEALTH_KEY = "keeps_tool_pictures"
 
-def _keeps_pictures(kind: EventKind) -> bool:
+
+class PictureSkip(Enum):
+    """Why a picture is not kept."""
+
+    TOO_LARGE = auto()
+    UNREADABLE = auto()
+    UNWRITABLE = auto()
+
+
+def keeps_pictures(kind: EventKind) -> bool:
     """Whether an event's pictures become its attachments: a call that repeats its
     result's pictures only loses them."""
     return kind != EventKind.TOOL_CALL
+
+
+def served_metadata(
+    split: PictureSplit, specs: Sequence[AttachmentSpec]
+) -> dict[str, Any]:
+    """The metadata a client gets for an event whose pictures were saved."""
+    metadata = dict(split.metadata)
+    append_attachments(metadata, specs)
+    return metadata
 
 
 class ToolPictures:
@@ -60,11 +82,11 @@ class ToolPictures:
     ) -> str:
         """Take the pictures out of a new event, leaving a result's under
         ``capture_pictures`` for its sink, and return the event's text."""
-        if (split := self._split(session_id, text, metadata)) is None:
+        if (split := self.split(session_id, text, metadata)) is None:
             return text
         metadata.clear()
         metadata.update(split.metadata)
-        if _keeps_pictures(kind):
+        if keeps_pictures(kind):
             metadata["capture_pictures"] = [
                 *metadata.get("capture_pictures", []),
                 *split.pictures,
@@ -80,7 +102,7 @@ class ToolPictures:
         splits = {
             index: split
             for index, event in enumerate(events)
-            if (split := self._split(session_id, event.text, event.metadata))
+            if (split := self.split(session_id, event.text, event.metadata))
         }
         if not splits:
             return events
@@ -89,15 +111,15 @@ class ToolPictures:
             return {
                 index: self.save(session_id, split.pictures)
                 for index, split in splits.items()
-                if _keeps_pictures(events[index].kind)
+                if keeps_pictures(events[index].kind)
             }
 
         specs = await run_read(save_all)
         served = list(events)
         for index, split in splits.items():
-            append_attachments(split.metadata, specs.get(index, []))
+            metadata = served_metadata(split, specs.get(index, []))
             served[index] = events[index].model_copy(
-                update={"text": split.text, "metadata": split.metadata}
+                update={"text": split.text, "metadata": metadata}
             )
         return served
 
@@ -106,25 +128,43 @@ class ToolPictures:
     ) -> list[AttachmentSpec]:
         """Save each picture, skipping one that is too large, is not base64 or
         cannot be written. Blocking."""
+        return [
+            kept[0]
+            for picture in pictures
+            if not isinstance(kept := self.keep(session_id, picture), PictureSkip)
+        ]
+
+    def keep(
+        self, session_id: str, picture: InlinePicture, *, dry_run: bool = False
+    ) -> tuple[AttachmentSpec, bool] | PictureSkip:
+        """Save one picture, giving its spec and whether it was stored already, or
+        say why it is not kept. A dry run writes and logs nothing, and cannot tell
+        that a folder is not writable. Blocking."""
         max_bytes = self._settings.max_upload_bytes
-        specs: list[AttachmentSpec] = []
-        for picture in pictures:
+        try:
             # Four characters of base64 hold three bytes.
             if len(picture.encoded) // 4 * 3 > max_bytes:
-                log.warning("a picture of %s exceeds %d bytes", session_id, max_bytes)
-                continue
-            try:
-                specs.append(
-                    self._attachments.save_picture(
-                        session_id,
-                        encoded=picture.encoded,
-                        mime=picture.mime,
-                        filename=picture.filename,
-                    )
+                skip, why = PictureSkip.TOO_LARGE, f"it exceeds {max_bytes} bytes"
+            elif resolved := self._attachments.resolve(
+                session_id, picture_id(picture.encoded)
+            ):
+                return resolved[0], True
+            else:
+                spec = self._attachments.save_picture(
+                    session_id,
+                    encoded=picture.encoded,
+                    mime=picture.mime,
+                    filename=picture.filename,
+                    dry_run=dry_run,
                 )
-            except (OSError, ValueError):
-                log.warning("cannot keep a picture of %s", session_id, exc_info=True)
-        return specs
+                return spec, False
+        except ValueError as error:
+            skip, why = PictureSkip.UNREADABLE, str(error)
+        except OSError as error:
+            skip, why = PictureSkip.UNWRITABLE, str(error)
+        if not dry_run:
+            log.warning("cannot keep a picture of %s: %s", session_id, why)
+        return skip
 
     def save_files(
         self, session_id: str, paths: Iterable[Path]
@@ -142,7 +182,7 @@ class ToolPictures:
                 pictures.append(InlinePicture(encoded, info.mime, path.name))
         return self.save(session_id, pictures)
 
-    def _split(
+    def split(
         self, session_id: str, text: str, metadata: dict[str, Any]
     ) -> PictureSplit | None:
         """An event with the pictures its agent's tool results hold taken out."""

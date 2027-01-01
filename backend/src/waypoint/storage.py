@@ -175,6 +175,28 @@ class _TodoRead(NamedTuple):
     searched: bool
 
 
+class StoredRow(NamedTuple):
+    """One event's row as it is stored."""
+
+    id: int
+    sequence: int
+    kind: EventKind
+    text: str
+    metadata: str
+
+
+class RowChange(NamedTuple):
+    """One stored event to rewrite or delete."""
+
+    id: int
+    sequence: int
+    # The text and metadata a rewrite replaces; it applies only while the row
+    # still holds them. ``None`` for a delete.
+    before: tuple[str, str] | None
+    # The new text and metadata, or ``None`` to delete the row.
+    after: tuple[str, str] | None
+
+
 class EventMark(NamedTuple):
     """What a walk over a stored transcript reads of one event."""
 
@@ -265,7 +287,7 @@ def _lock_cost(merges: Sequence[_ItemMerge]) -> tuple[int, int]:
     """The bytes and events a transaction handles to write ``merges``."""
     return (
         sum(
-            max(merge.bytes_before, _stored_size(merge.event.text, merge.metadata))
+            max(merge.bytes_before, stored_size(merge.event.text, merge.metadata))
             for merge in merges
         ),
         sum(len(merge.replaced_ids) + 1 for merge in merges),
@@ -276,7 +298,17 @@ def _squash(sql: str) -> str:
     return " ".join(sql.split())
 
 
-def _stored_size(text: str, metadata: str) -> int:
+def _stored_row(row: sqlite3.Row) -> StoredRow:
+    return StoredRow(
+        row["id"],
+        row["sequence"],
+        EventKind(row["kind"]),
+        row["text"],
+        row["metadata"],
+    )
+
+
+def stored_size(text: str, metadata: str) -> int:
     return len(text.encode()) + len(metadata.encode())
 
 
@@ -424,12 +456,18 @@ class SessionWriteListener(Protocol):
 
 
 class Storage:
-    def __init__(self, database_path: Path) -> None:
+    def __init__(self, database_path: Path, *, read_only: bool = False) -> None:
+        """``read_only`` opens an existing database without writing to it or
+        migrating it."""
         self.database_path = database_path
-        self.database_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
         self._session_column_cache: frozenset[str] | None = None
-        self.connection = sqlite3.connect(self.database_path, check_same_thread=False)
+        if read_only:
+            uri = f"{database_path.resolve().as_uri()}?mode=ro"
+            self.connection = sqlite3.connect(uri, uri=True, check_same_thread=False)
+        else:
+            database_path.parent.mkdir(parents=True, exist_ok=True)
+            self.connection = sqlite3.connect(database_path, check_same_thread=False)
         self.connection.row_factory = sqlite3.Row
         # WAL drops the full fsync that the default rollback journal does
         # on every commit — the streaming event path commits per event, so
@@ -438,8 +476,9 @@ class Storage:
         # last un-checkpointed commits, never corrupt the db). This single
         # connection is serialized by ``_synchronized``; a long read takes
         # ``_reader``, which WAL lets run beside its writes.
-        self.connection.execute("PRAGMA journal_mode=WAL")
-        self.connection.execute("PRAGMA synchronous=NORMAL")
+        if not read_only:
+            self.connection.execute("PRAGMA journal_mode=WAL")
+            self.connection.execute("PRAGMA synchronous=NORMAL")
         self.connection.execute("PRAGMA busy_timeout=5000")
         self.telemetry = TelemetryStore(self.connection, self._lock)
         self.usage_providers = UsageProviderStore(
@@ -447,7 +486,8 @@ class Storage:
         )
         self.context_watches = ContextWatchStore(self.connection, self._lock)
         self._session_write_listeners: list[SessionWriteListener] = []
-        self._init_db()
+        if not read_only:
+            self._init_db()
 
     def _init_db(self) -> None:
         self.connection.executescript("""
@@ -2914,6 +2954,113 @@ class Storage:
         return collected
 
     @_synchronized
+    def event_rows_page(
+        self,
+        session_id: str,
+        after: tuple[int, int] | None,
+        *,
+        max_rows: int,
+        max_bytes: int,
+    ) -> list[StoredRow]:
+        """The session's rows after ``after`` (a sequence and an id), in order,
+        up to ``max_rows`` or until they hold ``max_bytes``."""
+        cursor = self.connection.execute(
+            """
+            SELECT id, sequence, kind, text, metadata FROM events
+            WHERE session_id = ? AND (sequence, id) > (?, ?)
+            ORDER BY sequence ASC, id ASC
+            LIMIT ?
+            """,
+            (session_id, *(after or (-_MAX_SQLITE_INTEGER, 0)), max_rows),
+        )
+        rows: list[StoredRow] = []
+        held = 0
+        with closing(cursor):
+            for row in cursor:
+                rows.append(_stored_row(row))
+                held += len(row["text"]) + len(row["metadata"])
+                if held >= max_bytes:
+                    break
+        return rows
+
+    @_synchronized
+    def event_row(self, session_id: str, event_id: int) -> StoredRow | None:
+        row = self.connection.execute(
+            "SELECT id, sequence, kind, text, metadata FROM events "
+            "WHERE id = ? AND session_id = ?",
+            (event_id, session_id),
+        ).fetchone()
+        return None if row is None else _stored_row(row)
+
+    @_synchronized
+    def last_turn_end_sequence(
+        self, session_id: str, statuses: Collection[str]
+    ) -> int | None:
+        """The sequence of the session's last event that ends a turn: one with a
+        status of ``statuses``, or one that leaves a question to answer."""
+        row = self.connection.execute(
+            "SELECT MAX(sequence) FROM events WHERE session_id = ? AND ("
+            "json_extract(metadata, '$.status') IN (SELECT value FROM json_each(?)) "
+            "OR json_extract(metadata, ?) = 1)",
+            (session_id, json.dumps(list(statuses)), f"$.{AWAITING_ANSWER_KEY}"),
+        ).fetchone()
+        return row[0]
+
+    @_synchronized
+    def apply_row_changes(
+        self,
+        session_id: str,
+        changes: Sequence[RowChange],
+        *,
+        seconds: float,
+    ) -> list[bool]:
+        """Rewrite or delete events of one session in one transaction, leaving a
+        row that no longer holds what its change replaces. No change starts once
+        the write lock has been held for ``seconds``. Returns, for each change
+        reached, whether it took effect.
+
+        A delete raises ``sequence_floor``, so its sequence is not used again.
+        """
+        if self.connection.in_transaction:
+            self.connection.commit()
+        took: list[bool] = []
+        with self.connection:
+            self.connection.execute("BEGIN IMMEDIATE")
+            started = monotonic()
+            floor = 0
+            for index, change in enumerate(changes):
+                if index and monotonic() - started > seconds:
+                    break
+                if change.after is None:
+                    cursor = self.connection.execute(
+                        "DELETE FROM events "
+                        "WHERE id = ? AND session_id = ? AND sequence = ?",
+                        (change.id, session_id, change.sequence),
+                    )
+                    if cursor.rowcount:
+                        floor = max(floor, change.sequence)
+                else:
+                    assert change.before is not None
+                    cursor = self.connection.execute(
+                        "UPDATE events SET text = ?, metadata = ? WHERE id = ? "
+                        "AND session_id = ? AND text = ? AND metadata = ?",
+                        (*change.after, change.id, session_id, *change.before),
+                    )
+                took.append(cursor.rowcount > 0)
+            if floor:
+                self._raise_sequence_floor(session_id, floor)
+        return took
+
+    @_synchronized
+    def used_bytes(self) -> int:
+        """The bytes of the database a ``vacuum`` would keep."""
+        pages, free, size = (
+            self.connection.execute(f"PRAGMA {name}").fetchone()[0]
+            for name in ("page_count", "freelist_count", "page_size")
+        )
+        return (pages - free) * size
+
+    @_synchronized
     def event_marks_page(
         self, session_id: str, after_sequence: int, limit: int
     ) -> list[EventMark]:
@@ -2979,7 +3126,7 @@ class Storage:
                 stats.rows_before += len(merge.replaced_ids) + 1
                 stats.rows_after += 1
                 stats.bytes_before += merge.bytes_before
-                stats.bytes_after += _stored_size(merge.event.text, merge.metadata)
+                stats.bytes_after += stored_size(merge.event.text, merge.metadata)
         return MergeResult(stats, left)
 
     def _write_planned(
@@ -3095,7 +3242,7 @@ class Storage:
                     metadata=json.dumps(merged.metadata),
                     replaced_ids=[row["id"] for _, row in group[:-1]],
                     bytes_before=sum(
-                        _stored_size(row["text"], row["metadata"]) for _, row in group
+                        stored_size(row["text"], row["metadata"]) for _, row in group
                     ),
                 )
             )
@@ -3128,10 +3275,14 @@ class Storage:
             "DELETE FROM events WHERE id = ?",
             [(event_id,) for event_id in merge.replaced_ids],
         )
+        self._raise_sequence_floor(session_id, merge.event.metadata[WHOLE_ITEM_KEY])
+
+    def _raise_sequence_floor(self, session_id: str, sequence: int) -> None:
+        """Keep ``next_sequence`` above ``sequence``, whose events may be gone."""
         self.connection.execute(
             "UPDATE sessions SET sequence_floor = MAX(COALESCE(sequence_floor, 0), ?) "
             "WHERE id = ?",
-            (merge.event.metadata[WHOLE_ITEM_KEY], session_id),
+            (sequence, session_id),
         )
 
     @_synchronized

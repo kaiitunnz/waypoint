@@ -6,6 +6,8 @@ Destructive or irreversible operations require confirmation:
 - `waypoint sessions delete <session-id>` (and `reap`), especially with
   `--prune-branches`
 - `waypoint reset --yes`
+- `waypoint maintenance ... --yes`: show the human the dry run first (see
+  `maintenance.md`)
 - changing another session's permission mode
   (`waypoint sessions set-permission-mode` / `mode`)
 - releasing any held message, or cancelling one you did not send

@@ -18,10 +18,19 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
+from fastapi import HTTPException
 
+from waypoint.backends.tmux.adapter import TmuxError
 from waypoint.backends.tmux.plugin import TmuxPlugin
+from waypoint.git_meta import GitMeta
 from waypoint.launch_targets import SshLaunchTargetConfig
-from waypoint.schemas import SessionRecord, SessionSource, SessionStatus
+from waypoint.schemas import (
+    LaunchMode,
+    SessionCreateRequest,
+    SessionRecord,
+    SessionSource,
+    SessionStatus,
+)
 
 
 @pytest.fixture
@@ -1026,6 +1035,40 @@ async def test_create_session_requests_remote_pty(
     # Claude path pre-pins --session-id <uuid> ahead of the user's args.
     assert runtime.command_calls[-1]["args"][0] == "--session-id"
     assert runtime.command_calls[-1]["args"][-2:] == ["--model", "sonnet"]
+
+
+async def test_create_session_kills_a_pane_that_got_no_record(
+    plugin: TmuxPlugin, tmp_path: Path
+) -> None:
+    runtime = _FakeRuntime(inner_plugin=_FakeAgentPlugin(pregenerates=True))
+    runtime._session_dir_root = tmp_path
+
+    async def fail(pane: str, log: Path) -> None:
+        raise TmuxError("pipe failed")
+
+    runtime.tmux.pipe_output = fail  # type: ignore[method-assign]
+    with pytest.raises(HTTPException) as exc:
+        await plugin.create_session(
+            cast(Any, runtime),
+            SessionCreateRequest(
+                backend="claude_code",
+                cwd="/Users/me/proj",
+                args=[],
+                launch_mode=LaunchMode.TMUX_WRAPPER,
+            ),
+            session_id="sess-create",
+            launch_target=None,
+            title="t",
+            raw_log=tmp_path / "raw.log",
+            structured_log=tmp_path / "events.jsonl",
+            git_meta=GitMeta(repo_name=None, branch=None),
+            permission_mode=None,
+            resolved_model=None,
+            resolved_effort=None,
+        )
+
+    assert exc.value.status_code == 400
+    assert runtime.tmux.kill_calls == ["sess-create"]
 
 
 class _InnerPluginStub:

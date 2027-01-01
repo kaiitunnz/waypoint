@@ -8,8 +8,5 @@ export function agentOptions(agents: Backend[], catalog: BackendCatalog): Choice
 }
 
 export function transportOptions(transports: SessionTransport[], catalog: BackendCatalog): ChoiceOption[] {
-  return transports.map((value) => {
-    const shown = transportPresentation(value, catalog);
-    return { value, label: shown.name, detail: shown.description };
-  });
+  return transports.map((value) => ({ value, label: transportPresentation(value, catalog).name }));
 }

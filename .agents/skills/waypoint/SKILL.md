@@ -1,6 +1,6 @@
 ---
 name: waypoint
-description: Use when managing Waypoint coding sessions through the `waypoint` CLI, including listing sessions, reading transcripts, launching agents, discovering available models, sending messages, showing the human files or pictures in the chat, scheduling session launches or messages, approvals, answering questions, interrupts, termination, doctor output, auth, or runtime reset decisions.
+description: Use when managing Waypoint coding sessions through the `waypoint` CLI, including listing sessions, reading transcripts, launching agents, discovering available models, sending messages, showing the human files or pictures in the chat, scheduling session launches or messages, approvals, answering questions, interrupts, termination, freeing database space, doctor output, auth, or runtime reset decisions.
 argument-hint: "[request]"
 ---
 
@@ -46,6 +46,8 @@ trusting any flag list reproduced in this skill.
   they answer: see `references/inbox.md`.
 - Handle destructive operations such as reset or termination: see
   `references/destructive-ops.md`.
+- Free the space the database takes, when it is large or the human asks
+  (`waypoint maintenance ...`): see `references/maintenance.md`.
 - Diagnose CLI auth/config issues: see `references/auth-config.md`.
 - Show the human a file or picture — `sessions post-files` puts it in your own
   chat; `sessions upload` only stores it in a Files panel: see

@@ -34,6 +34,8 @@ interface TranscriptProps {
   // Told when the view starts or stops following the end. Must be stable.
   onFollow: (following: boolean) => void;
   pending: PendingSend[];
+  // Counts what the person sends from this screen.
+  sends: number;
   // The running turn, shown in a row at the transcript's end.
   runningTurn: WorkingTurn | null;
   // A question card to scroll to and mark; `seq` makes a repeat a new request.
@@ -62,6 +64,7 @@ export function Transcript({
   jumps,
   onFollow,
   pending,
+  sends,
   runningTurn,
   reveal,
   onRevealed,
@@ -82,7 +85,7 @@ export function Transcript({
     hold,
     jumpToEnd,
     reveal: bringIntoView,
-  } = useTranscriptScroll(turns, pending.length, { covered, jumps, onFollow });
+  } = useTranscriptScroll(turns, sends, { covered, jumps, onFollow });
 
   useEffect(() => {
     if (!reveal) return;

@@ -41,3 +41,5 @@ trusting any list reproduced in this skill.
   is current first or a stale branch silently drops merged fixes.
 - `waypointctl logs` blocks like `tail -f` — never run it as a foreground step
   to "verify" a restart; use `status` (see `references/observe.md`).
+- `waypoint maintenance vacuum` needs the backend stopped: from inside a
+  Waypoint session, leave it to the human (see the `waypoint` skill).

@@ -115,3 +115,25 @@
     font-size: var(--f-meta);
   }
 }
+
+/* A path alone stands right under the title, with the link centred on its line: the link
+   keeps its height and borrows what it needs beyond the line from around it. */
+.review.lone {
+  align-items: center;
+  margin-top: 4px;
+}
+
+.review.lone .path {
+  margin-top: 0;
+  line-height: 18px;
+}
+
+.review.lone .go {
+  margin-block: -13px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .review.lone .go {
+    margin-block: -7px;
+  }
+}

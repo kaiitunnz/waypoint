@@ -11,7 +11,7 @@ import {
   stripRecommendedSuffix,
 } from "./pendingAskActions";
 import type { AskUserQuestion } from "./session/askQuestion";
-import { plainSummary, type ShownTitle } from "./session/summary";
+import { plainSummary, plainTitle, type ShownTitle } from "./session/summary";
 import type { AskSession } from "./session/wholeRequest";
 import type { InboxItem, PendingAsk, PendingQuestionAsk } from "./types";
 
@@ -166,6 +166,41 @@ export function questionLine(ask: PendingQuestionAsk): string {
   const count = `${options.length} option${options.length === 1 ? "" : "s"}`;
   const recommended = options.find((option) => option.recommended || isRecommendedLabel(option.label));
   return recommended ? `${count}, ${stripRecommendedSuffix(recommended.label)} recommended` : count;
+}
+
+// What may stand before a path named in a sentence, a list or backticks.
+const BEFORE_PATH = String.raw`(?<![^\s(\[\x60'"])`;
+// What may follow it.
+const AFTER_PATH = String.raw`(?![^\s)\]\x60'",:;])`;
+
+// How an ask's words may spell the file at `path`: in full or from the session's folder.
+const pathSpellings = (path: string, cwd: string): string[] => {
+  const folder = `${cwd.replace(/\/+$/, "")}/`;
+  return cwd && path.startsWith(folder) ? [path, path.slice(folder.length)] : [path];
+};
+
+function namesPath(text: string, path: string, cwd: string): boolean {
+  return pathSpellings(path, cwd).some((spelling) =>
+    new RegExp(`${BEFORE_PATH}${spelling.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}${AFTER_PATH}`).test(text),
+  );
+}
+
+// A title and the path line under it. A title that only appends the path in brackets gives it
+// up to the line; one that words it keeps it, and there is no line.
+export function titleAndPath<T extends ShownTitle>(title: T, path: string | null, cwd: string): { title: T; path: string | null } {
+  if (path === null) return { title, path };
+  const appended = pathSpellings(path, cwd)
+    .map((spelling) => ` (${spelling})`)
+    .find((tail) => title.text.endsWith(tail));
+  if (appended) return { title: { ...title, text: title.text.slice(0, -appended.length) }, path };
+  return { title, path: namesPath(plainTitle(title), path, cwd) ? null : path };
+}
+
+// An ask's body, unless it only repeats the request's title and the file.
+export function bodyBeyondFile(body: string | null, title: string, path: string | null, cwd: string): string | null {
+  if (body === null || path === null) return body;
+  const repeats = pathSpellings(path, cwd).flatMap((spelling) => [spelling, `${title} ${spelling}`, `${title} on ${spelling}`]);
+  return repeats.includes(body.trim()) ? null : body;
 }
 
 export interface AskLine {

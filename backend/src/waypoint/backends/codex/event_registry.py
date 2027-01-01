@@ -12,11 +12,13 @@ import base64
 import binascii
 import json
 import os
+import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from typing import Any
+from itertools import pairwise
+from typing import Any, NamedTuple
 
-from waypoint.backends.base import StreamMark
+from waypoint.backends.base import SlimmedNote, StreamMark
 from waypoint.backends.codex import subagents
 from waypoint.backends.codex.command_line import unwrap_shell_command
 from waypoint.backends.codex.normalize import (
@@ -28,9 +30,14 @@ from waypoint.backends.codex.normalize import (
     format_todo_list,
     is_retryable_error,
     map_turn_status,
+    without_diff,
 )
 from waypoint.backends.codex.questions import async_questions, is_async_message
-from waypoint.backends.diff_preview import build_preview, files_from_unified_diff
+from waypoint.backends.diff_preview import (
+    DEFAULT_MAX_TOTAL_BYTES,
+    build_preview,
+    files_from_unified_diff,
+)
 from waypoint.backends.events import (
     mark_detail,
     mark_important,
@@ -857,3 +864,112 @@ def stream_mark(metadata: Mapping[str, Any]) -> StreamMark:
         ends_turn=method == "turn/completed",
         starts_turn=method == "turn/started",
     )
+
+
+def turn_diff_turn(metadata: Mapping[str, Any]) -> str | None:
+    """The turn whose diff a stored event notes, or ``None``."""
+    if metadata.get("method") != TURN_DIFF_METHOD:
+        return None
+    return stream_mark(metadata).turn
+
+
+# The header line of a file's diff that names the blob it started from.
+_INDEX_LINE = re.compile(r"^index ([0-9a-f]+)\.\.[0-9a-f]", re.MULTILINE)
+# The header line that names its path at that start; a new file has none, nor does
+# one with no hunk.
+_LEFT_PATH = re.compile(r"^--- a/(.*)$", re.MULTILINE)
+
+
+def _diff_starts(diff: str) -> tuple[dict[str, str], bool]:
+    """The blob each file of a turn diff started from, and whether every file of
+    the text has one. A file is named by its path at that start, else by the
+    first line of its header."""
+    firsts = [0] if diff.startswith("diff --git ") else []
+    firsts += [found.start() + 1 for found in re.finditer("\ndiff --git ", diff)]
+    starts: dict[str, str] = {}
+    whole = firsts[:1] == [0]
+    for first, end in pairwise([*firsts, len(diff)]):
+        hunk = diff.find("\n@@", first, end)
+        header = diff[first : end if hunk < 0 else hunk]
+        # A header with no hunk and no newline was cut.
+        cut = hunk < 0 and not header.endswith("\n")
+        if cut or (blob := _INDEX_LINE.search(header)) is None:
+            whole = False
+            continue
+        path = _LEFT_PATH.search(header)
+        starts[path[1] if path else header.partition("\n")[0]] = blob[1]
+    return starts, whole
+
+
+class TurnDiffNote(NamedTuple):
+    """A stored turn diff, as what it takes to tell whether a later one of the
+    turn replaces it."""
+
+    turn: str
+    # The blob each file it shows had when the diff began.
+    starts: Mapping[str, str]
+    # Whether it shows every file of the diff.
+    whole: bool
+
+    def superseded_by(self, later: "TurnDiffNote") -> bool:
+        # Codex up to 0.170 begins a new diff for a turn reopened under its id,
+        # from which a file changed before then starts at a later blob.
+        return self.whole and all(
+            later.starts.get(file) == blob for file, blob in self.starts.items()
+        )
+
+
+def turn_diff_note(metadata: Mapping[str, Any]) -> TurnDiffNote | None:
+    """The turn diff a stored event notes, or ``None``."""
+    if (turn := turn_diff_turn(metadata)) is None:
+        return None
+    if isinstance(diff := metadata["payload"].get("diff"), str):
+        return TurnDiffNote(turn, *_diff_starts(diff))
+    preview = metadata.get("diff_preview")
+    files = preview.get("files") if isinstance(preview, dict) else None
+    if not isinstance(preview, dict) or not isinstance(files, list):
+        return TurnDiffNote(turn, {}, False)
+    texts = [
+        str(file.get("diff", "")) if isinstance(file, dict) else "" for file in files
+    ]
+    starts: dict[str, str] = {}
+    # A preview cut short may have dropped files.
+    whole = (
+        bool(texts)
+        and not preview.get("truncated")
+        and sum(len(text.encode()) for text in texts) < DEFAULT_MAX_TOTAL_BYTES
+    )
+    for text in texts:
+        found, complete = _diff_starts(text)
+        starts.update(found)
+        whole = whole and complete
+    return TurnDiffNote(turn, starts, whole)
+
+
+def slim_turn_diff_note(metadata: Mapping[str, Any]) -> SlimmedNote | None:
+    """A turn diff note as it is stored today: no status, and no copy of the diff
+    beside its preview, unless the preview shows only part of it."""
+    if turn_diff_turn(metadata) is None:
+        return None
+    payload = metadata["payload"]
+    slim = {key: value for key, value in metadata.items() if key != "status"}
+    diff = payload.get("diff")
+    holds_more = isinstance(diff, str) and not _previewed(
+        metadata.get("diff_preview"), diff
+    )
+    if "diff" in payload and not holds_more:
+        slim["payload"] = without_diff(payload)
+    return None if slim == metadata else SlimmedNote(slim, holds_more)
+
+
+def _previewed(preview: Any, diff: str) -> bool:
+    """Whether the files of a preview hold the whole diff between them."""
+    if not diff:
+        return True
+    files = preview.get("files") if isinstance(preview, dict) else None
+    if not isinstance(files, list):
+        return False
+    shown = "".join(
+        str(file.get("diff", "")) for file in files if isinstance(file, dict)
+    )
+    return shown in (diff, diff + "\n")

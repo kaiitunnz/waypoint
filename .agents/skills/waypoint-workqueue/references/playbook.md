@@ -70,10 +70,10 @@ then `--restart`. See the `waypoint` skill's `references/sessions-settings.md`.
 
 `--worktree` needs no git plumbing from the lead: the server puts the worktree
 outside the working tree (so nothing shows up as untracked), beside the
-repository or in its configured `worktree_dir`, and creates the branch. `--spawner-session-id "$lead"`
-is what makes owner-scoped reap work at the end (`sessions reap --spawned-by
-"$lead"`); it defaults from `WAYPOINT_SESSION_ID` when the lead is a session, but
-set it explicitly so cleanup is reliable.
+repository or in its configured `worktree_dir`, and creates the branch.
+`--spawner-session-id "$lead"` is what makes owner-scoped reap work at the end
+(`sessions reap --spawned-by "$lead"`); it defaults from `WAYPOINT_SESSION_ID`
+when the lead is a session, but set it explicitly so cleanup is reliable.
 
 The per-task `--backend` / `--model` choice is a core reason to use a crew: spend
 a cheap, fast model on mechanical tasks and a stronger one where it matters. See
@@ -82,8 +82,8 @@ it a judgement call, not a routing engine.
 
 **Cross-repo jobs:** `repo` need not be fixed. For a task in another repository,
 point `--cwd` at that repo's root (with `--worktree`, the worktree is cut from
-that repository) — one job can span several repos at once. Track which repo a task belongs
-to in its `task:<n>` cell.
+that repository) — one job can span several repos at once. Track which repo a
+task belongs to in its `task:<n>` cell.
 
 **Monitor without polling.** Once workers are assigned, block on them rather than
 looping: `waypoint sessions wait <sid> <sid> …` returns when every worker reaches

@@ -1,8 +1,8 @@
-// Messages that did not go out, kept on this device per session so a reload does not lose them. One localStorage key per session holds `{ t, v }` (time written, messages), within the
-// bounds of the drafts; attached files are never stored. A message in flight is held too, unseen:
-// which ones are is only this window's to know, so after a reload one shows as not sent until the
-// transcript has it. Every storage call is guarded: a blocked or full store keeps them for as long
-// as the page lives.
+// Messages that did not go out, kept on this device per session so a reload does not lose them. One
+// localStorage key per session holds `{ t, v }` (time written, messages), within the bounds of the
+// drafts; attached files are never stored. A message in flight is held too, unseen: which ones are is
+// only this window's to know, so after a reload one shows as not sent until the transcript has it.
+// Every storage call is guarded: a blocked or full store keeps them for as long as the page lives.
 
 import { serverNow } from "../serverClock";
 import { browserStorage } from "../storedFlag";

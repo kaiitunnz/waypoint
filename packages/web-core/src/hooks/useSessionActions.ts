@@ -40,8 +40,8 @@ export interface SessionActions {
 
 type FeedMutations = Pick<SessionsFeed, "upsertSession" | "removeSessions" | "patchSession">;
 
-// Actions on a session. A failure of one nothing confirmed goes to `onError` as a
-// message; an expired token there goes to `onAuthFailure`. Each action updates the live list and
+// Actions on a session. `setPinned`, `rename` and `reattach` report a failure to
+// `onError` as a message, and an expired token to `onAuthFailure`. Each action updates the live list and
 // the history cache right away, ahead of the server's next list frame.
 export function useSessionActions(
   host: string,

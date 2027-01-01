@@ -8,6 +8,7 @@ import {
   NOT_READY_MESSAGE,
   OFFLINE_MESSAGE,
   refusalKind,
+  titledSentence,
   withConnection,
 } from "./errors";
 
@@ -109,5 +110,12 @@ describe("withConnection", () => {
     const connect = vi.fn();
     await expect(withConnection(() => Promise.reject(error), connect)).rejects.toBe(error);
     expect(connect).not.toHaveBeenCalled();
+  });
+});
+
+describe("titledSentence", () => {
+  it("heads the reason, and says the heading once where there is no other", () => {
+    expect(titledSentence("Not saved", "Couldn't reach Waypoint.")).toBe("Not saved. Couldn't reach Waypoint.");
+    expect(titledSentence("Not saved", errorSentence(null, "Not saved"))).toBe("Not saved.");
   });
 });

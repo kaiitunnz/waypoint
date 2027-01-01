@@ -133,7 +133,7 @@ from waypoint.perf import debug_timer
 from waypoint.pictures import run_picture_work
 from waypoint.plugin_availability import PluginAvailability
 from waypoint.presets import PresetManager
-from waypoint.refusals import RefusalError
+from waypoint.refusals import RefusalError, request_closed
 from waypoint.request_once import RequestOnce
 from waypoint.restores import RestoreCoordinator
 from waypoint.scheduler import Scheduler
@@ -5748,12 +5748,7 @@ class SessionRuntime:
                 session, request.decision, request.text, request.approval_id
             )
             if not handled:
-                raise RefusalError(
-                    status.HTTP_400_BAD_REQUEST,
-                    "no pending approval request",
-                    "request-closed",
-                    session_id=session_id,
-                )
+                raise request_closed("no pending approval request", session_id)
             # Stay WAITING_INPUT if more approvals remain so the pager stays
             # visible; flip to RUNNING only once the queue fully drains.
             next_status = (

@@ -2,6 +2,9 @@
 
 import { useId, useMemo, useRef, useState } from "react";
 
+import { isAuthError } from "@waypoint/web-core/api";
+import { errorSentence } from "@waypoint/web-core/errors";
+
 import type { BackendCatalog } from "@waypoint/web-core/backends";
 import { humaniseBackend } from "@waypoint/web-core/backends";
 import {
@@ -29,6 +32,7 @@ import { Icon } from "@/components/ui/Icon";
 import { MenuButton, type MenuButtonItem } from "@/components/ui/MenuButton";
 import { SettingsRow } from "@/components/ui/Settings";
 import { Toggle } from "@/components/ui/Toggle";
+import { handleAuthFailure } from "@/lib/auth";
 import { cx } from "@/lib/cx";
 import { usePointerUI } from "@/lib/layout";
 
@@ -346,6 +350,7 @@ export function PresetDialogs({
         title="Delete preset"
         detail={controls.pendingDelete ? deletePresetMessage(controls.pendingDelete) : ""}
         confirmLabel="Delete"
+        failureTitle="Couldn't delete the preset"
         onConfirm={controls.confirmDelete}
         onClose={controls.cancelDelete}
       />
@@ -378,10 +383,17 @@ function PresetSaveDialog({
   const [description, setDescription] = useState("");
   const [asDefault, setAsDefault] = useState(false);
   const chips = specSummaryChips(summarizeSpec(spec), profiles, usageProviders);
+  const [error, setError] = useState<string | null>(null);
 
-  function save() {
+  async function save() {
     if (!name.trim() || busy) return;
-    void onSave({ name: name.trim(), description: description.trim() || null, spec, is_default: asDefault });
+    setError(null);
+    try {
+      await onSave({ name: name.trim(), description: description.trim() || null, spec, is_default: asDefault });
+    } catch (failure) {
+      if (isAuthError(failure)) handleAuthFailure();
+      else setError(errorSentence(failure, "Couldn't save the preset"));
+    }
   }
 
   return (
@@ -389,7 +401,7 @@ function PresetSaveDialog({
       open
       onClose={onClose}
       title="New preset"
-      onSubmit={save}
+      onSubmit={() => void save()}
       footer={
         <>
           {pointer ? (
@@ -397,7 +409,7 @@ function PresetSaveDialog({
               Cancel
             </Button>
           ) : null}
-          <Button variant="primary" block={!pointer} busy={busy} disabled={!name.trim()} onClick={save}>
+          <Button variant="primary" block={!pointer} busy={busy} disabled={!name.trim()} onClick={() => void save()}>
             Save preset
           </Button>
         </>
@@ -436,6 +448,11 @@ function PresetSaveDialog({
           <span>Make this the default preset</span>
           <Toggle label="Make this the default preset" checked={asDefault} onChange={setAsDefault} />
         </label>
+        {error ? (
+          <p className={styles.notSaved} role="alert">
+            {error}
+          </p>
+        ) : null}
       </div>
     </Dialog>
   );

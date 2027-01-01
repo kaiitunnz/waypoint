@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 
 import { errorSentence } from "@waypoint/web-core/errors";
 import { gateView, isGateAnswered, type BoardGate } from "@waypoint/web-core/board";
@@ -22,7 +22,6 @@ import { cx } from "@/lib/cx";
 import { handleAuthFailure } from "@/lib/auth";
 import { usePointerUI } from "@/lib/layout";
 import { useShellData } from "@/lib/shell-data";
-import { useFailureToast } from "@/lib/useFailureToast";
 
 import { DetailFrame, DetailState } from "./DetailFrame";
 import { GateLinks } from "./GateLinks";
@@ -98,14 +97,11 @@ export function InboxDetail({ id }: { id: string }) {
   const { leave } = useNeedsYou();
   const pointer = usePointerUI();
   const now = useServerNow(30_000);
-  const toastFailure = useFailureToast();
-  const onRemoveError = useCallback((reason: unknown) => toastFailure(reason, "Could not delete"), [toastFailure]);
   const { item, gone, error, retry, socketOpens, remove } = useInboxItem({
     host,
     token,
     itemId: id,
     onAuthFailure: handleAuthFailure,
-    onRemoveError,
   });
   const [confirming, setConfirming] = useState(false);
   const gate = gates?.find((entry) => entry.item?.id === id);
@@ -158,7 +154,7 @@ export function InboxDetail({ id }: { id: string }) {
         confirmLabel="Delete"
         onClose={() => setConfirming(false)}
         onConfirm={async () => {
-          if (await remove()) leave();
+          if (await remove({ throws: true })) leave();
         }}
       />
     </DetailFrame>

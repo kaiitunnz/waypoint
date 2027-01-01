@@ -7,6 +7,7 @@ import type { BackendCatalog } from "@waypoint/web-core/backends";
 import { humaniseBackend } from "@waypoint/web-core/backends";
 import { envSummary } from "@waypoint/web-core/launch/env";
 import { modelChoices } from "@waypoint/web-core/launch/models";
+import { refusalKind } from "@waypoint/web-core/errors";
 import { deleteThreadDetail, formatThreadTime, keptThread, threadEmptyHint, threadFilterOptions, type AgentThread, type KeptThread } from "@waypoint/web-core/launch/threads";
 
 import { ActionChip } from "@/components/ui/ActionChip";
@@ -63,6 +64,8 @@ export function ResumePane({ resume, catalog, targetLabel, busy, onOpenSession }
         handleAuthFailure();
         return true;
       }
+      // The dialog offers another try for a delete that did not get through.
+      if (!refusalKind(error) && asking.current === threadKey(thread)) throw error;
       const kept = keptThread(error);
       if (asking.current === threadKey(thread)) setDeleting({ thread, kept });
       else {
@@ -209,6 +212,7 @@ export function ResumePane({ resume, catalog, targetLabel, busy, onOpenSession }
         detail={deleting ? deleteThreadDetail(deleting.thread) : ""}
         confirmLabel="Delete"
         busyLabel="Deleting…"
+        failureTitle={KEPT_TITLE}
         refusal={
           deleting?.kept ? { title: KEPT_TITLE, detail: deleting.kept.detail, action: openAction(deleting.kept.sessionId) } : undefined
         }

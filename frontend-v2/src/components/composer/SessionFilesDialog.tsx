@@ -76,7 +76,7 @@ export function SessionFilesDialog({
   }
   async function removeAll() {
     const ids = (items ?? []).map((file) => file.id);
-    if (await clearAll()) {
+    if (await clearAll({ throws: true })) {
       keepFocus(null);
       onDeleted(ids);
     }
@@ -185,6 +185,7 @@ export function SessionFilesDialog({
         title="Delete all files"
         detail="Every file uploaded to this session is deleted. This cannot be undone."
         confirmLabel="Delete all"
+        failureTitle="Couldn't delete the files"
         onConfirm={removeAll}
         onClose={() => setConfirmingClear(false)}
       />

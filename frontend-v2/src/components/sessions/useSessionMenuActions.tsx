@@ -3,7 +3,7 @@
 import { useCallback, useMemo, useState, type ReactNode } from "react";
 
 import { errorSentence } from "@waypoint/web-core/errors";
-import { useSessionActions } from "@waypoint/web-core/hooks/useSessionActions";
+import { useSessionActions, type ActionOptions } from "@waypoint/web-core/hooks/useSessionActions";
 import type { AssistantSettingsSource, SessionRecord } from "@waypoint/web-core/types";
 
 import { useErrorDialogs } from "@/components/errors/ErrorDialogs";
@@ -49,7 +49,15 @@ export function useSessionMenuActions({ onRemoved, onUpdated, assistant }: Sessi
       ...actions,
       setPinned: (sessionId: string, pinned: boolean) => actions.setPinned(sessionId, pinned, onUpdated),
       rename: (session: SessionRecord, title: string) => actions.rename(session, title, onUpdated),
-      remove: (sessionId: string) => actions.remove(sessionId, () => onRemoved?.(sessionId)),
+      remove: (sessionId: string, then?: () => void, options?: ActionOptions) =>
+        actions.remove(
+          sessionId,
+          () => {
+            onRemoved?.(sessionId);
+            then?.();
+          },
+          options,
+        ),
       recordUpdate: (session: SessionRecord) => {
         actions.recordUpdate(session);
         onUpdated?.(session);

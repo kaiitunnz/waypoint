@@ -110,7 +110,6 @@ interface GroupProps {
 function Group({ kind, rows, onClose }: GroupProps) {
   const { host, token } = useShellData();
   const { toast } = useToast();
-  const fail = useFailureToast();
   const [expanded, setExpanded] = useState(false);
   const [confirming, setConfirming] = useState(false);
   if (rows.length === 0) return null;
@@ -120,12 +119,8 @@ function Group({ kind, rows, onClose }: GroupProps) {
   const { title, one, many, clear: clearHistory } = GROUPS[kind];
 
   async function clear() {
-    try {
-      const removed = await clearHistory(host, token);
-      toast({ message: `Cleared ${removed} finished ${removed === 1 ? "entry" : "entries"}` });
-    } catch (error) {
-      fail(error, "Could not clear the history");
-    }
+    const removed = await clearHistory(host, token);
+    toast({ message: `Cleared ${removed} finished ${removed === 1 ? "entry" : "entries"}` });
   }
 
   return (
@@ -152,6 +147,7 @@ function Group({ kind, rows, onClose }: GroupProps) {
         title="Clear history"
         detail={`Remove ${history.length} finished ${history.length === 1 ? one : many}? Pending ones stay.`}
         confirmLabel="Clear"
+        failureTitle="Couldn't clear the history"
         onConfirm={clear}
         onClose={() => setConfirming(false)}
       />

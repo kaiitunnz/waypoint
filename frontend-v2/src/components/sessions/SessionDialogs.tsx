@@ -24,21 +24,24 @@ function confirmation(dialog: Exclude<HomeDialog, { kind: "rename" | "settings" 
         title: "Terminate session",
         detail: "Any running command will be stopped.",
         confirmLabel: "Terminate",
-        run: () => actions.terminate(dialog.session.id),
+        failureTitle: "Couldn't terminate the session",
+        run: () => actions.terminate(dialog.session.id, { throws: true }),
       };
     case "delete":
       return {
         title: "Delete session",
         detail: "The session and its transcript are deleted. This cannot be undone.",
         confirmLabel: "Delete",
-        run: () => actions.remove(dialog.session.id),
+        failureTitle: "Couldn't delete the session",
+        run: () => actions.remove(dialog.session.id, undefined, { throws: true }),
       };
     case "deleteExited":
       return {
         title: "Delete exited sessions",
         detail: "Every exited session and its transcript is deleted. This cannot be undone.",
         confirmLabel: "Delete exited",
-        run: () => actions.removeExited(),
+        failureTitle: "Couldn't delete the exited sessions",
+        run: () => actions.removeExited({ throws: true }),
       };
   }
 }

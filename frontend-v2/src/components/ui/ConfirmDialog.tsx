@@ -2,8 +2,14 @@
 
 import { useEffect, useRef, useState, type RefObject } from "react";
 
+import { isAuthError } from "@waypoint/web-core/api";
+import { ConnectCancelled, errorSentence, refusalKind } from "@waypoint/web-core/errors";
+
+import { handleAuthFailure } from "@/lib/auth";
+
 import { Button } from "./Button";
 import { Modal } from "./Dialog";
+import { useToast } from "./Toast";
 import { VisuallyHidden } from "./VisuallyHidden";
 import styles from "./ConfirmDialog.module.css";
 
@@ -25,8 +31,11 @@ interface ConfirmDialogProps {
   busyLabel?: string;
   // Red unless the confirmation is of an ordinary action.
   tone?: "danger" | "primary";
-  // Resolving to false leaves the dialog as it is, as for a refused action.
+  // Resolving to false leaves the dialog as it is, as for a refused action. Where it throws, the dialog
+  // says why and stays, with Try again unless the server refused.
   onConfirm: () => void | boolean | Promise<void | boolean>;
+  // What cannot be done, where `onConfirm` throws: "Couldn't delete" by default.
+  failureTitle?: string;
   onClose: () => void;
   // Takes the place of the question.
   refusal?: Refusal;
@@ -42,49 +51,81 @@ export function ConfirmDialog({
   tone = "danger",
   onConfirm,
   onClose,
+  failureTitle,
   refusal,
   returnFocus,
 }: ConfirmDialogProps) {
   const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<{ title: string; detail: string; again: boolean } | null>(null);
+  const [wasOpen, setWasOpen] = useState(open);
+  if (wasOpen !== open) {
+    setWasOpen(open);
+    setBusy(false);
+    setFailed(null);
+  }
+  const { toast } = useToast();
   const main = useRef<HTMLButtonElement>(null);
-  const refused = refusal !== undefined;
-  const action = refusal?.action;
+  // Counts the times the question was closed, so a late result is never said in a newer one.
+  const closings = useRef(0);
+  useEffect(() => {
+    if (!open) return;
+    return () => {
+      closings.current += 1;
+    };
+  }, [open]);
+
+  async function confirm() {
+    if (busy) return;
+    const asked = closings.current;
+    setBusy(true);
+    let stays = false;
+    try {
+      stays = (await onConfirm()) === false;
+    } catch (error) {
+      if (isAuthError(error)) handleAuthFailure();
+      else if (!(error instanceof ConnectCancelled)) {
+        const title = failureTitle ?? `Couldn't ${confirmLabel.toLowerCase()}`;
+        const detail = errorSentence(error, title);
+        if (closings.current !== asked) toast({ message: `${title}. ${detail}`, tone: "error" });
+        else {
+          setFailed({ title, detail, again: refusalKind(error) === null });
+          stays = true;
+        }
+      }
+    }
+    if (closings.current !== asked) return;
+    setBusy(false);
+    if (!stays) onClose();
+  }
+
+  // A refusal the caller gives, else what went wrong with the confirmed action.
+  const said = refusal ?? failed;
+  const refused = said !== null && said !== undefined;
+  const wayOut = refusal ? refusal.action?.label : failed?.again ? "Try again" : undefined;
 
   useEffect(() => {
     if (open && refused) main.current?.focus({ preventScroll: true });
   }, [open, refused]);
 
-  async function confirm() {
-    if (busy) return;
-    setBusy(true);
-    let stays = false;
-    try {
-      stays = (await onConfirm()) === false;
-    } finally {
-      setBusy(false);
-      if (!stays) onClose();
-    }
-  }
-
-  const submit = refused ? (action?.onSelect ?? onClose) : () => void confirm();
+  const submit = refused ? (refusal?.action?.onSelect ?? (failed?.again ? () => void confirm() : onClose)) : () => void confirm();
 
   return (
     <Modal
       open={open}
       onClose={onClose}
-      title={refusal?.title ?? title}
+      title={said?.title ?? title}
       returnFocus={returnFocus}
       onSubmit={busy ? undefined : submit}
       footer={
-        refusal ? (
+        said ? (
           <>
-            {action ? (
+            {wayOut ? (
               <Button key="close" variant="text" onClick={onClose}>
                 Close
               </Button>
             ) : null}
-            <Button key="way-out" ref={main} variant={action ? "primary" : "secondary"} focusRing data-autofocus="" onClick={submit}>
-              {action?.label ?? "Close"}
+            <Button key="way-out" ref={main} variant={wayOut ? "primary" : "secondary"} busy={busy} focusRing data-autofocus="" onClick={submit}>
+              {wayOut ?? "Close"}
             </Button>
           </>
         ) : (
@@ -100,10 +141,10 @@ export function ConfirmDialog({
         )
       }
     >
-      <p className={styles.sentence}>{refusal?.detail ?? detail}</p>
+      <p className={styles.sentence}>{said?.detail ?? detail}</p>
       {/* There before a refusal, so assistive tech is watching when one arrives. */}
       <span className={styles.live} aria-live="assertive">
-        <VisuallyHidden>{refusal ? `${refusal.title}. ${refusal.detail}` : ""}</VisuallyHidden>
+        <VisuallyHidden>{said ? `${said.title}. ${said.detail}` : ""}</VisuallyHidden>
       </span>
     </Modal>
   );

@@ -46,8 +46,8 @@ trusting any flag list reproduced in this skill.
   they answer: see `references/inbox.md`.
 - Handle destructive operations such as reset or termination: see
   `references/destructive-ops.md`.
-- Free the space the database takes (`waypoint maintenance ...`): see
-  `references/maintenance.md`.
+- Free the space the database takes, when it is large or the human asks
+  (`waypoint maintenance ...`): see `references/maintenance.md`.
 - Diagnose CLI auth/config issues: see `references/auth-config.md`.
 - Show the human a file or picture — `sessions post-files` puts it in your own
   chat; `sessions upload` only stores it in a Files panel: see

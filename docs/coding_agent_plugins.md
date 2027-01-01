@@ -1721,9 +1721,8 @@ is taken out of the event and not stored.
 
 For any agent with `ResultPictures`, `waypoint maintenance clean-history` rewrites
 a stored tool result that still holds its pictures to the event a client is
-served. It leaves as it is a row with a picture that cannot be stored, a call
-holding a picture that no result of its session keeps, and a row of a turn that
-may still run.
+served. A row stays as it is if a picture of it cannot be stored, if it is a call
+holding a picture no result of its session keeps, or if its turn may still run.
 
 `AttachmentSpec` carries `width` and `height`, as displayed, for a PNG, JPEG,
 GIF, WebP or BMP picture. Both come from the file's header, so a picture cut
@@ -1757,12 +1756,13 @@ def superseded_note_turn(self, metadata: Mapping[str, Any]) -> str | None: ...
 def slim_note(self, metadata: Mapping[str, Any]) -> SlimmedNote | None: ...
 ```
 
-The first names the turn of an event that is one state of a turn's note. The
-second returns the last one as it is stored today, or `None` where it already is
-so, with `holds_more` set where it keeps content its preview shows only part of.
-Both are pure, and read stored events. The command deletes the earlier notes of
-a turn that is over, one that completed, that a later turn followed, or whose
-session exited. Codex implements it for its turn diff notes.
+`superseded_note_turn` names the turn of an event that is one state of a turn's
+note. `slim_note` returns the turn's last note as it is stored today, or `None`
+where it already is so; `holds_more` is set where the note keeps content its
+preview shows only part of. Both are pure, and read stored events. The command
+deletes the earlier notes of a turn that is over: one that completed, that a later
+turn followed, or whose session exited. Codex implements it for its turn diff
+notes.
 
 ## Frontend catalog
 

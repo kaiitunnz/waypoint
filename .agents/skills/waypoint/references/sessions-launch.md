@@ -34,6 +34,21 @@ Choose `cwd` deliberately. For repository work, use the repo root. For host
 inspection or scratch work, use an explicit safe directory rather than assuming
 the assistant workspace is the user's target project.
 
+## Worktrees
+
+```bash
+waypoint sessions start --backend <agent-id> --cwd <repo> --worktree <branch>
+waypoint sessions start --backend <agent-id> --cwd <repo> --worktree <branch> --worktree-base <ref>
+```
+
+The server makes a git worktree of `--cwd`'s repository on the new branch
+`<branch>` and runs the session in it; the session's `cwd` and `worktree_path`
+say where. The base defaults to the branch checked out in `--cwd`, else `main`.
+The folder is `<repo>-<branch with dashes>`, beside the repository or in the
+server's `worktree_dir`. A launch that fails removes both the worktree and the
+branch. Deleting the session removes the worktree and, once merged, the branch
+(`--prune-branches` removes an unmerged one too).
+
 ## Presets
 
 A **preset** is a reusable, server-side bundle of launch defaults — backend,

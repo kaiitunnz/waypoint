@@ -106,23 +106,19 @@ def remove_worktree(worktree_path: str, *, prune_branches: bool) -> None:
     """
     branch = _capture(worktree_path, "rev-parse", "--abbrev-ref", "HEAD")
     common_dir = _common_dir(worktree_path)
-    repo_root = str(Path(common_dir).parent) if common_dir else None
-    # Drive the removal (and branch delete) from the main worktree, not the
-    # server's cwd which may sit outside this session's repo.
-    remove_cmd = ["git", "worktree", "remove", "--force", worktree_path]
-    if repo_root is not None:
-        remove_cmd[1:1] = ["-C", repo_root]
+    # Drive the removal (and branch delete) from the repository's git directory,
+    # not the server's cwd which may sit outside this session's repo. The folder
+    # above that directory can belong to another repository, as a submodule's does.
+    git = ["git"] if common_dir is None else ["git", f"--git-dir={common_dir}"]
     with suppress(Exception):
-        subprocess.run(remove_cmd, check=False)
-    if branch is None or branch == "HEAD" or repo_root is None:
+        subprocess.run(
+            [*git, "worktree", "remove", "--force", worktree_path], check=False
+        )
+    if branch is None or branch == "HEAD" or common_dir is None:
         return
     flag = "-D" if prune_branches else "-d"
     with suppress(Exception):
-        subprocess.run(
-            ["git", "-C", repo_root, "branch", flag, branch],
-            capture_output=True,
-            check=False,
-        )
+        subprocess.run([*git, "branch", flag, branch], capture_output=True, check=False)
 
 
 def _registered_worktrees(repo_root: str) -> dict[str, str | None]:

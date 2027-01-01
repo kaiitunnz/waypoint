@@ -118,6 +118,8 @@ The YAML file is the canonical place for settings; env vars are an escape hatch 
 
 The frontend launch form also reads `default_backend` and `default_cwd` from backend config through `/api/me`, so switching to a different Waypoint backend updates those defaults automatically. If the selected Waypoint host exposes SSH targets, those appear in the same picker and only affect new managed launches on that host.
 
+`waypoint sessions start --cwd <repo> --worktree <branch>` starts a session in a new git worktree on a new branch, which the Waypoint server makes on its own machine. The worktree goes beside the repository, as `<repo>-<branch>` with the branch's slashes turned into dashes. Set `worktree_dir` (or `WAYPOINT_WORKTREE_DIR`) to an absolute folder to make them there; the folder is created if it is missing. Deleting the session removes the worktree, and its branch once merged. An SSH target needs a repository and a worktree folder that it shares with the server at the same paths.
+
 When an SSH target is selected, the launch form uses that target's `default_cwd` as the default remote path and lets you override it per launch, suggesting directories on the target as you type. Managed sessions now use the same `cwd` value for UI display and the actual SSH-side working directory.
 
 Remote sessions have the same workspace explorer, file finder, git changes, path completion, and skill completion as local sessions. They run over SSH, one command per operation, and require `python3` and `git` on the target. `ControlMaster`/`ControlPath`/`ControlPersist` in `ssh_args` (see the example config) reuse one connection across operations.

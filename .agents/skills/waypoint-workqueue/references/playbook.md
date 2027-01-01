@@ -45,9 +45,9 @@ it off. Pre-spawn checklist, all settled **before** the `sessions start`:
 ```bash
 n=3
 lead=$WAYPOINT_SESSION_ID   # the lead's own session id; set --spawner-session-id explicitly if unset
-# `--worktree` creates branch `wq/$job-t$n` off the integration branch in a
-# sibling worktree, records the path on the session for cleanup, and launches
-# the worker there — no manual `git worktree add`.
+# `--worktree` has the server create branch `wq/$job-t$n` off the integration
+# branch in a new worktree, record the path on the session for cleanup, and
+# launch the worker there — no manual `git worktree add`.
 sid=$(waypoint sessions start \
   --backend <agent> --model <model-id> --permission-mode <auto-approving-mode> \
   --cwd "$repo" --worktree "wq/$job-t$n" --worktree-base "wq/$job" \
@@ -68,10 +68,9 @@ worker applies it by restarting, so there the command needs `--restart` and
 otherwise exits `4` with a `confirmation_required` plan — run `--dry-run` first,
 then `--restart`. See the `waypoint` skill's `references/sessions-settings.md`.
 
-`--worktree` removes the whole class of plumbing this step used to need: it picks
-a sibling path outside the working tree (so nothing shows up as untracked) and
-names the branch for you, so the old `wq/$job/task-$n` slash-collision and the
-in-tree `.wq/` gitignore caveats no longer apply. `--spawner-session-id "$lead"`
+`--worktree` needs no git plumbing from the lead: the server puts the worktree
+outside the working tree (so nothing shows up as untracked), beside the
+repository or in its configured `worktree_dir`, and creates the branch. `--spawner-session-id "$lead"`
 is what makes owner-scoped reap work at the end (`sessions reap --spawned-by
 "$lead"`); it defaults from `WAYPOINT_SESSION_ID` when the lead is a session, but
 set it explicitly so cleanup is reliable.
@@ -82,8 +81,8 @@ a cheap, fast model on mechanical tasks and a stronger one where it matters. See
 it a judgement call, not a routing engine.
 
 **Cross-repo jobs:** `repo` need not be fixed. For a task in another repository,
-point `--cwd` at that repo's root (with `--worktree`, the sibling worktree is cut
-there) — one job can span several repos at once. Track which repo a task belongs
+point `--cwd` at that repo's root (with `--worktree`, the worktree is cut from
+that repository) — one job can span several repos at once. Track which repo a task belongs
 to in its `task:<n>` cell.
 
 **Monitor without polling.** Once workers are assigned, block on them rather than

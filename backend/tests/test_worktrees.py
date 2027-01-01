@@ -22,7 +22,12 @@ from waypoint.schemas import (
     WorktreeSpec,
 )
 from waypoint.settings import Settings, load_settings
-from waypoint.worktrees import WorktreeError, discard_worktree, make_worktree
+from waypoint.worktrees import (
+    WorktreeError,
+    discard_worktree,
+    make_worktree,
+    remove_worktree,
+)
 
 BRANCH = "feat/new"
 
@@ -462,6 +467,31 @@ async def test_deleting_a_session_in_a_set_folder(
     assert not Path(session["cwd"]).exists()
     assert _worktrees(repo) == [str(repo)]
     assert (BRANCH in _branches(repo)) is not prune
+
+
+def _submodule(tmp_path: Path) -> tuple[Path, Path]:
+    """A repository with a submodule; both have their own ``BRANCH`` to lose."""
+    library = _repo(tmp_path / "library")
+    outer = _repo(tmp_path / "outer")
+    allow = ["-c", "protocol.file.allow=always"]
+    _git(outer, *allow, "submodule", "add", "-q", str(library), "sub")
+    _git(outer, "commit", "-q", "-m", "add sub")
+    _git(outer / "sub", "config", "user.email", "t@example.com")
+    _git(outer / "sub", "config", "user.name", "Test")
+    return outer, outer / "sub"
+
+
+@pytest.mark.parametrize("prune", [False, True])
+def test_deleting_a_submodules_worktree_leaves_the_superproject_alone(
+    tmp_path: Path, prune: bool
+) -> None:
+    outer, sub = _submodule(tmp_path)
+    _git(outer, "branch", BRANCH)
+    made = make_worktree(_spec(sub), tmp_path / "trees")
+    remove_worktree(made.path, prune_branches=prune)
+    assert not Path(made.path).exists()
+    assert BRANCH in _branches(outer)
+    assert BRANCH not in _branches(sub)
 
 
 async def test_a_new_worktree_ends_an_older_sessions_claim_on_its_folder(

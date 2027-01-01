@@ -57,6 +57,8 @@ interface AskQuestionStateOptions {
   reattach: () => void;
   // Gets every failure without `retry`; with it, only auth failures.
   onRequestError: (error: unknown, fallback: string) => void;
+  // With `retry`, takes each failure in place of keeping it on the question.
+  onFailure?: (error: unknown, toolUseId: string, sendAgain: () => void) => void;
   // Retry while the agent is not ready, and keep other failures on the
   // question rather than reporting them.
   retry?: boolean;
@@ -75,7 +77,7 @@ export type AskRequestResult =
   | { status: "busy" }
   | { status: "sent" }
   // `failure` is null when the error went to onRequestError.
-  | { status: "failed"; failure: AskFailure | null };
+  | { status: "failed"; failure: AskFailure | null; error?: unknown };
 
 export interface AskRequestPolicy {
   operation: AskOperation;
@@ -102,7 +104,7 @@ export async function sendAskRequest(
     await (retry ? retryWhileNotReady(request, retryOptions) : request());
     return { status: "sent" };
   } catch (error) {
-    if (retry && !isAuthError(error)) return { status: "failed", failure: askFailure(error, operation, fallback) };
+    if (retry && !isAuthError(error)) return { status: "failed", failure: askFailure(error, operation, fallback), error };
     onRequestError(error, fallback);
     return { status: "failed", failure: null };
   } finally {
@@ -125,6 +127,7 @@ export function useAskQuestionState({
   canReattach,
   reattach,
   onRequestError,
+  onFailure,
   retry = false,
 }: AskQuestionStateOptions): AskQuestionController {
   const [drafts, setDrafts] = useState<Record<string, AskDraft>>({});
@@ -143,12 +146,12 @@ export function useAskQuestionState({
   const evidence = useMemo(() => indexAskQuestionEvidence(events), [events]);
 
   const run = useCallback(
-    async (
+    async function attempt(
       toolUseId: string,
       operation: AskOperation,
       request: () => Promise<void>,
       fallback: string,
-    ): Promise<boolean> => {
+    ): Promise<boolean> {
       const result = await sendAskRequest(inFlight.current, toolUseId, request, {
         operation,
         fallback,
@@ -168,10 +171,12 @@ export function useAskQuestionState({
         return true;
       }
       const { failure } = result;
-      if (failure) setFailures((current) => ({ ...current, [toolUseId]: failure }));
+      if (failure && onFailure) {
+        onFailure(result.error, toolUseId, () => void attempt(toolUseId, operation, request, fallback));
+      } else if (failure) setFailures((current) => ({ ...current, [toolUseId]: failure }));
       return false;
     },
-    [onRequestError, retry],
+    [onRequestError, onFailure, retry],
   );
 
   return useMemo<AskQuestionController>(

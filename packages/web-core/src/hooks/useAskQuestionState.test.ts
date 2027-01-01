@@ -61,6 +61,7 @@ describe("sendAskRequest", () => {
     expect(result).toEqual({
       status: "failed",
       failure: { operation: "send", notReady: true, message: "the session is waiting on a dialog" },
+      error: notReady(),
     });
     expect(onRequestError).not.toHaveBeenCalled();
   });

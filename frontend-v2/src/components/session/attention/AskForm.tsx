@@ -3,7 +3,6 @@
 import type { KeyboardEvent } from "react";
 
 import { isModifiedEnterShortcut } from "@waypoint/web-core/keyboard";
-import { NOT_READY_MESSAGE } from "@waypoint/web-core/pendingAskActions";
 import { revealRegionProps } from "@waypoint/web-core/revealField";
 import {
   askFormState,
@@ -56,7 +55,6 @@ export function AskFormView({ toolUseId, questions, headed = false, formState, h
   const controller = useAskController();
   const draft = controller.draft(toolUseId);
   const operation = controller.operation(toolUseId);
-  const failure = controller.failure(toolUseId);
   const waiting = held?.state === "sending" || held?.state === "sent";
   const busy = operation !== null || waiting;
   const actionable = formState === "actionable";
@@ -76,17 +74,8 @@ export function AskFormView({ toolUseId, questions, headed = false, formState, h
     submit();
   };
 
-  const phase: AskPhase = operation
-    ? { state: "sending", retrying: controller.retrying(toolUseId) }
-    : failure
-      ? {
-          state: "error",
-          message: failure.notReady ? NOT_READY_MESSAGE : failure.message,
-          // Not while another surface holds the question.
-          retry: busy ? undefined : failure.operation === "send" ? submit : cancel,
-        }
-      : (held ?? { state: "idle" });
-  const reattach = formState === "unavailable" && controller.canReattach && !failure;
+  const phase: AskPhase = operation ? { state: "sending", retrying: controller.retrying(toolUseId) } : (held ?? { state: "idle" });
+  const reattach = formState === "unavailable" && controller.canReattach;
 
   return (
     <div className={styles.form} onKeyDown={onKeyDown} {...revealRegionProps}>

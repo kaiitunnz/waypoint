@@ -29,6 +29,8 @@ interface SessionContextValue {
   socketOpens?: number;
   // Tells the transcript the person sent something that shows no message at once.
   noteSend?: () => void;
+  // Shows the terminal view, null where the session has none; left out away from the session's screen.
+  openTerminal?: (() => void) | null;
 }
 
 // For cards outside a session screen, which has no explorer to open a path in.

@@ -17,7 +17,7 @@ export function useApprovalReply(ask: PendingApprovalAsk | PendingPlanAsk) {
   const { actions, supportsNote } = decisionView(ask);
   const [noteOpen, setNoteOpen] = useState(false);
   const [note, setNote] = useState("");
-  const { phase, send, busy, dismiss } = useAskResponder(ask.id);
+  const { phase, send, busy, dismiss } = useAskResponder(ask.id, ask.session_id);
   const disabled = busy || ask.availability !== "actionable";
 
   const decide = (decision: Decision) =>

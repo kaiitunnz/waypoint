@@ -226,7 +226,6 @@ from waypoint.telemetry.summarizer import CodingAgentSummarizer, build_nl_reques
 from waypoint.tool_pictures import ToolPictures
 from waypoint.transports import (
     InputBlockedError,
-    InputNotSubmittedError,
     RestartRequiredError,
     TransportAdapter,
 )
@@ -3519,18 +3518,20 @@ class SessionRuntime:
             current = self.storage.get_session(session.id)
             if current is not None and current.status == next_status:
                 self.storage.restore_status(session)
-            # The message recorded above did not, or may not have, reached the agent.
-            reason = None
+            # The message recorded above did not, or may not have, reached the agent,
+            # and a client that sent it must not take the record for delivery.
             if isinstance(exc, InputBlockedError):
                 reason = "a dialog opened first"
-            elif isinstance(exc, InputNotSubmittedError):
+            elif isinstance(exc, HTTPException):
                 reason = exc.detail
-            if reason is not None:
-                await self._record_system_event(
-                    session.id,
-                    f"Message not delivered: {reason}",
-                    metadata={NOT_DELIVERED_KEY: sent.sequence},
-                )
+            else:
+                log.warning("send failed", exc_info=True)
+                reason = "the agent could not take the message"
+            await self._record_system_event(
+                session.id,
+                f"Message not delivered: {reason}",
+                metadata={NOT_DELIVERED_KEY: sent.sequence},
+            )
             raise
         return updated
 

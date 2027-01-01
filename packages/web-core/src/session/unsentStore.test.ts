@@ -86,13 +86,35 @@ describe("placeUnsent", () => {
 describe("what the events say", () => {
   const event = (id: number | undefined, kind: "user_input" | "system_note", client_id?: unknown) => ({
     id,
+    sequence: id ?? 0,
     kind,
     metadata: client_id === undefined ? {} : { client_id },
   });
+  const note = (sequence: number, metadata: Record<string, unknown>) => ({ id: sequence, sequence, kind: "system_note" as const, metadata });
 
   it("takes the ids of the human's messages only", () => {
     const events = [event(1, "user_input", "a"), event(2, "system_note", "b"), event(3, "user_input"), event(4, "user_input", 7)];
     expect(arrivedIds(events)).toEqual(["a"]);
+  });
+
+  it("leaves out a record the agent never took", () => {
+    const events = [event(1, "user_input", "a"), note(2, { not_delivered: 1 }), event(3, "user_input", "b"), note(4, { user_shell_refused: 3 }), event(5, "user_input", "c")];
+    expect(arrivedIds(events)).toEqual(["c"]);
+  });
+
+  // The first send is answered with an error after its record, the text goes back with Retry, and
+  // the Retry gets no answer.
+  it("keeps a retried message whose first record was never delivered", () => {
+    const { store } = setup();
+    store.begin(HOST, "s", message("a"));
+    store.drop(HOST, "s", "a");
+    store.begin(HOST, "s", message("a"));
+    store.keep(HOST, "s", "a");
+    const first = [event(6, "user_input", "a"), note(7, { not_delivered: 6 })];
+    store.confirm(HOST, "s", arrivedIds(first));
+    expect(ids(store.list(HOST, "s"))).toEqual(["a"]);
+    store.confirm(HOST, "s", arrivedIds([...first, event(8, "user_input", "a")]));
+    expect(store.list(HOST, "s")).toEqual([]);
   });
 
   it("names the newest event by id, whatever its place", () => {

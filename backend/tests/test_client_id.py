@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import pytest
+from fastapi import HTTPException
 
 from test_held import (
     BlockingTransport,
@@ -55,3 +56,29 @@ async def test_a_repeated_message_is_sent_once_and_carries_its_id(
     assert sent == ["hi", "hi"]
     events = runtime.storage.list_events("s1")
     assert [event.metadata.get("client_id") for event in events] == ["m-1", "m-2"]
+
+
+@pytest.mark.parametrize(
+    "error, reason",
+    [
+        (RuntimeError("pipe closed"), "the agent could not take the message"),
+        (HTTPException(500, "the agent stopped"), "the agent stopped"),
+    ],
+)
+async def test_a_send_that_fails_marks_its_message_not_delivered(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: Exception, reason: str
+) -> None:
+    runtime, _ = blocking_runtime(tmp_path, monkeypatch)
+
+    class Failing(BlockingTransport):
+        async def send_input(self, session, text, attachments=None) -> None:
+            raise error
+
+    transport = Failing()
+    monkeypatch.setattr(runtime, "transport_for", lambda session: transport)
+    with pytest.raises(type(error)):
+        await runtime.handle_input("s1", SessionInputRequest(text="hi"))
+
+    message, note = runtime.storage.list_events("s1")
+    assert note.text == f"Message not delivered: {reason}"
+    assert note.metadata["not_delivered"] == message.sequence

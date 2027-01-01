@@ -9,6 +9,7 @@ import { serverNow } from "../serverClock";
 import { browserStorage } from "../storedFlag";
 import type { AttachmentSpec, EventRecord } from "../types";
 import { DRAFT_MAX_AGE_MS, DRAFT_MAX_TEXT, pruneStored, whenIdle, type StorageLike } from "./draftStore";
+import { refusedMessage } from "./refusedMessage";
 
 const PREFIX = "waypoint.unsent/";
 const PRUNE_INTERVAL_MS = 10 * 60 * 1000;
@@ -57,11 +58,13 @@ export function newMessageId(): string {
   return `m-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-// The messages the events carry: those that reached the server.
-export function arrivedIds(events: readonly Pick<EventRecord, "kind" | "metadata">[]): string[] {
+// The messages the events show to have arrived: recorded, with no note that the agent never took
+// them. The server records a message before it hands it over.
+export function arrivedIds(events: readonly Pick<EventRecord, "kind" | "metadata" | "sequence">[]): string[] {
+  const refused = new Set(events.map(refusedMessage));
   return events.flatMap((event) => {
     const id = event.kind === "user_input" ? event.metadata.client_id : undefined;
-    return typeof id === "string" ? [id] : [];
+    return typeof id === "string" && !refused.has(event.sequence) ? [id] : [];
   });
 }
 

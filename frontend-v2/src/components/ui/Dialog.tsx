@@ -7,12 +7,13 @@ import { createHistoryLayer } from "@waypoint/web-core/historyLayer";
 
 import { cx } from "@/lib/cx";
 import { usePointerUI } from "@/lib/layout";
+import { useLatestCallback } from "@/lib/useLatestCallback";
 
 import { Icon } from "./Icon";
 import { IconButton } from "./IconButton";
 import { SheetStack } from "./SheetStack";
 import { closeTopDialog, isTopDialog, useDialog } from "./useDialog";
-import { InSheetContext, sheetStack, useStackedSheet } from "./useStackedSheet";
+import { InSheetContext, useStackedSheet } from "./useStackedSheet";
 import styles from "./Dialog.module.css";
 
 interface DialogProps {
@@ -51,21 +52,18 @@ interface DialogProps {
 
 // Back on the device takes a sheet's page, or the confirmation standing over it first.
 function usePageEntry(page: boolean, panel: RefObject<HTMLElement | null>, onClose: () => void) {
-  const close = useRef(onClose);
-  useEffect(() => {
-    close.current = onClose;
-  });
+  const close = useLatestCallback(onClose);
   useEffect(() => {
     if (!page) return;
     const layer = createHistoryLayer(window);
     const onBack = () => {
-      if (isTopDialog(panel)) return close.current();
+      if (isTopDialog(panel)) return close();
       closeTopDialog();
       layer.open(onBack);
     };
     layer.open(onBack);
     return () => layer.close();
-  }, [page, panel]);
+  }, [page, panel, close]);
 }
 
 // Opaque with a scrim: dialogs carry text, so they are never glass.
@@ -94,7 +92,7 @@ function Surface({
   const dragStart = useRef<number | null>(null);
   const isSheet = variant === "sheet";
   // A sheet over a sheet is a page of it; a modal stands over whatever is there.
-  const { place, hasPages, slot, setSlot } = useStackedSheet(open && isSheet, onClose);
+  const { place, dismiss, slot, setSlot } = useStackedSheet(open && isSheet, onClose);
   const placed = !isSheet || place !== "waiting";
   const opener = useRef<HTMLElement | null>(null);
   // Taken as it opens: a page's own content hides the button that opened it.
@@ -107,7 +105,6 @@ function Surface({
   if (!open || !placed || typeof document === "undefined") {
     return null;
   }
-  const dismiss = hasPages ? sheetStack.closeTop : onClose;
 
   function onPointerDown(event: PointerEvent<HTMLDivElement>) {
     dragStart.current = event.clientY;
@@ -201,12 +198,10 @@ function Surface({
             >
               <span className={styles.grabber} />
             </div>
-            <InSheetContext.Provider value>
-              <SheetStack slotRef={setSlot}>
-                {head}
-                {content}
-              </SheetStack>
-            </InSheetContext.Provider>
+            <SheetStack slotRef={setSlot}>
+              {head}
+              {content}
+            </SheetStack>
           </>
         ) : (
           <>

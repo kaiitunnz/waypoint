@@ -4,7 +4,7 @@ import { useCallback, useMemo } from "react";
 
 import { humaniseBackend } from "@waypoint/web-core/backends";
 import { useApprovalRequest } from "@waypoint/web-core/hooks/useApprovalRequest";
-import { useAskQuestionState, type AskQuestionController } from "@waypoint/web-core/hooks/useAskQuestionState";
+import { useAskQuestionState } from "@waypoint/web-core/hooks/useAskQuestionState";
 import { useServerNow } from "@waypoint/web-core/hooks/useServerNow";
 import { askUserQuestions, titleAndPath } from "@waypoint/web-core/needsYou";
 import { askPreview, askTitle, decideAsk, decisionView, needsTerminal } from "@waypoint/web-core/pendingAskActions";
@@ -44,7 +44,7 @@ function QuestionDetail({ ask }: { ask: PendingQuestionAsk }) {
   const { host, token } = useShellData();
   const locks = useAskLocks();
   // The phase of a reply the row sent: the form has a reply of its own.
-  const { phase: held, dismiss } = useAskResponder(ask.id, ask.session_id);
+  const { phase: held } = useAskResponder(ask.id, ask.session_id);
   // Reports the form's reply to AskLocks, so the ask's row waits while the form sends.
   const track = useCallback(
     async (request: Promise<boolean>) => {
@@ -54,7 +54,7 @@ function QuestionDetail({ ask }: { ask: PendingQuestionAsk }) {
     },
     [locks, ask.id],
   );
-  const { onFailure, wrap } = useQuestionNotices({ sessionId: ask.session_id, keyOf: () => ask.id, track });
+  const { onFailure, wrap } = useQuestionNotices({ sessionId: ask.session_id, noticeKey: ask.id, track });
   const controller = useAskQuestionState({
     host,
     token,
@@ -66,17 +66,8 @@ function QuestionDetail({ ask }: { ask: PendingQuestionAsk }) {
     onRequestError: handleAuthFailure,
     onFailure,
   });
-  const shared = useMemo<AskQuestionController>(() => {
-    const noticed = wrap(controller);
-    return {
-      ...noticed,
-      updateDraft: (toolUseId, update) => {
-        // A row's failed reply is stale once the form says something else.
-        dismiss();
-        noticed.updateDraft(toolUseId, update);
-      },
-    };
-  }, [controller, dismiss, wrap]);
+  // The row's notice shares the form's key, so a changed answer drops that too.
+  const shared = useMemo(() => wrap(controller), [controller, wrap]);
   const questions = useMemo(() => askUserQuestions(ask), [ask]);
   const toolUseId = ask.question.tool_use_id;
   const { entry } = askFormView(questions, controller.draft(toolUseId));
@@ -150,7 +141,7 @@ function RequestDetail({ ask, session, agent }: RequestDetailProps) {
         ) : request.status === "loading" ? (
           <p className={styles.note}>Loading…</p>
         ) : (
-          <LoadFailed line title="Couldn't load the request." onRetry={retry} />
+          <LoadFailed line title="Couldn't load the request" onRetry={retry} />
         )}
       </DecisionCard>
     </SessionContextProvider>

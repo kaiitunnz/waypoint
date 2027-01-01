@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 
 import { isAuthError } from "@waypoint/web-core/api";
-import { ConnectCancelled, errorSentence, refusalKind } from "@waypoint/web-core/errors";
+import { ConnectCancelled, errorSentence, refusalKind, titledSentence } from "@waypoint/web-core/errors";
 
 import { handleAuthFailure } from "@/lib/auth";
 
@@ -34,7 +34,7 @@ interface ConfirmDialogProps {
   // Resolving to false leaves the dialog as it is, as for a refused action. Where it throws, the dialog
   // says why and stays, with Try again unless the server refused.
   onConfirm: () => void | boolean | Promise<void | boolean>;
-  // What cannot be done, where `onConfirm` throws: "Couldn't delete" by default.
+  // What cannot be done, where `onConfirm` throws; worded from `confirmLabel` by default.
   failureTitle?: string;
   onClose: () => void;
   // Takes the place of the question.
@@ -86,7 +86,7 @@ export function ConfirmDialog({
       else if (!(error instanceof ConnectCancelled)) {
         const title = failureTitle ?? `Couldn't ${confirmLabel.toLowerCase()}`;
         const detail = errorSentence(error, title);
-        if (closings.current !== asked) toast({ message: `${title}. ${detail}`, tone: "error" });
+        if (closings.current !== asked) toast({ message: titledSentence(title, detail), tone: "error" });
         else {
           setFailed({ title, detail, again: refusalKind(error) === null });
           stays = true;

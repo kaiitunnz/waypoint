@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { connectInboxSocket, deleteInboxItem, fetchInboxItem, isAuthError, markInboxRead } from "../api";
-import type { ActionOptions } from "./useSessionActions";
+import type { ActionOptions } from "../errors";
 import { fresherInboxItem, parseInboxUpdate } from "../inbox";
 import type { InboxItem, SessionEnvelope } from "../types";
 

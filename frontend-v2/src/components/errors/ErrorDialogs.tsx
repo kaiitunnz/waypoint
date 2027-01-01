@@ -10,7 +10,7 @@ import { RefusalDialog } from "@/components/ui/RefusalDialog";
 import { useShellData } from "@/lib/shell-data";
 
 export interface ConnectOptions {
-  // What goes on once connected, as the button says it: "reconnect", "apply".
+  // What goes on once connected: "reconnect", "apply".
   verb: string;
   // The target, where the refusal may not name it.
   targetId?: string | null;

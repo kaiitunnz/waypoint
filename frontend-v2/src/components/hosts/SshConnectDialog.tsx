@@ -19,7 +19,7 @@ interface SshConnectDialogProps {
   verb?: string;
 }
 
-// What starts a session, rather than going on with one.
+// The verbs that start a session.
 const STARTS = new Set(["launch", "schedule", "resume", "attach"]);
 
 // Asks for a password-auth target's SSH password. It lives in this component's

@@ -265,8 +265,6 @@ export function approvalRequest(
 
 // ─── Responding ───
 
-export { isAgentNotReady, NOT_READY_MESSAGE } from "./errors";
-
 export interface RetryOptions {
   attempts?: number;
   delayMs?: number;

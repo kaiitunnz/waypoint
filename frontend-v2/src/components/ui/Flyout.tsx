@@ -3,6 +3,7 @@
 import { useLayoutEffect, useState, type ReactNode, type RefObject } from "react";
 
 import { usePointerUI } from "@/lib/layout";
+import { opensUpward } from "@/lib/opensUpward";
 
 import { Sheet } from "./Dialog";
 import styles from "./Flyout.module.css";
@@ -70,10 +71,9 @@ export function Flyout({
   const [above, setAbove] = useState(false);
   // A menu near the foot of the screen opens upwards, where there is more room.
   useLayoutEffect(() => {
-    const rect = triggerRef.current?.getBoundingClientRect();
-    if (!open || !touchMenu || !rect) return;
-    const below = (window.visualViewport?.height ?? window.innerHeight) - rect.bottom;
-    setAbove(below < (menu ?? 0) * MENU_ROW + 24 && rect.top > below);
+    const trigger = triggerRef.current;
+    if (!open || !touchMenu || !trigger) return;
+    setAbove(opensUpward(trigger, (menu ?? 0) * MENU_ROW + 24));
   }, [open, touchMenu, menu, triggerRef]);
   const panel = count !== undefined || actions !== undefined;
   return pointer || touchMenu ? (

@@ -3,13 +3,11 @@
 import { useCallback, useMemo } from "react";
 import { useRouter } from "next/navigation";
 
-import { isAuthError } from "@waypoint/web-core/api";
-import { ConnectCancelled, errorSentence, refusalKind } from "@waypoint/web-core/errors";
+import { sessionHref, sessionTerminalHref } from "@waypoint/web-core/shellNav";
 
 import { useToast } from "@/components/ui/Toast";
-import { handleAuthFailure } from "@/lib/auth";
 
-import { useErrorDialogs } from "./ErrorDialogs";
+import { useSayFailure } from "./useSayFailure";
 
 const toastKey = (ask: string) => `reply:${ask}`;
 
@@ -26,32 +24,32 @@ export interface ReplyFailureOptions {
 // How a reply that did not go through is said: a dialog with the way out where it was refused, a
 // notice with Retry where it failed.
 export function useReplyFailure() {
-  const { toast, dismiss } = useToast();
-  const { refuse } = useErrorDialogs();
+  const { dismiss } = useToast();
+  const sayFailure = useSayFailure();
   const router = useRouter();
   const report = useCallback(
     (error: unknown, ask: string, { sessionId, retry, openTerminal, again }: ReplyFailureOptions) => {
-      if (error instanceof ConnectCancelled) return;
-      if (isAuthError(error)) return handleAuthFailure();
-      const detail = errorSentence(error, "Couldn't send the reply");
-      const kind = refusalKind(error);
-      // A retry the server calls closed arrived the first time, and the card is on its way out.
-      if (again && kind === "request-closed") return;
-      if (!kind) {
-        toast({ key: toastKey(ask), tone: "error", message: `${detail} Reply not sent.`, action: retry && { label: "Retry", onSelect: retry } });
-        return;
-      }
-      const terminal = kind === "request-in-terminal";
-      const action = openTerminal
-        ? terminal || kind === "waiting-on-dialog"
-          ? { label: "Open terminal", onSelect: openTerminal }
-          : undefined
-        : openTerminal === null
-          ? undefined
-          : { label: "Open session", onSelect: () => router.push(`/session/${sessionId}${terminal ? "?view=terminal" : ""}`) };
-      refuse({ title: terminal ? "Answer it in the terminal" : "Reply not sent", detail, action });
+      sayFailure(error, {
+        fallback: "Couldn't send the reply",
+        refused: (kind) => {
+          // A retry the server calls closed arrived the first time, and the card is on its way out.
+          if (again && kind === "request-closed") return null;
+          const terminal = kind === "request-in-terminal";
+          const action = openTerminal
+            ? terminal || kind === "waiting-on-dialog"
+              ? { label: "Open terminal", onSelect: openTerminal }
+              : undefined
+            : openTerminal === null
+              ? undefined
+              : { label: "Open session", onSelect: () => router.push(terminal ? sessionTerminalHref(sessionId) : sessionHref(sessionId)) };
+          return { title: terminal ? "Answer it in the terminal" : "Reply not sent", action };
+        },
+        key: toastKey(ask),
+        message: (detail) => `${detail} Reply not sent.`,
+        retry,
+      });
     },
-    [toast, refuse, router],
+    [sayFailure, router],
   );
   return useMemo(() => ({ report, dismiss: (ask: string) => dismiss(toastKey(ask)) }), [report, dismiss]);
 }

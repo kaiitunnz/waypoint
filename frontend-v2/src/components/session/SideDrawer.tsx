@@ -4,7 +4,7 @@ import { useRef, type ReactNode } from "react";
 
 import { SheetStack } from "@/components/ui/SheetStack";
 import { useDialog } from "@/components/ui/useDialog";
-import { InSheetContext, sheetStack, useStackedSheet } from "@/components/ui/useStackedSheet";
+import { useStackedSheet } from "@/components/ui/useStackedSheet";
 import { cx } from "@/lib/cx";
 
 import styles from "./SideDrawer.module.css";
@@ -21,12 +21,12 @@ interface SideDrawerProps {
 export function SideDrawer({ side, label, onClose, children }: SideDrawerProps) {
   const panel = useRef<HTMLDivElement>(null);
   // It hosts the sheets opened from it, as a sheet does.
-  const { hasPages, setSlot } = useStackedSheet(true, onClose);
+  const { dismiss, setSlot } = useStackedSheet(true, onClose);
   useDialog(true, onClose, panel);
 
   return (
     <div className={styles.root}>
-      <div className={styles.scrim} onClick={hasPages ? sheetStack.closeTop : onClose} aria-hidden="true" />
+      <div className={styles.scrim} onClick={dismiss} aria-hidden="true" />
       <div
         ref={panel}
         role="dialog"
@@ -36,11 +36,9 @@ export function SideDrawer({ side, label, onClose, children }: SideDrawerProps) 
         data-drawer=""
         className={cx(styles.drawer, styles[side])}
       >
-        <InSheetContext.Provider value>
-          <SheetStack slotRef={setSlot} className={styles.content}>
-            {children}
-          </SheetStack>
-        </InSheetContext.Provider>
+        <SheetStack slotRef={setSlot} className={styles.content}>
+          {children}
+        </SheetStack>
       </div>
     </div>
   );

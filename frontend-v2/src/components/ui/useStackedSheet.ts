@@ -47,8 +47,8 @@ export function useStackedSheet(open: boolean, onClose: () => void) {
   const place: "host" | "page" | "waiting" = isHost ? "host" : own !== null && state.slot ? "page" : "waiting";
   return {
     place,
-    // A page is shown in front of the host, which has one.
-    hasPages: isHost && own !== null && state.top !== own,
+    // Closes the page in front, where the host shows one.
+    dismiss: isHost && own !== null && state.top !== own ? sheetStack.closeTop : onClose,
     slot: state.slot,
     setSlot,
   };

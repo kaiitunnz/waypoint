@@ -5,7 +5,6 @@ import { cx } from "@/lib/cx";
 import { UnsentCommand, UnsentMessage } from "./cards/UnsentMessage";
 import styles from "./TurnView.module.css";
 
-// The messages that did not go out, and what can be done with them.
 export interface TranscriptUnsent {
   messages: readonly Unsent[];
   // Both left out where the screen has nothing to send with.

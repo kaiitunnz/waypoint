@@ -1,16 +1,15 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useCallback, useMemo } from "react";
 import { useRouter } from "next/navigation";
 
-import { ApiError, isAuthError } from "@waypoint/web-core/api";
-import { ConnectCancelled, errorSentence, refusalKind } from "@waypoint/web-core/errors";
+import { ApiError } from "@waypoint/web-core/api";
+import { titledSentence } from "@waypoint/web-core/errors";
+import { sessionHref } from "@waypoint/web-core/shellNav";
 
 import { useToast } from "@/components/ui/Toast";
-import { handleAuthFailure } from "@/lib/auth";
-import { useMountedRef } from "@/lib/useMountedRef";
 
-import { useErrorDialogs } from "./ErrorDialogs";
+import { useSayFailure } from "./useSayFailure";
 
 export interface FormFailure {
   // What was not done.
@@ -22,35 +21,22 @@ export interface FormFailure {
 // How the server's answer to a form's button is said: a dialog where it refused, with the way to
 // the session in the way where it names one, and a notice where it failed. The form stays as it was.
 export function useFormFailure(key: string) {
-  const { toast, dismiss } = useToast();
-  const { refuse } = useErrorDialogs();
+  const { dismiss } = useToast();
+  const sayFailure = useSayFailure();
   const router = useRouter();
-  const mounted = useMountedRef();
-  // A notice whose Retry sends this form goes with it.
-  const retrying = useRef(false);
   const clear = useCallback(() => dismiss(key), [dismiss, key]);
-  useEffect(
-    () => () => {
-      if (retrying.current) clear();
-    },
-    [clear],
-  );
   const say = useCallback(
     (error: unknown, { title, retry }: FormFailure) => {
-      if (error instanceof ConnectCancelled) return;
-      if (isAuthError(error)) return handleAuthFailure();
-      const detail = errorSentence(error, title);
-      if (refusalKind(error)) {
-        const blocking = error instanceof ApiError ? error.sessionId : null;
-        refuse({ title, detail, action: blocking ? { label: "Open session", onSelect: () => router.push(`/session/${blocking}`) } : undefined });
-        return;
-      }
-      const again = mounted.current ? retry : undefined;
-      retrying.current = again !== undefined;
-      const message = detail === `${title}.` ? detail : `${title}. ${detail}`;
-      toast({ key, tone: "error", message, action: again && { label: "Retry", onSelect: again } });
+      const blocking = error instanceof ApiError ? error.sessionId : null;
+      sayFailure(error, {
+        fallback: title,
+        refused: () => ({ title, action: blocking ? { label: "Open session", onSelect: () => router.push(sessionHref(blocking)) } : undefined }),
+        key,
+        message: (detail) => titledSentence(title, detail),
+        retry,
+      });
     },
-    [toast, refuse, router, mounted, key],
+    [sayFailure, router, key],
   );
   return useMemo(() => ({ say, clear }), [say, clear]);
 }

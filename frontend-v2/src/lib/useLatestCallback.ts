@@ -1,13 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useLayoutEffect, useRef } from "react";
 
 // A callback that stays the same and runs the latest `run`, for one held past its render, as a
 // notice's Retry is.
-export function useLatestCallback(run: () => void): () => void {
+export function useLatestCallback<Args extends unknown[], Result>(run: (...args: Args) => Result): (...args: Args) => Result {
   const latest = useRef(run);
-  useEffect(() => {
+  useLayoutEffect(() => {
     latest.current = run;
   });
-  return useCallback(() => latest.current(), []);
+  return useCallback((...args: Args) => latest.current(...args), []);
 }

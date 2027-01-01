@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 
 import { deleteThread, importBackendThread } from "@waypoint/web-core/api";
 import { agentTransports, type BackendCatalog } from "@waypoint/web-core/backends";
@@ -97,14 +97,7 @@ export function useResume({
 }: ResumeOptions): ResumeState {
   const backends = useMemo(() => threadDiscoveryBackends(launchable, catalog), [launchable, catalog]);
   const scopeProfile = formAccountProfileId || null;
-  const [attempts, setAttempts] = useState(0);
-  const asked = useMemo(() => [revision, attempts], [revision, attempts]);
-  // A failure belongs to one asking, and goes once the threads are asked for again.
-  const asking = useMemo(() => ({ asked, launchTargetId, scopeProfile, enabled }), [asked, launchTargetId, scopeProfile, enabled]);
-  const [failed, setFailed] = useState<{ asking: object; message: string } | null>(null);
-  const onListError = useCallback((message: string) => setFailed({ asking, message }), [asking]);
-  const listError = failed?.asking === asking ? failed.message : null;
-  const { threadsByBackend, loadingByBackend, removeThread } = useResumableThreads({
+  const { threadsByBackend, loadingByBackend, removeThread, error: listError, reload } = useResumableThreads({
     host,
     token,
     backends,
@@ -112,11 +105,9 @@ export function useResume({
     scopeBackend: formBackend,
     scopeAccountProfileId: scopeProfile,
     enabled,
-    revision: asked,
+    revision,
     onAuthFailure: handleAuthFailure,
-    onError: onListError,
   });
-  const reload = useCallback(() => setAttempts((count) => count + 1), []);
 
   const [chosenFilter, setFilterState] = useState<ThreadFilter>(() => initialThreadFilter(backends));
   const filter = clampThreadFilter(chosenFilter, backends);

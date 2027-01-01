@@ -46,6 +46,14 @@ describe("errorSentence", () => {
     }
   });
 
+  it("recognises both not-ready details and no other conflict", () => {
+    expect(isAgentNotReady(new ApiError("the agent is not ready for a reply to this question yet", 409))).toBe(true);
+    expect(isAgentNotReady(new ApiError("the session is waiting on a dialog", 409))).toBe(true);
+    expect(isAgentNotReady(new ApiError("session is not running; resume it to act on this question", 409))).toBe(false);
+    expect(isAgentNotReady(new ApiError("question operation already in progress", 409))).toBe(false);
+    expect(isAgentNotReady(new Error("409"))).toBe(false);
+  });
+
   it("says when the agent is not ready yet", () => {
     expect(errorSentence(new ApiError("the agent is not ready for a reply to this question yet", 409), FALLBACK)).toBe(NOT_READY_MESSAGE);
   });

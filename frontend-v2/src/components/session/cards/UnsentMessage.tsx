@@ -8,6 +8,7 @@ import type { AttachmentSpec } from "@waypoint/web-core/types";
 import { Icon } from "@/components/ui/Icon";
 import { Menu, MenuItem, Popover } from "@/components/ui/Popover";
 import { cx } from "@/lib/cx";
+import { opensUpward } from "@/lib/opensUpward";
 
 import { Attachments } from "./Attachments";
 import bubble from "./Bubble.module.css";
@@ -16,7 +17,7 @@ import { Pictures } from "./Pictures";
 import { ShellBlock } from "./ShellCard";
 import styles from "./UnsentMessage.module.css";
 
-// The height the menu needs below the sign before it opens upwards instead.
+// With less room than this below the sign, the menu opens upwards.
 const MENU_ROOM = 190;
 
 export interface UnsentActions {
@@ -28,13 +29,12 @@ export interface UnsentActions {
   remove: () => void;
 }
 
-// The sign beside what did not go out, and what can be done with it.
 function useUnsentMenu(name: string, { retry, edit, canEdit, remove }: UnsentActions) {
   const sign = useRef<HTMLButtonElement>(null);
   const [menu, setMenu] = useState<{ side: "top" | "bottom"; editable: boolean } | null>(null);
   const toggle = () => {
-    const below = window.innerHeight - (sign.current?.getBoundingClientRect().bottom ?? 0);
-    setMenu(menu ? null : { side: below < MENU_ROOM ? "top" : "bottom", editable: canEdit() });
+    const upward = sign.current !== null && opensUpward(sign.current, MENU_ROOM);
+    setMenu(menu ? null : { side: upward ? "top" : "bottom", editable: canEdit() });
   };
   const choose = (run: () => void) => {
     setMenu(null);

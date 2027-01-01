@@ -32,7 +32,7 @@ const CODE_SENTENCES: Record<RefusalCode, string> = {
 // The codes whose detail says what to do, so the server's own words are kept.
 const TELLING: ReadonlySet<RefusalCode> = new Set(["request-in-terminal", "waiting-on-dialog"]);
 
-// Details that are tokens rather than words.
+// Token details, in words.
 const DETAIL_SENTENCES: Record<string, string> = {
   [SSH_MASTER_REQUIRED_DETAIL]: CODE_SENTENCES["ssh-master-required"],
   [CWD_NOT_FOUND_DETAIL]: "Folder not found.",
@@ -65,6 +65,17 @@ export function errorSentence(error: unknown, fallback: string): string {
   if (isAgentNotReady(error)) return NOT_READY_MESSAGE;
   if (!text || TOKEN.test(text)) return sentence(fallback);
   return sentence(text);
+}
+
+// A heading and its reason on one line, saying the heading once where there is no other reason.
+export function titledSentence(title: string, detail: string): string {
+  return detail === `${title}.` ? detail : `${title}. ${detail}`;
+}
+
+// How an action shared between the apps answers a failure.
+export interface ActionOptions {
+  // Rejects with the failure, for a caller that says it itself, such as its confirmation.
+  throws?: boolean;
 }
 
 // `refused`: the server answered no, and the same request would be answered no again.

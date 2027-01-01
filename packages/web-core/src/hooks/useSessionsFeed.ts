@@ -29,7 +29,6 @@ export interface SessionsFeed {
   sessions: SessionRecord[] | null;
   // Why the first list did not arrive; null once one has, and while it is read again.
   loadError: unknown;
-  // Reads the list again.
   reload: () => void;
   historyRevision: string;
   pendingAsks: PendingAsksSnapshot | null;

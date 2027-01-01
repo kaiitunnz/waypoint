@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { deleteAllAttachments, deleteAttachment, fetchSessionAttachments } from "../api";
+import type { ActionOptions } from "../errors";
 import type { SessionAttachment } from "../types";
 
 export interface SessionFiles {
@@ -15,8 +16,7 @@ export interface SessionFiles {
   busy: boolean;
   // Each resolves false when the server did not delete.
   remove: (id: string) => Promise<boolean>;
-  // With `throws`, a failure is the caller's to show.
-  clearAll: (options?: { throws?: boolean }) => Promise<boolean>;
+  clearAll: (options?: ActionOptions) => Promise<boolean>;
   // Lists the files again.
   reload: () => Promise<void>;
 }
@@ -59,7 +59,7 @@ export function useSessionFiles(host: string, token: string, sessionId: string, 
     [host, token, sessionId, load],
   );
 
-  const clearAll = useCallback(async (options?: { throws?: boolean }) => {
+  const clearAll = useCallback(async (options?: ActionOptions) => {
     setBusy(true);
     try {
       await deleteAllAttachments(host, token, sessionId);

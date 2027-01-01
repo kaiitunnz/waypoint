@@ -99,7 +99,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 
   const toast = useCallback(
     (given: ToastOptions) => {
-      // An error reads as a sentence, never as the browser's words or the server's own token.
+      // Callers pass raw server and browser messages.
       const options =
         given.tone === "error" && typeof given.message === "string"
           ? { ...given, message: errorSentence(given.message, given.message) }

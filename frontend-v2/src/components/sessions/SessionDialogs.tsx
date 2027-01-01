@@ -25,7 +25,7 @@ function confirmation(dialog: Exclude<HomeDialog, { kind: "rename" | "settings" 
         detail: "Any running command will be stopped.",
         confirmLabel: "Terminate",
         failureTitle: "Couldn't terminate the session",
-        run: () => actions.terminate(dialog.session.id, { throws: true }),
+        run: () => actions.terminate(dialog.session.id),
       };
     case "delete":
       return {
@@ -33,7 +33,7 @@ function confirmation(dialog: Exclude<HomeDialog, { kind: "rename" | "settings" 
         detail: "The session and its transcript are deleted. This cannot be undone.",
         confirmLabel: "Delete",
         failureTitle: "Couldn't delete the session",
-        run: () => actions.remove(dialog.session.id, undefined, { throws: true }),
+        run: () => actions.remove(dialog.session.id),
       };
     case "deleteExited":
       return {
@@ -41,7 +41,7 @@ function confirmation(dialog: Exclude<HomeDialog, { kind: "rename" | "settings" 
         detail: "Every exited session and its transcript is deleted. This cannot be undone.",
         confirmLabel: "Delete exited",
         failureTitle: "Couldn't delete the exited sessions",
-        run: () => actions.removeExited({ throws: true }),
+        run: () => actions.removeExited(),
       };
   }
 }

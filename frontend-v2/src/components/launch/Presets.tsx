@@ -387,7 +387,6 @@ function PresetSaveDialog({
   // A name the server will not take, said at its field.
   const [taken, setTaken] = useState<string | null>(null);
   const failure = useFormFailure("preset-save");
-  // A notice's Retry saves the form as it stands when pressed.
   const retry = useLatestCallback(() => void save());
 
   async function save() {

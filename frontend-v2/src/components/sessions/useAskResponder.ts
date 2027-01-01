@@ -1,13 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useId, useRef } from "react";
+import { useCallback, useId } from "react";
 
 import type { RetryOptions } from "@waypoint/web-core/pendingAskActions";
 
 import { useErrorDialogs } from "@/components/errors/ErrorDialogs";
 import { useReplyFailure } from "@/components/errors/useReplyFailure";
 import { useShellData } from "@/lib/shell-data";
-import { useMountedRef } from "@/lib/useMountedRef";
+import { useLatestCallback } from "@/lib/useLatestCallback";
 
 import { useAskLocks, useAskPhases } from "./AskLocks";
 
@@ -34,18 +34,8 @@ export function useAskResponder(lockId: string | undefined, sessionId: string, o
   const { connected } = useErrorDialogs();
   const { report, dismiss: dismissNotice } = useReplyFailure();
   const key = lockId ?? own;
-  const mounted = useMountedRef();
-  // The phase as it is when a notice's Retry is used, which may be much later.
-  const latest = useRef(phase);
-  latest.current = phase;
-  // This surface's notice goes with it: its Retry holds this surface's answer.
-  const noticed = useRef(false);
-  useEffect(
-    () => () => {
-      if (noticed.current) dismissNotice(key);
-    },
-    [dismissNotice, key],
-  );
+  // A notice's Retry may be used long after, so it reads the phase as it is then.
+  const phaseNow = useLatestCallback(() => phase);
 
   const send = useCallback(
     async function attempt(run: Reply, action?: string, again = false): Promise<boolean> {
@@ -57,17 +47,14 @@ export function useAskResponder(lockId: string | undefined, sessionId: string, o
         return true;
       } catch (error) {
         setPhase({ state: "idle" });
-        const retry = mounted.current
-          ? () => {
-              if (latest.current.state === "idle") void attempt(run, action, true);
-            }
-          : undefined;
-        noticed.current = retry !== undefined;
+        const retry = () => {
+          if (phaseNow().state === "idle") void attempt(run, action, true);
+        };
         report(error, key, { sessionId, retry, openTerminal, again });
         return false;
       }
     },
-    [host, token, key, sessionId, openTerminal, setPhase, connected, report, dismissNotice, mounted],
+    [host, token, key, sessionId, openTerminal, setPhase, connected, report, dismissNotice, phaseNow],
   );
 
   // A reply that has been edited since makes the failed one stale.

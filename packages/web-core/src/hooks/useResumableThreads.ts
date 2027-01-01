@@ -22,12 +22,15 @@ interface ResumableThreadsOptions {
   revision: unknown;
   // Both must be stable.
   onAuthFailure: () => void;
-  onError: (message: string) => void;
+  onError?: (message: string) => void;
 }
 
 export interface ResumableThreads {
   threadsByBackend: Record<Backend, ThreadSummary[]>;
   loadingByBackend: Record<Backend, boolean>;
+  // Why an agent's threads could not be listed, until they are asked for again.
+  error: string | null;
+  reload: () => void;
   // Drops a thread once it is imported or deleted.
   removeThread: (backend: Backend, threadId: string) => void;
 }
@@ -46,10 +49,13 @@ export function useResumableThreads({
 }: ResumableThreadsOptions): ResumableThreads {
   const [threadsByBackend, setThreadsByBackend] = useState<Record<Backend, ThreadSummary[]>>({});
   const [loadingByBackend, setLoadingByBackend] = useState<Record<Backend, boolean>>({});
+  const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   // A stable key, so a new array with the same agents does not refetch.
   const backendsKey = JSON.stringify(backends);
 
   useEffect(() => {
+    setError(null);
     if (!host || !token || !enabled) {
       setThreadsByBackend({});
       setLoadingByBackend({});
@@ -78,7 +84,9 @@ export function useResumableThreads({
             onAuthFailure();
             return;
           }
-          onError(fetchError instanceof Error ? fetchError.message : `failed to fetch ${id} threads`);
+          const message = fetchError instanceof Error ? fetchError.message : `failed to fetch ${id} threads`;
+          setError(message);
+          onError?.(message);
         })
         .finally(() => {
           if (active) setLoadingByBackend((current) => ({ ...current, [id]: false }));
@@ -96,9 +104,12 @@ export function useResumableThreads({
     scopeBackend,
     scopeAccountProfileId,
     revision,
+    attempt,
     onAuthFailure,
     onError,
   ]);
+
+  const reload = useCallback(() => setAttempt((count) => count + 1), []);
 
   const removeThread = useCallback((backend: Backend, threadId: string) => {
     setThreadsByBackend((current) => ({
@@ -107,5 +118,5 @@ export function useResumableThreads({
     }));
   }, []);
 
-  return { threadsByBackend, loadingByBackend, removeThread };
+  return { threadsByBackend, loadingByBackend, error, reload, removeThread };
 }

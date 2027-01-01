@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { arrivedUnder, FOLLOW_PX, FOLLOWING, moved, regained, REJOIN_PX, resized, scrolled, sent, settled, toggled, uncovered, type CoveredView, type Extent, type Follow } from "./follow";
+import { arrivedUnder, FOLLOW_PX, FOLLOWING, moved, regained, REJOIN_PX, resized, revealed, scrolled, sent, settled, toggled, uncovered, type CoveredView, type Extent, type Follow } from "./follow";
 
 const away: Follow = { following: false, hold: null };
 // Toggled by a person who was at the end, or who was not.
@@ -143,6 +143,17 @@ describe("a view that let go", () => {
 
   it("does not follow again from a clamp to the end", () => {
     expect(scrolled(lifted, at(560, 960), at(580)).following).toBe(false);
+  });
+});
+
+describe("a view moved to show something", () => {
+  it("follows again where it lands at the end or near it", () => {
+    expect(revealed(0)).toEqual(FOLLOWING);
+    expect(revealed(FOLLOW_PX)).toEqual(FOLLOWING);
+  });
+
+  it("stays where it is further from the end", () => {
+    expect(revealed(FOLLOW_PX + 1)).toEqual(away);
   });
 });
 

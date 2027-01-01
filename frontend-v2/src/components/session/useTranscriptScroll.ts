@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import { arrivedUnder, FOLLOWING, moved, regained, resized, scrolled, sent, settled, toggled, uncovered, type CoveredView, type Extent, type Follow } from "@waypoint/web-core/session/follow";
+import { arrivedUnder, FOLLOWING, moved, regained, resized, revealed, scrolled, sent, settled, toggled, uncovered, type CoveredView, type Extent, type Follow } from "@waypoint/web-core/session/follow";
 import type { TranscriptTurn } from "@waypoint/web-core/session/turns";
 
 // How many turns in view are remembered, so one that is replaced or hidden leaves another to hold by.
@@ -467,16 +467,16 @@ export function useTranscriptScroll(turns: TranscriptTurn[], sendCount: number, 
     if (scroller.current) scrollToEnd(scroller.current);
   }, []);
 
-  // Brings an element into view and stops following the end, as a scroll of the person's would.
+  // Brings an element into view, and stops following the end unless it lands there.
   const reveal = useCallback(
     (target: Element) => {
       const el = scroller.current;
       if (!el) return;
       restore.current = null;
       endJump();
-      setFollow({ following: false, hold: null });
       target.scrollIntoView({ block: "center" });
-      setAway(fromEnd(el) > 1);
+      setFollow(revealed(fromEnd(el)));
+      setAway(!follow.current.following && fromEnd(el) > 1);
       remember();
     },
     [remember, setFollow, endJump],

@@ -22,6 +22,11 @@ const away = (resumeOnSend: boolean, down = 0): Follow => ({ following: false, h
 
 const held = (scrollTop: number, resumeOnSend = false): Follow => ({ ...away(resumeOnSend), hold: { scrollTop } });
 
+// The view was moved to show something. Landing at the end, or near it, follows again, as what comes next is there.
+export function revealed(fromEnd: number): Follow {
+  return fromEnd <= FOLLOW_PX ? FOLLOWING : { following: false, hold: null };
+}
+
 // A fold was toggled and has yet to lay out.
 export function toggled(state: Follow, scrollTop: number): Follow {
   return held(scrollTop, state.following || state.resumeOnSend);

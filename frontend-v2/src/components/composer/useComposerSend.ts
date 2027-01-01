@@ -223,7 +223,7 @@ export function useComposerSend({
     return false;
   }
   async function run(payload: Payload, origin: Origin, retried?: string) {
-    if (inFlight.current) return;
+    if (inFlight.current || held) return;
     inFlight.current = true;
     setSending(true);
     notices.clear();

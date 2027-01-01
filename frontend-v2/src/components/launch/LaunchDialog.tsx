@@ -217,8 +217,18 @@ function LaunchSurface({
     if (mounted.current) leave(sessionId);
   }
 
+  const formMode = mode === "new" || mode === "schedule";
+  // A launch from "Same as this session" waits for its variables, and cannot go without them.
+  const chosen = formMode && presets.source?.selected ? presets.source : null;
+  const blocked =
+    (chosen !== null && (chosen.loading || chosen.error !== null)) ||
+    (mode === "resume" && !resume.selected) ||
+    (mode === "attach" && attachTargetError(attach.target) !== null) ||
+    (mode === "schedule" && schedule.timingMode === "repeat" && !schedule.recurrenceValid);
+
   function submit() {
-    if (busy) return;
+    // A notice's Retry comes here too, past the disabled button.
+    if (busy || blocked) return;
     if (mode === "new") {
       const request = form.createRequest(presets.selectedId);
       void run(
@@ -267,14 +277,6 @@ function LaunchSurface({
     }
   }
 
-  const formMode = mode === "new" || mode === "schedule";
-  // A launch from "Same as this session" waits for its variables, and cannot go without them.
-  const chosen = formMode && presets.source?.selected ? presets.source : null;
-  const blocked =
-    (chosen !== null && (chosen.loading || chosen.error !== null)) ||
-    (mode === "resume" && !resume.selected) ||
-    (mode === "attach" && attachTargetError(attach.target) !== null) ||
-    (mode === "schedule" && schedule.timingMode === "repeat" && !schedule.recurrenceValid);
   const primaryLabel = mode === "new" && pointer ? "Launch session" : PRIMARY[mode];
 
   const column = pointer && wide && formMode;

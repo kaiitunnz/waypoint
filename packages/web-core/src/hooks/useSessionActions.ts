@@ -13,6 +13,7 @@ import {
 import { ConnectCancelled, type Connected } from "../errors";
 import { revertTitle } from "../sessionActions";
 import { draftStore } from "../session/draftStore";
+import { unsentStore } from "../session/unsentStore";
 import {
   applySessionState,
   forgetHistorySession,
@@ -101,6 +102,7 @@ export function useSessionActions(
           removeSessions((session) => session.id === sessionId);
           forgetHistorySession(host, sessionId);
           draftStore.forget(host, sessionId);
+          unsentStore.forget(host, sessionId);
           onRemoved?.();
         }, "failed to delete session"),
       removeExited: () =>

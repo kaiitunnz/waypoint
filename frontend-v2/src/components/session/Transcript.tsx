@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, type MouseEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, type MouseEvent, type ReactNode } from "react";
 
 import { isWorkingStatus } from "@waypoint/web-core/sessionPresentation";
 import type { PendingSend } from "@waypoint/web-core/hooks/useOptimisticSends";
-import type { TranscriptTurn } from "@waypoint/web-core/session/turns";
+import { turnStartId, type TranscriptTurn } from "@waypoint/web-core/session/turns";
+import { placeUnsent } from "@waypoint/web-core/session/unsentStore";
 import type { SessionStatus } from "@waypoint/web-core/types";
 
 import { ActionChip } from "@/components/ui/ActionChip";
@@ -17,6 +18,7 @@ import { PendingTurn } from "./PendingTurn";
 import { TranscriptHoldProvider } from "./SessionContext";
 import styles from "./Transcript.module.css";
 import { TurnView } from "./TurnView";
+import { UnsentTurn, type TranscriptUnsent } from "./UnsentTurn";
 import { useTranscriptScroll } from "./useTranscriptScroll";
 import { WorkingRow, type WorkingTurn } from "./WorkingRow";
 
@@ -34,6 +36,8 @@ interface TranscriptProps {
   // Told when the view starts or stops following the end. Must be stable.
   onFollow: (following: boolean) => void;
   pending: PendingSend[];
+  // Messages that did not go out, each kept after what it was sent after.
+  unsent: TranscriptUnsent;
   // Counts what the person sends from this screen.
   sends: number;
   // The running turn, shown in a row at the transcript's end.
@@ -64,6 +68,7 @@ export function Transcript({
   jumps,
   onFollow,
   pending,
+  unsent,
   sends,
   runningTurn,
   reveal,
@@ -116,6 +121,11 @@ export function Transcript({
     onLoadOlder();
   };
   const working = isWorkingStatus(status);
+  const placed = useMemo(() => placeUnsent(turns.map(turnStartId), unsent.messages), [turns, unsent.messages]);
+  const unsentAt = (index: number) => {
+    const messages = placed.get(index);
+    return messages ? <UnsentTurn messages={messages} unsent={unsent} /> : null;
+  };
   // Every fold control carries aria-expanded; captured here, before the fold changes.
   const onFold = (event: MouseEvent) => {
     const toggle = (event.target as Element).closest("[aria-expanded]");
@@ -137,13 +147,17 @@ export function Transcript({
               ) : null}
               <div ref={log} className={styles.turns} role="log" aria-label="Transcript">
                 {turns.map((turn, index) => (
-                  <TurnView key={turn.key} turn={turn} working={working && index === turns.length - 1} />
+                  <Fragment key={turn.key}>
+                    {unsentAt(index)}
+                    <TurnView turn={turn} working={working && index === turns.length - 1} />
+                  </Fragment>
                 ))}
+                {unsentAt(turns.length)}
               </div>
               {pending.length > 0 ? <PendingTurn messages={pending} /> : null}
               <WorkingRow turn={runningTurn} />
               {/* The working row already says the agent is at work. */}
-              {!loading && turns.length === 0 && pending.length === 0 && (hiddenCount > 0 || !runningTurn) ? (
+              {!loading && turns.length === 0 && pending.length === 0 && unsent.messages.length === 0 && (hiddenCount > 0 || !runningTurn) ? (
                 opening ?? <EmptyTranscript status={status} hiddenCount={hiddenCount} onShowAll={onShowAll} />
               ) : null}
             </div>

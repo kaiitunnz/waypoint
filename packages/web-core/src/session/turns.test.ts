@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { ev } from "../test-helpers";
 import { buildTranscriptItems, itemKey, mergeEvents } from "./transcript";
-import { groupTurns, keepTurnKeys, lastRunIndex, NO_TURN_KEYS, runCallsOf, type TranscriptTurn } from "./turns";
+import { groupTurns, keepTurnKeys, lastRunIndex, NO_TURN_KEYS, runCallsOf, turnStartId, type TranscriptTurn } from "./turns";
 
 const call = (seq: number, id: string, tool = "Bash") => ev(seq, "tool_call", "", { item_id: id, tool_name: tool });
 
@@ -149,5 +149,14 @@ describe("keepTurnKeys", () => {
     const split = [...events.slice(0, 3), ev(35, "user_input", "steer"), ...events.slice(3)];
     const keys = keepTurnKeys(turns(split), whole.keys).turns.map((turn) => turn.key);
     expect(new Set(keys).size).toBe(keys.length);
+  });
+});
+
+describe("turnStartId", () => {
+  it("names the event each turn begins with, its first call for a run", () => {
+    const events = [ev(1, "user_input", "hi"), call(2, "a"), call(3, "b"), ev(4, "user_input", "more")];
+    const ids = turns(events).map(turnStartId);
+    expect(ids).toEqual([events[0].id ?? null, events[1].id ?? null, events[3].id ?? null]);
+    expect(ids.every((id) => id !== null)).toBe(true);
   });
 });

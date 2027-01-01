@@ -74,7 +74,7 @@ export function DecisionCard<Id extends string>({
   };
 
   return (
-    <section className={cx(styles.card, roomy && styles.roomy)} aria-label="Needs your decision">
+    <section className={cx(styles.card, roomy && styles.roomy)} aria-label="Needs your decision" tabIndex={-1} data-decision>
       <div className={styles.head}>
         <span className={styles.lamp}>
           <StatusLamp state="needs" size="sm" flat />

@@ -1,0 +1,91 @@
+/* It spans the column, as a picture's width is a share of it. */
+.unsent {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  align-self: stretch;
+  gap: 6px;
+  min-width: 0;
+}
+
+.pictures {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  align-self: stretch;
+  opacity: 0.6;
+}
+
+.line {
+  display: flex;
+  align-self: stretch;
+  align-items: flex-end;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
+}
+
+/* A bubble that has not gone, its stamp kept readable. */
+.line .bubble {
+  min-width: 0;
+  background: color-mix(in srgb, var(--bubble-user) 60%, transparent);
+}
+
+.said {
+  opacity: 0.6;
+}
+
+.sign,
+.stamp {
+  position: relative;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.sign {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: var(--lh-bubble);
+  margin-bottom: 7px;
+  color: var(--danger);
+}
+
+.command .sign {
+  height: 20px;
+  margin-bottom: 9px;
+}
+
+.block {
+  opacity: 0.8;
+}
+
+.stamp {
+  color: var(--faint);
+  font: inherit;
+}
+
+.state {
+  font-size: var(--f-stamp);
+}
+
+/* 44px to the finger, reaching past what is drawn. */
+.sign::after {
+  content: "";
+  position: absolute;
+  inset: -12px -13px;
+}
+
+.stamp::after {
+  content: "";
+  position: absolute;
+  inset: -15px -8px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .sign {
+    margin-bottom: 8px;
+  }
+}

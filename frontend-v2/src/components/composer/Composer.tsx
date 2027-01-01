@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useCallback, useMemo, useRef, type KeyboardEvent } from "react";
+import { useCallback, useMemo, useRef, type KeyboardEvent, type Ref } from "react";
 
 import { fidelityFor, supportsAttachments, supportsShellCommands, type BackendCatalog } from "@waypoint/web-core/backends";
 import type { OptimisticSends } from "@waypoint/web-core/hooks/useOptimisticSends";
@@ -13,6 +13,7 @@ import { canInterrupt, composerAvailability, isExitedSession } from "@waypoint/w
 import { currentTodoEvent, readTodoEntries, summarizeTodos } from "@waypoint/web-core/todos";
 import type { EventRecord, SessionRecord } from "@waypoint/web-core/types";
 
+import type { Refusal } from "@/components/ui/ConfirmDialog";
 import { usePointerUI } from "@/lib/layout";
 import { useShellData } from "@/lib/shell-data";
 import { useFailureToast } from "@/lib/useFailureToast";
@@ -22,11 +23,10 @@ import { ComposerDialogs, ComposerInput, ComposerMenus, ComposerTray, useCompose
 import { FocusPill } from "./FocusPill";
 import { PlusMenu, type PlusAction } from "./PlusMenu";
 import { SendButton, SendControl, StopButton } from "./SendControl";
-import { SendError } from "./SendError";
 import { TasksControl } from "./TasksControl";
 import { TuneControl } from "./TuneControl";
 import { UsageControl } from "./UsageControl";
-import { useComposerSend } from "./useComposerSend";
+import { useComposerSend, type UnsentRunner } from "./useComposerSend";
 import { useComposerSizing } from "./useComposerSizing";
 import { useComposerTuning } from "./useComposerTuning";
 import { useSessionFocus } from "./useSessionFocus";
@@ -52,6 +52,9 @@ interface ComposerProps {
   onScheduleOpenChange: (open: boolean) => void;
   onPending: OptimisticSends["add"];
   onScheduled: () => void;
+  // What the transcript does with a message that did not go out.
+  unsentRunner: Ref<UnsentRunner>;
+  blockedWayOut: () => Refusal["action"];
 }
 
 export function Composer({
@@ -72,6 +75,8 @@ export function Composer({
   onScheduleOpenChange,
   onPending,
   onScheduled,
+  unsentRunner,
+  blockedWayOut,
 }: ComposerProps) {
   const { host, token } = useShellData();
   const router = useRouter();
@@ -103,7 +108,8 @@ export function Composer({
     const control = document.activeElement;
     if (root.current?.contains(control) && (pointer || control?.matches(":focus-visible"))) field.current?.focus();
   }, [pointer, field]);
-  const { canSend, sending, stopping, failure, send, retry, dismiss, stop } = useComposerSend({
+  const focusField = useCallback(() => field.current?.focus(), [field]);
+  const { canSend, sending, stopping, send, stop } = useComposerSend({
     host,
     token,
     sessionId,
@@ -123,6 +129,10 @@ export function Composer({
     onOpenSession: openSession,
     onScheduled,
     held: summarizing,
+    events,
+    blockedWayOut,
+    unsentRunner,
+    onEdited: focusField,
   });
 
   const tuning = useComposerTuning({ host, token, session, catalog, onSession, onError: reportError });
@@ -243,20 +253,6 @@ export function Composer({
   return (
     <div ref={root} className={styles.composer}>
       <ComposerMenus field={composerField} />
-      {failure ? (
-        <SendError
-          failure={failure}
-          onRetry={() => {
-            keepFocus();
-            retry();
-          }}
-          onOpenSession={openSession}
-          onDismiss={() => {
-            keepFocus();
-            dismiss();
-          }}
-        />
-      ) : null}
       <div className={styles.surface}>
         {pointer
           ? [tray, input, plus, tune, meta, actionButtons]

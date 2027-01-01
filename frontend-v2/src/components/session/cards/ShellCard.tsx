@@ -55,6 +55,33 @@ function statusOf(view: UserShellView): ReactNode {
   }
 }
 
+interface ShellBlockProps {
+  command: string;
+  // What stands at the right of the command line.
+  status: ReactNode;
+  className?: string;
+  // Over the command line.
+  from?: string | null;
+  children?: ReactNode;
+}
+
+// The block of a command on the human's side.
+export function ShellBlock({ command, status, className, from, children }: ShellBlockProps) {
+  return (
+    <div className={cx(styles.card, className)} role="group" aria-label="Command">
+      {from ? <p className={styles.from}>From {from}</p> : null}
+      <div className={styles.head}>
+        <ShellPrompt className={styles.prompt} />
+        <div className={styles.command}>
+          <CommandText text={command} />
+        </div>
+        <span className={styles.status}>{status}</span>
+      </div>
+      {children}
+    </div>
+  );
+}
+
 interface ShellCardProps {
   view: UserShellView;
   ts: string;
@@ -63,32 +90,27 @@ interface ShellCardProps {
 // A command the human ran.
 export function ShellCard({ view, ts }: ShellCardProps) {
   const status = statusOf(view);
-  return (
-    <div className={cx(styles.card, view.state === "not_run" && styles.refused)} role="group" aria-label="Command">
-      {view.sender ? <p className={styles.from}>From {view.sender}</p> : null}
-      <div className={styles.head}>
-        <ShellPrompt className={styles.prompt} />
-        <div className={styles.command}>
-          <CommandText text={view.command} />
-        </div>
-        <span className={styles.status}>
-          {status}
-          <span className={styles.stamp}>
-            {status ? (
-              <span className={styles.dot} aria-hidden="true">
-                ·
-              </span>
-            ) : null}
-            <EventTime ts={ts} />
+  const stamped = (
+    <>
+      {status}
+      <span className={styles.stamp}>
+        {status ? (
+          <span className={styles.dot} aria-hidden="true">
+            ·
           </span>
-        </span>
-      </div>
+        ) : null}
+        <EventTime ts={ts} />
+      </span>
+    </>
+  );
+  return (
+    <ShellBlock command={view.command} status={stamped} from={view.sender} className={view.state === "not_run" ? styles.refused : undefined}>
       {view.reason ? <p className={styles.reason}>{view.reason}</p> : null}
       {view.output ? (
         <div className={styles.body}>
           <FoldedText text={view.output} className={styles.out} />
         </div>
       ) : null}
-    </div>
+    </ShellBlock>
   );
 }

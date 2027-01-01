@@ -68,7 +68,7 @@ import { MessageForkProvider } from "./fork/MessageFork";
 import { useNewSession } from "./newSession/useNewSession";
 import { panelToggle, type PanelControl } from "./PanelButton";
 import { screenMenus } from "./screenMenus";
-import { AskControllerProvider, NoteSendProvider, SessionContextProvider } from "./SessionContext";
+import { AskControllerProvider, SessionContextProvider } from "./SessionContext";
 import { SessionBar } from "./SessionBar";
 import { SessionFooter } from "./SessionFooter";
 import { SessionHeader } from "./SessionHeader";
@@ -300,8 +300,8 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
   const canOpenFiles = composing && session !== null && supportsAttachments(session.backend, catalog);
   const openFiles = useMemo(() => (canOpenFiles ? () => setFilesOpen(true) : null), [canOpenFiles]);
   const context = useMemo(
-    () => ({ host, token, sessionId: id, cwd, agentName, full, structured, exited, openFiles, openPath, openDiff, socketOpens: stream.socketOpens }),
-    [host, token, id, cwd, agentName, full, structured, exited, openFiles, openPath, openDiff, stream.socketOpens],
+    () => ({ host, token, sessionId: id, cwd, agentName, full, structured, exited, openFiles, openPath, openDiff, socketOpens: stream.socketOpens, noteSend: optimistic.noteSend }),
+    [host, token, id, cwd, agentName, full, structured, exited, openFiles, openPath, openDiff, stream.socketOpens, optimistic.noteSend],
   );
 
   const dormant = composerAvailability(session, catalog).dormant;
@@ -616,7 +616,6 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
 
   return (
     <SessionContextProvider value={context}>
-      <NoteSendProvider value={optimistic.noteSend}>
       <AskControllerProvider value={askController}>
         <WorkspaceProvider
           host={host}
@@ -772,7 +771,6 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
           </PaneWidthProvider>
         </WorkspaceProvider>
       </AskControllerProvider>
-      </NoteSendProvider>
     </SessionContextProvider>
   );
 }

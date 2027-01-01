@@ -7,7 +7,7 @@ import type { MessageSchedule } from "@waypoint/web-core/types";
 import { useToast } from "@/components/ui/Toast";
 import { useFailureToast } from "@/lib/useFailureToast";
 
-import { useNoteSend, useSessionContext } from "../SessionContext";
+import { useSessionContext } from "../SessionContext";
 import type { QueueHandlers } from "./QueueList";
 
 export interface ScheduledMessages {
@@ -18,8 +18,7 @@ export interface ScheduledMessages {
 }
 
 export function useQueueHandlers(scheduled: ScheduledMessages): QueueHandlers {
-  const { host, token, sessionId } = useSessionContext();
-  const noteSend = useNoteSend();
+  const { host, token, sessionId, noteSend } = useSessionContext();
   const report = useFailureToast();
   const { toast } = useToast();
 

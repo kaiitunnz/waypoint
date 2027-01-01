@@ -380,6 +380,8 @@ export function useTranscriptScroll(turns: TranscriptTurn[], sendCount: number, 
     const next = sent(follow.current);
     if (next === follow.current) return;
     setFollow(next);
+    // Nothing may scroll or resize after this to take "Jump to latest" down.
+    setAway(false);
     el.scrollTop = el.scrollHeight;
   }, [sendCount, setFollow]);
 

@@ -27,11 +27,13 @@ interface SessionContextValue {
   openDiff: ((path: string) => void) | null;
   // The stream's `socketOpens`; absent where no socket feeds the content.
   socketOpens?: number;
+  // Tells the transcript the person sent something that shows no message at once.
+  noteSend: () => void;
 }
 
 // For cards outside a session screen, which has no explorer to open a path in.
 export function detachedContext(host: string, token: string, sessionId = "", cwd = "", agentName = ""): SessionContextValue {
-  return { host, token, sessionId, cwd, agentName, full: false, structured: true, exited: false, openFiles: null, openPath: null, openDiff: null };
+  return { host, token, sessionId, cwd, agentName, full: false, structured: true, exited: false, openFiles: null, openPath: null, openDiff: null, noteSend: () => {} };
 }
 
 const SessionContext = createContext<SessionContextValue | null>(null);
@@ -68,15 +70,6 @@ export function useAskController(): AskQuestionController {
   const controller = useContext(AskControllerContext);
   if (!controller) throw new Error("useAskController needs an AskControllerProvider");
   return controller;
-}
-
-// Tells the transcript the person sent something that shows no message at once.
-const NoteSendContext = createContext<() => void>(() => {});
-
-export const NoteSendProvider = NoteSendContext.Provider;
-
-export function useNoteSend() {
-  return useContext(NoteSendContext);
 }
 
 // Keeps the transcript's view still when something in it changes size without an

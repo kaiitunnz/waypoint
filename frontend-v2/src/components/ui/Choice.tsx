@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useRef, useState, type ReactNode } from "react";
+import { useId, useRef, useState } from "react";
 
 import { cx } from "@/lib/cx";
 import { usePointerUI } from "@/lib/layout";
@@ -29,13 +29,11 @@ interface ChoiceFieldProps {
   options: ChoiceOption[];
   onChange: (value: string) => void;
   disabled?: boolean;
-  // Shown under the field on a pointer client, and as the picker's subtitle on touch.
-  hint?: ReactNode;
 }
 
 // One choice from a short list: a labelled select on a pointer client, and on
 // touch a row with the current value that opens a sheet of the options.
-export function ChoiceField({ label, value, options, onChange, disabled, hint }: ChoiceFieldProps) {
+export function ChoiceField({ label, value, options, onChange, disabled }: ChoiceFieldProps) {
   const pointer = usePointerUI();
   const id = useId();
   const [open, setOpen] = useState(false);
@@ -51,7 +49,6 @@ export function ChoiceField({ label, value, options, onChange, disabled, hint }:
             </option>
           ))}
         </Select>
-        {hint ? <span className={styles.hint}>{hint}</span> : null}
       </Field>
     );
   }
@@ -61,7 +58,6 @@ export function ChoiceField({ label, value, options, onChange, disabled, hint }:
       <ChoiceSheet
         open={open}
         title={label}
-        subtitle={hint}
         value={value}
         options={options}
         onClose={() => setOpen(false)}
@@ -129,7 +125,6 @@ export function ChoiceRow({ label, value, options, onChange, disabled, staged, o
 interface ChoiceSheetProps {
   open: boolean;
   title: string;
-  subtitle?: ReactNode;
   value: string;
   options: ChoiceOption[];
   onClose: () => void;
@@ -137,9 +132,9 @@ interface ChoiceSheetProps {
 }
 
 // The touch picker: the current option takes a fill and a check.
-function ChoiceSheet({ open, title, subtitle, value, options, onClose, onChange }: ChoiceSheetProps) {
+function ChoiceSheet({ open, title, value, options, onClose, onChange }: ChoiceSheetProps) {
   return (
-    <Sheet open={open} onClose={onClose} title={title} subtitle={subtitle} flush>
+    <Sheet open={open} onClose={onClose} title={title} flush>
       <ul className={styles.list} role="listbox" aria-label={title}>
         {options.map((option) => {
           const selected = option.value === value;

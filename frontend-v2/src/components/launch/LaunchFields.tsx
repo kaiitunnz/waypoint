@@ -3,7 +3,6 @@
 import type { ReactNode } from "react";
 
 import type { BackendCatalog } from "@waypoint/web-core/backends";
-import { transportPresentation } from "@waypoint/web-core/backends";
 import type { LaunchForm } from "@waypoint/web-core/hooks/useLaunchForm";
 import { advancedOverrides } from "@waypoint/web-core/launch/form";
 import { defaultModelChoiceLabel, effortChoices, modelChoices } from "@waypoint/web-core/launch/models";
@@ -62,14 +61,7 @@ export function LaunchFields({
       <div className={pointer ? styles.grid : styles.rows}>
         <ChoiceField label="Agent" value={form.backend} options={agentOptions(agents, catalog)} onChange={form.changeBackend} disabled={busy} />
         {caps.showInterface ? (
-          <ChoiceField
-            label="Interface"
-            value={form.transport}
-            hint={transportPresentation(form.transport, catalog).description}
-            options={transportOptions(caps.transports, catalog)}
-            onChange={form.setTransport}
-            disabled={busy}
-          />
+          <ChoiceField label="Interface" value={form.transport} options={transportOptions(caps.transports, catalog)} onChange={form.setTransport} disabled={busy} />
         ) : null}
         {caps.showAccount ? (
           <ChoiceField

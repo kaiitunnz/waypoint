@@ -197,7 +197,6 @@ from waypoint.schemas import (
     UsageSelection,
     WakeRegisterRequest,
     WakeSubscription,
-    WorktreeSpec,
 )
 from waypoint.served_events import ServedEvents
 from waypoint.served_inbox import ServedInbox
@@ -1855,23 +1854,6 @@ class SessionRuntime:
                 status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
             ) from exc
 
-    async def _make_worktree(
-        self, spec: WorktreeSpec, launch_target: SshLaunchTargetConfig | None
-    ) -> Worktree:
-        """The worktree a launch asks for, made on this machine."""
-        try:
-            return await run_worktree(make_worktree, spec, self.settings.worktree_dir)
-        except WorktreeError as exc:
-            detail = str(exc)
-            if launch_target is not None and exc.about_repository:
-                detail += (
-                    " (worktrees are made on the server, not on launch target "
-                    f"{launch_target.id!r})"
-                )
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST, detail=detail
-            ) from exc
-
     async def _require_target_sees(
         self, launch_target: SshLaunchTargetConfig, worktree: Worktree
     ) -> None:
@@ -1891,9 +1873,9 @@ class SessionRuntime:
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail=(
                         f"launch target {launch_target.id!r} cannot see the {what} "
-                        f"{path}: a worktree for an SSH target needs a folder it "
-                        "shares with the server, so make one on the target and "
-                        "pass it as --cwd"
+                        f"{path}: a worktree for an SSH target needs a repository "
+                        "and a worktree folder it shares with the server, so make "
+                        "the worktree on the target and pass it as --cwd"
                     ),
                 )
 
@@ -1904,19 +1886,33 @@ class SessionRuntime:
         launch_target: SshLaunchTargetConfig | None,
         session_id: str,
     ) -> AsyncIterator[SessionCreateRequest]:
-        """``request`` placed in the worktree it asks for. The worktree is kept
-        and recorded on the session when its agent started, and discarded when
-        the launch fails before that. A request that asks for none is passed on."""
+        """``request`` placed in the worktree it asks for, made on this machine.
+        The worktree is kept and recorded on the session when its agent started,
+        and discarded when the launch fails before that. A request that asks for
+        none is passed on."""
         if (spec := request.worktree) is None:
             yield request
             return
-        worktree = await self._make_worktree(spec, launch_target)
+        try:
+            worktree = await run_worktree(
+                make_worktree, spec, self.settings.worktree_dir
+            )
+        except WorktreeError as exc:
+            detail = str(exc)
+            if launch_target is not None and exc.about_repository:
+                detail += (
+                    " (worktrees are made on the server, not on launch target "
+                    f"{launch_target.id!r})"
+                )
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST, detail=detail
+            ) from exc
         try:
             if launch_target is not None:
                 await self._require_target_sees(launch_target, worktree)
             # Its folder was not there, so a session that records it lost that
             # worktree earlier, and its delete must not remove this one.
-            for other_id, _ in self.storage.sessions_with_worktree(worktree.path):
+            for other_id in self.storage.sessions_recording_worktree(worktree.path):
                 self.storage.update_session(other_id, worktree_path=None)
             placed = {"cwd": worktree.path, "worktree_path": worktree.path}
             yield request.model_copy(update={**placed, "worktree": None})
@@ -4947,7 +4943,7 @@ class SessionRuntime:
         # Another session recording the folder took it over, so leave it alone.
         if (
             session.worktree_path is not None
-            and not self.storage.sessions_with_worktree(session.worktree_path)
+            and not self.storage.sessions_recording_worktree(session.worktree_path)
         ):
             await run_cleanup(
                 remove_worktree,

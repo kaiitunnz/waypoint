@@ -1528,7 +1528,7 @@ class EventsPageResponse(BaseModel):
 class WorktreeSpec(BaseModel):
     """A git worktree the server makes for a new session, on a new branch."""
 
-    # A folder of the repository, on the server.
+    # A folder in the repository, on the server.
     repo: str = Field(min_length=1)
     # The branch to make.
     branch: str = Field(min_length=1)
@@ -1560,8 +1560,7 @@ class SessionCreateRequest(UsageLaunchFields):
     # A worktree the client made itself, which a delete removes.
     worktree_path: str | None = None
     # A worktree for the server to make and run the session in; ``cwd`` is its
-    # ``repo`` until then. A request on the wire leaves ``cwd`` out, so a server
-    # without this field refuses it rather than running in the repository.
+    # ``repo`` until then.
     worktree: WorktreeSpec | None = None
     permission_mode: str | None = None
     model: str | None = None

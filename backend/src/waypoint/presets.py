@@ -312,7 +312,6 @@ def resolve_session_create_request(
     preset = _select_preset(storage, request.preset_id, request.use_default_preset)
     merged = _merge(request, preset, inherited_env)
     if request.worktree is not None:
-        # The worktree is where the session runs, so a request names no other folder.
         if request.cwd is not None or request.worktree_path is not None:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,

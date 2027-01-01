@@ -167,6 +167,31 @@ def test_validate_permission_mode_accepts_known_actions() -> None:
         plugin.validate_permission_mode("auto")
 
 
+@pytest.mark.asyncio
+async def test_a_failed_start_marks_the_session_error(tmp_path: Path) -> None:
+    plugin = OpenCodePlugin()
+    adapter = MagicMock(start_session=AsyncMock(side_effect=FileNotFoundError("cli")))
+    cast(Any, plugin)._get_or_create_adapter = AsyncMock(return_value=adapter)
+    runtime = _runtime()
+
+    with pytest.raises(FileNotFoundError):
+        await plugin.create_session(
+            runtime,
+            SessionCreateRequest(backend="opencode", cwd="/repo"),
+            session_id="sess",
+            launch_target=None,
+            title="T",
+            raw_log=tmp_path / "raw.log",
+            structured_log=tmp_path / "events.jsonl",
+            git_meta=GitMeta(repo_name="repo", branch="main"),
+            permission_mode=None,
+            resolved_model=None,
+            resolved_effort=None,
+        )
+
+    assert runtime.storage.sessions["sess"].status is SessionStatus.ERROR
+
+
 @pytest.mark.parametrize(
     ("mode", "agent", "rules"), [("plan", "plan", PLAN), ("ask", None, ASK)]
 )

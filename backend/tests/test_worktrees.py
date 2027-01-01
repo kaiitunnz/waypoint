@@ -13,6 +13,7 @@ import httpx
 import pytest
 from fastapi import FastAPI, HTTPException
 
+from git_helpers import git as _git
 from waypoint import worktrees
 from waypoint.api import create_app
 from waypoint.backends.transcript_fs_remote import RemoteTranscriptFilesystem
@@ -34,13 +35,6 @@ from waypoint.worktrees import (
 )
 
 BRANCH = "feat/new"
-
-
-def _git(repo: Path, *args: str) -> str:
-    result = subprocess.run(
-        ["git", "-C", str(repo), *args], capture_output=True, text=True, check=True
-    )
-    return result.stdout.strip()
 
 
 def _commit(repo: Path, name: str) -> str:
@@ -240,7 +234,7 @@ def test_a_failed_add_deletes_the_branch_it_left(
     real_run = worktrees._run
 
     def fail_add(
-        cwd: str | None, *args: str, **kwargs: Any
+        cwd: str, *args: str, **kwargs: Any
     ) -> subprocess.CompletedProcess[str]:
         if args[:2] == ("worktree", "add"):
             if (log_to := kwargs.get("log_to")) is not None:
@@ -546,12 +540,9 @@ async def test_launches_racing_for_one_folder_leave_one_winner(
         server.post(**_asked(repo_a)), server.post(**_asked(repo_b))
     )
     assert sorted([first.status_code, second.status_code]) == [200, 400]
-    winner_index = 0 if first.status_code == 200 else 1
-    loser = (first, second)[1 - winner_index]
-    session = (first, second)[winner_index].json()["session"]
-    winner_repo, loser_repo = (repo_a, repo_b)[winner_index], (repo_a, repo_b)[
-        1 - winner_index
-    ]
+    winner, loser = (first, second) if first.status_code == 200 else (second, first)
+    winner_repo, loser_repo = (repo_a, repo_b) if winner is first else (repo_b, repo_a)
+    session = winner.json()["session"]
     target = tmp_path / "trees" / "app-feat-new"
     assert loser.json()["detail"] == f"{target} already exists"
     assert session["worktree_path"] == str(target)
@@ -579,14 +570,14 @@ async def test_launches_racing_for_two_branches_of_one_folder_pick_one(
         )
     )
     assert sorted([first.status_code, second.status_code]) == [200, 400]
-    winner_index = 0 if first.status_code == 200 else 1
-    winner, loser = (first, second)[winner_index], (first, second)[1 - winner_index]
+    winner, loser = (first, second) if first.status_code == 200 else (second, first)
     session = winner.json()["session"]
     target = repo.parent / "repo-feat-new"
     assert loser.json()["detail"] == f"{target} already exists"
     assert session["worktree_path"] == str(target)
     assert (target / "README.md").is_file()
-    assert sorted(_branches(repo)) == sorted(["main", branches[winner_index]])
+    winner_branch = "feat/new" if winner is first else "feat-new"
+    assert sorted(_branches(repo)) == sorted(["main", winner_branch])
     assert server.launch.requests[0].cwd == str(target)
     (record,) = server.storage.list_sessions()
     assert record.id == session["id"]
@@ -711,9 +702,10 @@ async def test_a_new_worktree_ends_an_older_sessions_claim_on_its_folder(
     _git(repo, "branch", "-D", BRANCH)
     new = (await server.post(**_asked(repo))).json()["session"]
     assert new["worktree_path"] == old["worktree_path"]
-    await server.runtime.delete(old["id"], force=True, prune_branches=True)
-    assert Path(new["cwd"]).is_dir()
-    assert BRANCH in _branches(repo)
+    old_record = server.storage.get_session(old["id"])
+    assert old_record is not None and old_record.worktree_path is None
+    await server.runtime.delete(new["id"], force=True)
+    assert _untouched(repo)
 
 
 # ── SSH launch targets ───────────────────────────────────────────────────────

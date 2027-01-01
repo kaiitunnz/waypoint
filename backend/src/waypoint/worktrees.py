@@ -20,8 +20,8 @@ class WorktreeError(ValueError):
 
     def __init__(self, message: str, *, about_repository: bool = False) -> None:
         super().__init__(message)
-        # A refusal to do with reaching the repository, which a launch on an SSH
-        # target reports as worktrees being made on the server.
+        # Whether the refusal is about reaching the repository, which a launch
+        # on an SSH target reports as worktrees being made on the server.
         self.about_repository = about_repository
 
 
@@ -86,7 +86,7 @@ def make_worktree(spec: WorktreeSpec, folder: Path | None) -> Worktree:
             )
         return _create(root, path, branch, base, commit)
     except BaseException:
-        # From the mkdir on the empty folder is this launch's to remove.
+        # From the mkdir on, the empty folder is this launch's to remove.
         with suppress(OSError):
             os.rmdir(path)
         raise
@@ -164,15 +164,10 @@ def _discard(worktree: Worktree) -> None:
 def remove_worktree(worktree_path: str, *, prune_branches: bool) -> None:
     """Remove a session's worktree and, where safe, its branch.
 
-    The branch and the git common directory are captured from the live worktree
-    *before* removal so cleanup needs no stored branch name and never stats a
-    path git already deleted. Git then runs on that directory, not on the
-    server's cwd or the folder above it, which can belong to another repository
-    as a submodule's does. ``git branch -d`` (the default) refuses unmerged
-    branches, protecting a worker reaped before its work merged;
-    ``prune_branches`` upgrades to ``-D`` for crew teardown where the branches
-    are meant to be discarded. Only the branch the worktree owned is ever
-    touched, and a branch checked out elsewhere is left for git to refuse.
+    The branch and the git common directory are read from the worktree before
+    it goes. Git runs on that directory, so a submodule's worktree removes the
+    submodule's branch, not the superproject's. ``-d`` keeps an unmerged branch;
+    ``prune_branches`` removes it with ``-D``.
     """
     try:
         branch = _capture(worktree_path, "rev-parse", "--abbrev-ref", "HEAD")
@@ -180,20 +175,15 @@ def remove_worktree(worktree_path: str, *, prune_branches: bool) -> None:
     except WorktreeError:
         # git cannot run, so there is nothing it could remove.
         return
+    if common_dir is None:
+        return
     with suppress(Exception):
-        _run(
-            worktree_path if common_dir is not None else None,
-            "worktree",
-            "remove",
-            "--force",
-            worktree_path,
-            git_dir=common_dir,
-        )
-    if branch is None or branch == "HEAD" or common_dir is None:
+        _run_in(common_dir, "worktree", "remove", "--force", worktree_path)
+    if branch is None or branch == "HEAD":
         return
     flag = "-D" if prune_branches else "-d"
     with suppress(Exception):
-        _run(worktree_path, "branch", flag, branch, git_dir=common_dir)
+        _run_in(common_dir, "branch", flag, branch)
 
 
 def _registered_worktrees(repo_root: str) -> dict[str, str | None]:
@@ -251,22 +241,21 @@ def _add_worktree(
 
 
 def _run(
-    cwd: str | None,
-    *args: str,
-    log_to: IO[str] | None = None,
-    git_dir: str | None = None,
+    cwd: str, *args: str, log_to: IO[str] | None = None
 ) -> subprocess.CompletedProcess[str]:
-    """Run git on the repository at ``git_dir``, or in ``cwd`` where that is
-    unset, capturing what it prints, or writing it to ``log_to``.
+    """Run git in ``cwd``, capturing what it prints, or writing it to ``log_to``."""
+    return _invoke(["git", "-C", cwd, *args], log_to)
 
-    ``git_dir`` names the repository's git directory directly, without a working
-    folder above it that may belong to another repository."""
-    if git_dir is not None:
-        command = ["git", f"--git-dir={git_dir}", *args]
-    elif cwd is not None:
-        command = ["git", "-C", cwd, *args]
-    else:
-        command = ["git", *args]
+
+def _run_in(git_dir: str, *args: str) -> subprocess.CompletedProcess[str]:
+    """Run git on the repository whose git directory is ``git_dir``, without a
+    working folder above it that may belong to another repository."""
+    return _invoke(["git", f"--git-dir={git_dir}", *args], None)
+
+
+def _invoke(
+    command: list[str], log_to: IO[str] | None
+) -> subprocess.CompletedProcess[str]:
     output = subprocess.PIPE if log_to is None else log_to
     try:
         return subprocess.run(
@@ -276,7 +265,7 @@ def _run(
             text=True,
             errors="replace",
             stdin=subprocess.DEVNULL,
-            # Nobody can answer a prompt, as one from a large file filter.
+            # Nobody can answer a prompt, such as one from a large file filter.
             env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
             check=False,
         )

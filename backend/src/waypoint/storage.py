@@ -1085,16 +1085,12 @@ class Storage:
         return [self._session_from_row(row) for row in rows]
 
     @_synchronized
-    def sessions_with_worktree(self, path: str | None = None) -> list[tuple[str, str]]:
-        """``(session id, worktree path)`` of sessions recording a worktree,
-        only those at ``path`` where one is given."""
-        query = "SELECT id, worktree_path FROM sessions WHERE worktree_path IS NOT NULL"
-        params: tuple[str, ...] = ()
-        if path is not None:
-            query += " AND worktree_path = ?"
-            params = (path,)
-        rows = self.connection.execute(query, params).fetchall()
-        return [(row["id"], row["worktree_path"]) for row in rows]
+    def sessions_recording_worktree(self, path: str) -> list[str]:
+        """Ids of sessions recording ``path`` as their worktree."""
+        rows = self.connection.execute(
+            "SELECT id FROM sessions WHERE worktree_path = ?", (path,)
+        ).fetchall()
+        return [row["id"] for row in rows]
 
     def iter_sessions(
         self,

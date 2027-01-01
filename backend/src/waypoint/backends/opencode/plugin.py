@@ -1924,11 +1924,13 @@ class OpenCodePlugin(DefaultLaunchContract):
             runtime.storage.update_session(
                 session.id, transport_state=session.transport_state
             )
-        except OpenCodeError as exc:
+        except Exception as exc:
             runtime.storage.update_session(session.id, status=SessionStatus.ERROR)
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
-            ) from exc
+            if isinstance(exc, OpenCodeError):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
+                ) from exc
+            raise
         runtime.storage.update_session(session.id, status=SessionStatus.IDLE)
         # The adapter already emits "OpenCode session started ({session_id})"
         # with the remote id; re-recording here would duplicate the note.

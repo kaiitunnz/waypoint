@@ -9,7 +9,6 @@ import os
 import re
 import secrets
 import shutil
-import subprocess
 import threading
 import uuid
 from collections import defaultdict
@@ -125,7 +124,7 @@ from waypoint.notifications import (
     intent_from_event,
     intent_from_inbox_item,
 )
-from waypoint.offload import run_cleanup, run_read
+from waypoint.offload import run_cleanup, run_read, run_worktree
 from waypoint.pending_asks import PendingAskFeed
 from waypoint.pending_questions import PendingQuestionTracker
 from waypoint.perf import debug_timer
@@ -195,6 +194,7 @@ from waypoint.schemas import (
     UsageSelection,
     WakeRegisterRequest,
     WakeSubscription,
+    WorktreeSpec,
 )
 from waypoint.served_events import ServedEvents
 from waypoint.served_inbox import ServedInbox
@@ -230,6 +230,13 @@ from waypoint.transports import (
 from waypoint.usage_providers import UsageProviderService, profile_default
 from waypoint.usage_providers.registry import build_providers
 from waypoint.workspace_preview import read_text_prefix
+from waypoint.worktrees import (
+    Worktree,
+    WorktreeError,
+    discard_worktree,
+    make_worktree,
+    remove_worktree,
+)
 
 TMUX_TRANSPORT_ID = "tmux"
 # Per-request HTTP timeout for usage-provider fetches (NFR2: bounded I/O).
@@ -1845,6 +1852,67 @@ class SessionRuntime:
                 status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
             ) from exc
 
+    async def _make_worktree(
+        self, spec: WorktreeSpec, launch_target: SshLaunchTargetConfig | None
+    ) -> Worktree:
+        """The worktree a launch asks for, made on this machine."""
+        try:
+            return await run_worktree(make_worktree, spec, self.settings.worktree_dir)
+        except WorktreeError as exc:
+            detail = str(exc)
+            if launch_target is not None:
+                detail += (
+                    " (worktrees are made on the server, not on launch target "
+                    f"{launch_target.id!r})"
+                )
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST, detail=detail
+            ) from exc
+
+    async def _require_target_sees(
+        self, launch_target: SshLaunchTargetConfig, path: str
+    ) -> None:
+        """Refuse a launch on a target that does not share the server's worktree.
+
+        A target that cannot be asked is left to the launch to report.
+        """
+        filesystem = RemoteTranscriptFilesystem(launch_target)
+        if await asyncio.to_thread(filesystem.probe_dir, path) is False:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=(
+                    f"launch target {launch_target.id!r} cannot see the worktree "
+                    f"{path}: a worktree for an SSH target needs a folder it shares "
+                    "with the server, so make one on the target and pass it as --cwd"
+                ),
+            )
+
+    @asynccontextmanager
+    async def _in_asked_worktree(
+        self,
+        request: SessionCreateRequest,
+        launch_target: SshLaunchTargetConfig | None,
+    ) -> AsyncIterator[SessionCreateRequest]:
+        """``request`` placed in the worktree it asks for, which is discarded if
+        the launch inside fails. A request that asks for none is passed on."""
+        if (spec := request.worktree) is None:
+            yield request
+            return
+        worktree = await self._make_worktree(spec, launch_target)
+        try:
+            if launch_target is not None:
+                await self._require_target_sees(launch_target, worktree.path)
+            # Its folder was not there, so a session that records it lost that
+            # worktree earlier, and its delete must not remove this one.
+            for other in self.storage.list_sessions():
+                if other.worktree_path == worktree.path:
+                    self.storage.update_session(other.id, worktree_path=None)
+            placed = {"cwd": worktree.path, "worktree_path": worktree.path}
+            yield request.model_copy(update={**placed, "worktree": None})
+        except BaseException:
+            await run_worktree(discard_worktree, worktree)
+            raise
+
     async def create_session(
         self,
         request: SessionCreateRequest,
@@ -1857,7 +1925,9 @@ class SessionRuntime:
     ) -> SessionRecord:
         """Launch a session. ``launch_timeout`` bounds the launch of one without
         a terminal pane, whose half-started record is then marked ``error``. Pass
-        ``session_id`` to reach the record of a launch that fails."""
+        ``session_id`` to reach the record of a launch that fails. A worktree the
+        request asks for is made once the request has passed every check, and
+        discarded if the agent does not start."""
         if request.source_mode != SessionSource.MANAGED:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -1883,6 +1953,9 @@ class SessionRuntime:
         # cwd is left verbatim so the remote shell can do its own expansion.
         if launch_target is not None:
             local_cwd = request.cwd or launch_target.default_cwd
+        elif request.worktree is not None:
+            # The repository, until the worktree is made.
+            local_cwd = request.cwd
         else:
             local_cwd = require_existing_local_dir(request.cwd)
         if clone_snapshot is not None:
@@ -1904,14 +1977,9 @@ class SessionRuntime:
                 "launch_env": effective_env,
             }
         )
-        title = (
-            request.title
-            or f"{request.backend} {Path(request.cwd).name or request.backend}"
-        )
         session_dir = self._session_dir(session_id)
         raw_log = session_dir / "raw.log"
         structured_log = session_dir / "events.jsonl"
-        git_meta = await resolve_git_meta(request.cwd)
         permission_mode = (
             self.registry.get(request.backend).validate_permission_mode(
                 self._effective_permission_mode(request)
@@ -2043,29 +2111,35 @@ class SessionRuntime:
         if plugin.capabilities.has_terminal_pane:
             # Cancelling a pane launch midway would orphan its agent.
             launch_timeout = None
-        try:
-            async with asyncio.timeout(launch_timeout):
-                session = await plugin.create_session(
-                    self,
-                    request,
-                    session_id=session_id,
-                    launch_target=launch_target,
-                    title=title,
-                    raw_log=raw_log,
-                    structured_log=structured_log,
-                    git_meta=git_meta,
-                    permission_mode=permission_mode,
-                    resolved_model=resolved_model,
-                    resolved_effort=resolved_effort,
-                )
-        except (TimeoutError, asyncio.CancelledError):
-            if launch_timeout is not None:
-                await self._record_system_event(
-                    session_id,
-                    "Session launch did not finish",
-                    status=SessionStatus.ERROR,
-                )
-            raise
+        async with self._in_asked_worktree(request, launch_target) as request:
+            git_meta = await resolve_git_meta(request.cwd)
+            title = (
+                request.title
+                or f"{request.backend} {Path(request.cwd).name or request.backend}"
+            )
+            try:
+                async with asyncio.timeout(launch_timeout):
+                    session = await plugin.create_session(
+                        self,
+                        request,
+                        session_id=session_id,
+                        launch_target=launch_target,
+                        title=title,
+                        raw_log=raw_log,
+                        structured_log=structured_log,
+                        git_meta=git_meta,
+                        permission_mode=permission_mode,
+                        resolved_model=resolved_model,
+                        resolved_effort=resolved_effort,
+                    )
+            except (TimeoutError, asyncio.CancelledError):
+                if launch_timeout is not None:
+                    await self._record_system_event(
+                        session_id,
+                        "Session launch did not finish",
+                        status=SessionStatus.ERROR,
+                    )
+                raise
         if request.worktree_path is not None:
             session = self.storage.update_session(
                 session.id, worktree_path=request.worktree_path
@@ -4836,7 +4910,7 @@ class SessionRuntime:
         # What can take long, off the loop and after everyone has heard.
         if session.worktree_path is not None:
             await run_cleanup(
-                self._remove_worktree,
+                remove_worktree,
                 session.worktree_path,
                 prune_branches=prune_branches,
             )
@@ -4892,53 +4966,6 @@ class SessionRuntime:
                 await run_cleanup(self._purge_leftovers, session_id)
             except Exception:
                 log.exception("could not purge deleted session %s", session_id)
-
-    @staticmethod
-    def _git_capture(cwd: str, *args: str) -> str | None:
-        try:
-            result = subprocess.run(
-                ["git", "-C", cwd, *args],
-                capture_output=True,
-                text=True,
-                check=True,
-            )
-        except (OSError, subprocess.CalledProcessError):
-            return None
-        return (result.stdout or "").strip() or None
-
-    def _remove_worktree(self, worktree_path: str, *, prune_branches: bool) -> None:
-        """Remove a session's worktree and, where safe, its branch.
-
-        The branch and the main repo root are captured from the live worktree
-        *before* removal so cleanup needs no stored branch name and never
-        stats a path git already deleted. ``git branch -d`` (the default)
-        refuses unmerged branches, protecting a worker reaped before its work
-        merged; ``prune_branches`` upgrades to ``-D`` for crew teardown where
-        the branches are meant to be discarded. Only the branch the worktree
-        owned is ever touched, and a branch checked out elsewhere is left for
-        git to refuse.
-        """
-        branch = self._git_capture(worktree_path, "rev-parse", "--abbrev-ref", "HEAD")
-        common_dir = self._git_capture(
-            worktree_path, "rev-parse", "--path-format=absolute", "--git-common-dir"
-        )
-        repo_root = str(Path(common_dir).parent) if common_dir else None
-        # Drive the removal (and branch delete) from the main worktree, not the
-        # server's cwd which may sit outside this session's repo.
-        remove_cmd = ["git", "worktree", "remove", "--force", worktree_path]
-        if repo_root is not None:
-            remove_cmd[1:1] = ["-C", repo_root]
-        with suppress(Exception):
-            subprocess.run(remove_cmd, check=False)
-        if branch is None or branch == "HEAD" or repo_root is None:
-            return
-        flag = "-D" if prune_branches else "-d"
-        with suppress(Exception):
-            subprocess.run(
-                ["git", "-C", repo_root, "branch", flag, branch],
-                capture_output=True,
-                check=False,
-            )
 
     async def post_board_entry(
         self, channel: str, request: BoardPostRequest

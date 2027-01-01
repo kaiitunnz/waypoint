@@ -836,18 +836,17 @@ def test_create_session_passes_spawner_session_id(
     assert session["spawner_session_id"] == "parent-1"
 
 
-def test_create_session_passes_worktree_path(
+def test_create_session_asks_for_a_worktree_without_a_cwd(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("WAYPOINT_TOKEN", VALID_TOKEN)
     state: dict = {}
+    worktree = {"repo": "/repos/myrepo", "branch": "feat", "base": None}
     with _client(_settings(tmp_path), state) as client:
-        session = client.create_session(
-            backend="claude_code",
-            cwd="/repos/myrepo-feat",
-            worktree_path="/repos/myrepo-feat",
-        )
-    assert session["worktree_path"] == "/repos/myrepo-feat"
+        session = client.create_session(backend="claude_code", worktree=worktree)
+    assert session["worktree"] == worktree
+    # An older server ignores ``worktree`` and refuses the missing folder.
+    assert "cwd" not in session
 
 
 def test_list_board_channels(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

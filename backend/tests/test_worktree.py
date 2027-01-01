@@ -114,7 +114,7 @@ def test_delete_removes_worktree(tmp_path: Path) -> None:
         calls.append(list(cmd))
         return subprocess.CompletedProcess(cmd, 0)
 
-    with patch("waypoint.runtime.subprocess.run", side_effect=fake_run):
+    with patch("waypoint.worktrees.subprocess.run", side_effect=fake_run):
         asyncio.run(runtime.delete("wt-del"))
 
     assert any(
@@ -238,7 +238,7 @@ def test_delete_skips_worktree_removal_when_none(tmp_path: Path) -> None:
         calls.append(list(cmd))
         return subprocess.CompletedProcess(cmd, 0)
 
-    with patch("waypoint.runtime.subprocess.run", side_effect=fake_run):
+    with patch("waypoint.worktrees.subprocess.run", side_effect=fake_run):
         asyncio.run(runtime.delete("plain-del"))
 
     assert not any("worktree" in c for c in calls), f"unexpected worktree call: {calls}"

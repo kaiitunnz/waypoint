@@ -44,6 +44,9 @@ _SEND_TIMEOUT_SECONDS = 120.0
 _COMPACT_TIMEOUT_SECONDS = 3 * _SEND_TIMEOUT_SECONDS + 30
 # A slow disk must not report a failure for a post that goes through.
 _POST_FILES_TIMEOUT_SECONDS = 300.0
+# The server checks a worktree out before it launches in it, which a slow disk
+# stretches to minutes, and a launch reported as failed would run unheeded.
+_WORKTREE_LAUNCH_TIMEOUT_SECONDS = 600.0
 
 
 class WaypointError(RuntimeError):
@@ -51,12 +54,28 @@ class WaypointError(RuntimeError):
 
     ``status_code`` is the HTTP status for a non-2xx response, or ``None`` for
     a transport-level failure (so callers can distinguish e.g. a 404 from an
-    unreachable server).
+    unreachable server). ``detail`` is the reason an error response gives as text.
     """
 
-    def __init__(self, message: str, *, status_code: int | None = None) -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int | None = None,
+        detail: str | None = None,
+    ) -> None:
         super().__init__(message)
         self.status_code = status_code
+        self.detail = detail
+
+
+def _error_detail(response: httpx.Response) -> str | None:
+    try:
+        body = response.json()
+    except ValueError:
+        return None
+    detail = body.get("detail") if isinstance(body, dict) else None
+    return detail if isinstance(detail, str) else None
 
 
 def websocket_url(http_base_url: str, path: str, *, token: str) -> str:
@@ -220,6 +239,7 @@ class WaypointClient:
             raise WaypointError(
                 f"{method} {path} -> {response.status_code}: {response.text}",
                 status_code=response.status_code,
+                detail=_error_detail(response),
             )
         return response
 
@@ -442,7 +462,7 @@ class WaypointClient:
         effort: str | None = None,
         permission_mode: str | None = None,
         spawner_session_id: str | None = None,
-        worktree_path: str | None = None,
+        worktree: dict[str, str | None] | None = None,
         args: list[str] | None = None,
         config_overrides: list[str] | None = None,
         tags: dict[str, str] | None = None,
@@ -467,7 +487,7 @@ class WaypointClient:
             ("effort", effort),
             ("permission_mode", permission_mode),
             ("spawner_session_id", spawner_session_id),
-            ("worktree_path", worktree_path),
+            ("worktree", worktree),
             ("launch_mode", launch_mode),
             ("transport", transport),
             ("account_profile_id", account_profile_id),
@@ -488,9 +508,16 @@ class WaypointClient:
             body["launch_env"] = launch_env
         if use_default_preset:
             body["use_default_preset"] = True
-        data: dict[str, Any] = self._request("POST", "/api/sessions", json=body).json()[
-            "session"
-        ]
+        data: dict[str, Any] = self._request(
+            "POST",
+            "/api/sessions",
+            json=body,
+            timeout=(
+                httpx.USE_CLIENT_DEFAULT
+                if worktree is None
+                else _WORKTREE_LAUNCH_TIMEOUT_SECONDS
+            ),
+        ).json()["session"]
         return data
 
     def attach_tmux(

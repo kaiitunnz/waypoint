@@ -1,7 +1,7 @@
 import asyncio
 import json
 import sqlite3
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
@@ -1720,36 +1720,20 @@ def test_board_set_meta_by_entry_id(
     assert "text" not in state["patch_body"]
 
 
-def test_sessions_start_worktree_creates_worktree_and_sets_cwd(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    calls: list[list[str]] = []
-    root = str(tmp_path / "myrepo")
-    worktree_dir = str(tmp_path / "myrepo-feat-foo")
-
-    import subprocess
-
-    def fake_run(
-        cmd: list[str], *, check: bool = False, **kwargs: object
-    ) -> subprocess.CompletedProcess[str]:
-        calls.append(cmd)
-        if cmd[:3] == ["git", "rev-parse", "--show-toplevel"]:
-            return subprocess.CompletedProcess(cmd, 0, stdout=root + "\n", stderr="")
-        if cmd[:3] == ["git", "rev-parse", "--abbrev-ref"]:
-            return subprocess.CompletedProcess(cmd, 0, stdout="main\n", stderr="")
-        if cmd[:3] == ["git", "worktree", "add"]:
-            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
-        raise AssertionError(f"unexpected subprocess call: {cmd}")
-
-    monkeypatch.setattr("waypoint.cli.subprocess.run", fake_run)
-
-    state: dict[str, object] = {}
+def _start_in_worktree(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    cwd: str,
+    respond: Callable[[dict[str, Any]], httpx.Response],
+) -> tuple[Any, dict[str, Any]]:
+    """Run ``sessions start --worktree`` against a stand-in server; return the
+    result and the request body it was sent."""
+    sent: dict[str, Any] = {}
 
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/api/sessions" and request.method == "POST":
-            body = json.loads(request.content)
-            state["create_body"] = body
-            return httpx.Response(200, json={"session": {"id": "new", **body}})
+            sent.update(json.loads(request.content))
+            return respond(sent)
         return httpx.Response(404, json={"detail": f"unexpected {request.url.path}"})
 
     def fake_client(settings: Settings, **_: object) -> WaypointClient:
@@ -1767,19 +1751,46 @@ def test_sessions_start_worktree_creates_worktree_and_sets_cwd(
             "--backend",
             "codex",
             "--cwd",
-            root,
+            cwd,
             "--worktree",
             "feat/foo",
         ],
     )
+    return result, sent
+
+
+def test_sessions_start_worktree_asks_the_server_for_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result, body = _start_in_worktree(
+        tmp_path,
+        monkeypatch,
+        "/repos/myrepo",
+        lambda _: httpx.Response(200, json={"session": {"id": "new"}}),
+    )
     assert result.exit_code == 0, result.output
-    wt_call = next(c for c in calls if c[:3] == ["git", "worktree", "add"])
-    assert wt_call[3] == worktree_dir
-    assert wt_call[4:6] == ["-b", "feat/foo"]
-    body = state["create_body"]
-    assert isinstance(body, dict)
-    assert body["worktree_path"] == worktree_dir
-    assert body["cwd"] == worktree_dir
+    assert json.loads(result.stdout) == {"session": {"id": "new"}}
+    assert body["worktree"] == {
+        "repo": "/repos/myrepo",
+        "branch": "feat/foo",
+        "base": None,
+    }
+    assert "cwd" not in body and "worktree_path" not in body
+
+
+def test_sessions_start_worktree_resolves_a_relative_cwd(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "repo").mkdir()
+    monkeypatch.chdir(tmp_path)
+    result, body = _start_in_worktree(
+        tmp_path,
+        monkeypatch,
+        "repo",
+        lambda _: httpx.Response(200, json={"session": {"id": "new"}}),
+    )
+    assert result.exit_code == 0, result.output
+    assert body["worktree"]["repo"] == str((tmp_path / "repo").resolve())
 
 
 def test_sessions_start_launch_env_sends_request_body(
@@ -1841,35 +1852,37 @@ def test_sessions_start_rejects_malformed_launch_env(tmp_path: Path) -> None:
     assert result.exit_code == 2
 
 
-def test_sessions_start_worktree_git_failure_exits_one(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("status_code", "detail", "expected"),
+    [
+        (400, "branch 'feat/foo' already exists", "branch 'feat/foo' already exists"),
+        # A server that predates worktrees ignores the field.
+        (400, "invalid launch: cwd: Field required", "cannot make worktrees"),
+        (
+            422,
+            [{"type": "missing", "loc": ["body", "cwd"], "msg": "Field required"}],
+            "cannot make worktrees",
+        ),
+    ],
+)
+def test_sessions_start_worktree_refusal_is_one_sentence(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    status_code: int,
+    detail: Any,
+    expected: str,
 ) -> None:
-    import subprocess
-
-    def fake_run(
-        cmd: list[str], *, check: bool = False, **kwargs: object
-    ) -> subprocess.CompletedProcess[str]:
-        if cmd[:3] == ["git", "rev-parse", "--show-toplevel"]:
-            raise subprocess.CalledProcessError(128, cmd, stderr="not a git repo")
-        raise AssertionError(f"unexpected: {cmd}")
-
-    monkeypatch.setattr("waypoint.cli.subprocess.run", fake_run)
-    result = runner.invoke(
-        app,
-        [
-            "--config",
-            str(_config(tmp_path)),
-            "sessions",
-            "start",
-            "--backend",
-            "codex",
-            "--cwd",
-            "/tmp",
-            "--worktree",
-            "feat/bar",
-        ],
+    result, _ = _start_in_worktree(
+        tmp_path,
+        monkeypatch,
+        "/repos/myrepo",
+        lambda _: httpx.Response(status_code, json={"detail": detail}),
     )
     assert result.exit_code == 1
+    assert result.stderr.startswith("error: ")
+    assert expected in result.stderr
+    assert "/api/sessions" not in result.stderr
+    assert result.stderr.count("\n") == 1
 
 
 # ── multi-id sessions wait ────────────────────────────────────────────────────

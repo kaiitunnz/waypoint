@@ -320,6 +320,7 @@ describe("titleAndPath", () => {
   it("takes the path a title only appends, in full or from the session's folder", () => {
     expect(titleAndPath(plain("edit: edit (src/parser/tokenizer.py)"), path, cwd)).toEqual({ title: plain("edit: edit"), path });
     expect(titleAndPath(plain(`Subagent · edit: edit (${path})`), path, cwd)).toEqual({ title: plain("Subagent · edit: edit"), path });
+    expect(titleAndPath(plain("edit: edit (etc/hosts)"), "/etc/hosts", "/")).toEqual({ title: plain("edit: edit"), path: "/etc/hosts" });
   });
 
   it("drops the line where the title words the path, and keeps the title", () => {

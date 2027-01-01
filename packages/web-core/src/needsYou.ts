@@ -14,7 +14,6 @@ import type { AskUserQuestion } from "./session/askQuestion";
 import { plainSummary, plainTitle, type ShownTitle } from "./session/summary";
 import type { AskSession } from "./session/wholeRequest";
 import type { InboxItem, PendingAsk, PendingQuestionAsk } from "./types";
-import { relativeToCwd } from "./workspacePaths";
 
 export type NeedsSource = "sessions" | "inbox" | "board";
 export type SourceFilter = NeedsSource | "all";
@@ -175,7 +174,10 @@ const BEFORE_PATH = String.raw`(?<![^\s(\[\x60'"])`;
 const AFTER_PATH = String.raw`(?![^\s)\]\x60'",:;])`;
 
 // How an ask's words may spell the file at `path`: in full or from the session's folder.
-const pathSpellings = (path: string, cwd: string): string[] => [path, relativeToCwd(path, cwd)];
+const pathSpellings = (path: string, cwd: string): string[] => {
+  const folder = `${cwd.replace(/\/+$/, "")}/`;
+  return cwd && path.startsWith(folder) ? [path, path.slice(folder.length)] : [path];
+};
 
 function namesPath(text: string, path: string, cwd: string): boolean {
   return pathSpellings(path, cwd).some((spelling) =>

@@ -70,25 +70,32 @@ export class AuthError extends Error {
   }
 }
 
+// What the server says can be done about a refusal.
+export type RefusalCode = "ssh-master-required" | "request-closed" | "request-in-terminal" | "waiting-on-dialog";
+
+// What a refusal names beside its detail.
+export interface RefusalNames {
+  code?: RefusalCode | null;
+  // The password-auth SSH target to connect first.
+  launchTargetId?: string | null;
+}
+
 // A non-2xx answer other than 401, with the HTTP status for callers that react to one.
 export class ApiError extends Error {
   readonly status: number;
   // The one session in the way of the request, where the server names it.
   readonly sessionId: string | null;
+  readonly code: RefusalCode | null;
+  readonly launchTargetId: string | null;
 
-  constructor(message: string, status: number, sessionId: string | null = null) {
+  constructor(message: string, status: number, sessionId: string | null = null, names: RefusalNames = {}) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.sessionId = sessionId;
+    this.code = names.code ?? null;
+    this.launchTargetId = names.launchTargetId ?? null;
   }
-}
-
-// A request that never reaches the server rejects with a TypeError worded by the browser ("Load
-// failed" in Safari, "Failed to fetch" in Chrome).
-export function requestErrorMessage(error: unknown, fallback: string): string {
-  if (error instanceof TypeError) return "Can't reach the server. Check the connection and try again.";
-  return error instanceof Error && error.message ? error.message : fallback;
 }
 
 export async function probeBackend(host: string, signal?: AbortSignal): Promise<boolean> {
@@ -2579,17 +2586,28 @@ async function ensureOk(response: Response, fallbackMessage: string): Promise<vo
   if (response.ok) {
     return;
   }
-  const { detail, sessionId } = await readErrorBody(response);
+  const { detail, sessionId, ...names } = await readErrorBody(response);
   if (response.status === 401) {
     throw new AuthError(detail ?? "session expired");
   }
-  throw new ApiError(detail ?? fallbackMessage, response.status, sessionId);
+  throw new ApiError(detail ?? fallbackMessage, response.status, sessionId, names);
 }
 
-async function readErrorBody(response: Response): Promise<{ detail: string | null; sessionId: string | null }> {
+async function readErrorBody(response: Response): Promise<{ detail: string | null; sessionId: string | null } & RefusalNames> {
   try {
-    const payload = (await response.json()) as { detail?: string; session_id?: string | null };
-    return { detail: payload.detail ?? null, sessionId: payload.session_id ?? null };
+    const payload = (await response.json()) as {
+      detail?: unknown;
+      session_id?: string | null;
+      code?: RefusalCode | null;
+      launch_target_id?: string | null;
+    };
+    return {
+      // A request that fails validation lists its faults, which are not words for a person.
+      detail: typeof payload.detail === "string" ? payload.detail : null,
+      sessionId: payload.session_id ?? null,
+      code: payload.code,
+      launchTargetId: payload.launch_target_id,
+    };
   } catch {
     return { detail: null, sessionId: null };
   }

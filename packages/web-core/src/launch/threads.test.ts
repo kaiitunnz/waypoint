@@ -132,6 +132,6 @@ describe("deleting a thread", () => {
   it("offers the session the server names, and none for any other failure", () => {
     expect(keptThread(new ApiError("Still needed.", 409, "s1"))).toEqual({ detail: "Still needed.", sessionId: "s1" });
     expect(keptThread(new ApiError("Couldn't remove it.", 404))).toEqual({ detail: "Couldn't remove it.", sessionId: null });
-    expect(keptThread(new TypeError("Load failed")).detail).toBe("Can't reach the server. Check the connection and try again.");
+    expect(keptThread(new TypeError("Load failed")).detail).toBe("Couldn't reach Waypoint.");
   });
 });

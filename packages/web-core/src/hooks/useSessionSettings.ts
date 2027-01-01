@@ -7,7 +7,6 @@ import {
   fetchLaunchSettings,
   fetchSession,
   fetchUsageProviderOptions,
-  requestErrorMessage,
   setSessionEffort,
   setSessionModel,
   setSessionPermissionMode,
@@ -16,6 +15,7 @@ import {
   updateLaunchSettings,
 } from "../api";
 import type { BackendCatalog } from "../backends";
+import { errorSentence } from "../errors";
 import {
   confirmAsItStands,
   modelFallback,
@@ -209,7 +209,7 @@ export interface SessionSettingsController {
 // A TypeError reads as a lost connection, so one raised by this code would hide behind it.
 function failureMessage(error: unknown, fallback: string): string {
   if (error instanceof TypeError) console.error(error);
-  return requestErrorMessage(error, fallback);
+  return errorSentence(error, fallback);
 }
 
 function argsToText(args: string[]): string {

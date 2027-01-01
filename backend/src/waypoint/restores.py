@@ -176,13 +176,20 @@ class RestoreCoordinator:
         process running and untracked."""
         await asyncio.shield(self._track_teardown(session_id, teardown))
 
+    def begin_tear_down(
+        self, session_id: str, teardown: Callable[[], Coroutine[Any, Any, None]]
+    ) -> asyncio.Task[None]:
+        """Run ``teardown`` once any teardown already running has ended. It is
+        tracked, so nothing need await it and ``stop`` gives it its grace."""
+        earlier = self._teardowns.get(session_id)
+        return self._track_teardown(session_id, _after(earlier, teardown))
+
     async def tear_down_within_timeout(
         self, session_id: str, teardown: Callable[[], Coroutine[Any, Any, None]]
     ) -> bool:
-        """Run ``teardown`` once any teardown already running has ended, and wait
-        for it as long as a restore may take. ``False`` if it is still to end."""
-        earlier = self._teardowns.get(session_id)
-        task = self._track_teardown(session_id, _after(earlier, teardown))
+        """``begin_tear_down``, and wait for it as long as a restore may take.
+        ``False`` if it is still to end."""
+        task = self.begin_tear_down(session_id, teardown)
         done, _ = await asyncio.wait({task}, timeout=self._timeout)
         if done:
             task.result()

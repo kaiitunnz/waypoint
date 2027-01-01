@@ -258,6 +258,52 @@ async def test_a_reset_whose_launch_fails_leaves_no_session(
     assert stored(runtime, "assistant").source == SessionSource.ASSISTANT
 
 
+async def test_a_failed_teardown_keeps_the_launch_s_own_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime = assistant_runtime(tmp_path, monkeypatch)
+
+    async def create(*_args: Any, **_kwargs: Any) -> SessionRecord:
+        raise HTTPException(status_code=400, detail="claude: command not found")
+
+    stub_launch(monkeypatch, "codex_app_server", create)
+    monkeypatch.setattr(runtime, "_discard_launch", raising_async("cannot stop"))
+
+    await assert_refused(runtime.reset_assistant(), 400, "command not found")
+
+
+async def test_a_cancelled_launch_does_not_wait_for_its_teardown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A shutdown cancels the launch, and has seconds before it is killed."""
+    runtime = assistant_runtime(tmp_path, monkeypatch)
+    launched, stopping = asyncio.Event(), asyncio.Event()
+
+    async def create(
+        _runtime: SessionRuntime, _request: Any, *, session_id: str, **_kwargs: Any
+    ) -> SessionRecord:
+        add_session(runtime, session_id, status=SessionStatus.STARTING)
+        launched.set()
+        return await hang()
+
+    async def stop(*_args: Any) -> None:
+        stopping.set()
+        await hang()
+
+    stub_launch(monkeypatch, "codex_app_server", create)
+    monkeypatch.setattr(
+        get_registry().for_transport("codex_app_server"), "terminate_session", stop
+    )
+    reset = asyncio.create_task(runtime.reset_assistant())
+    await launched.wait()
+
+    async with asyncio.timeout(5):
+        await cancel_and_wait(reset)
+        await runtime.restores.stop()
+
+    assert stopping.is_set()
+
+
 async def test_a_terminate_stops_a_reattach_that_hangs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

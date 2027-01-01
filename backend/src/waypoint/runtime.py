@@ -2379,10 +2379,18 @@ class SessionRuntime:
                 source=SessionSource.ASSISTANT,
                 pinned_at=datetime.now(UTC),
             )
-        except BaseException:
-            await self.restores.tear_down_within_timeout(
+        except asyncio.CancelledError:
+            # A shutdown cannot wait: it gives the tear-down its own grace.
+            self.restores.begin_tear_down(
                 session_id, partial(self._discard_launch, session_id)
             )
+            raise
+        except BaseException:
+            # A tear-down that fails is logged, and the launch's error stands.
+            with suppress(Exception):
+                await self.restores.tear_down_within_timeout(
+                    session_id, partial(self._discard_launch, session_id)
+                )
             raise
 
     def _assistant_workspace_dir(self) -> Path:

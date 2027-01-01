@@ -59,12 +59,6 @@
   padding: 8px 10px;
 }
 
-.error {
-  padding: 8px 16px;
-  font-size: var(--f-meta);
-  color: var(--error);
-}
-
 @media (hover: hover) and (pointer: fine) {
   .option {
     min-height: 36px;

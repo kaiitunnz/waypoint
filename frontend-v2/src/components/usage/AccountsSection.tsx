@@ -5,6 +5,7 @@ import type { AccountView } from "@waypoint/web-core/usagePage";
 
 import { ActionChip } from "@/components/ui/ActionChip";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { LoadFailed } from "@/components/ui/LoadFailed";
 import { SectionHeading } from "@/components/ui/SectionHeading";
 import { cx } from "@/lib/cx";
 
@@ -25,15 +26,7 @@ export function AccountsSection({ usage, accounts, now }: AccountsSectionProps) 
       <section>
         <SectionHeading title="Accounts" />
         <div className={styles.state}>
-          <EmptyState
-            title="Usage unavailable"
-            detail="The usage request failed."
-            action={
-              <ActionChip icon="refresh" onClick={usage.retry}>
-                Retry
-              </ActionChip>
-            }
-          />
+          <LoadFailed title="Usage unavailable" detail="The usage request failed." onRetry={usage.retry} />
         </div>
       </section>
     );

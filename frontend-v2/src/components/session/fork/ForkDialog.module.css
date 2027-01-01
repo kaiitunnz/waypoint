@@ -23,20 +23,6 @@
   outline-offset: -3px;
 }
 
-.failed {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.error {
-  min-width: 0;
-  font-size: var(--f-meta);
-  color: var(--error);
-  overflow-wrap: anywhere;
-}
-
 .foot {
   display: flex;
   justify-content: flex-end;

@@ -20,10 +20,10 @@ import {
 } from "@waypoint/web-core/session/fork";
 import type { ForkEnd, SessionRecord } from "@waypoint/web-core/types";
 
-import { ActionChip } from "@/components/ui/ActionChip";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { TextInput } from "@/components/ui/Field";
+import { LoadFailed } from "@/components/ui/LoadFailed";
 import { SettingsRow, SettingsSection } from "@/components/ui/Settings";
 import { handleAuthFailure } from "@/lib/auth";
 import { useShellData } from "@/lib/shell-data";
@@ -123,14 +123,7 @@ export function ForkDialog({ session, onClose }: { session: SessionRecord; onClo
             </SettingsSection>
           </div>
           {takesFocus ? <TextInput aria-label="What to cover" placeholder="What to cover" value={focus} onChange={(event) => setFocus(event.target.value)} /> : null}
-          {source.failed && !loaded ? (
-            <div className={styles.failed}>
-              <p className={styles.error}>{failed}</p>
-              <ActionChip icon="refresh" onClick={source.retry}>
-                Retry
-              </ActionChip>
-            </div>
-          ) : null}
+          {source.failed && !loaded ? <LoadFailed line title="Couldn't load where to fork" detail={failed} onRetry={source.retry} /> : null}
         </div>
       </Dialog>
       <ForkPicker
@@ -150,6 +143,7 @@ export function ForkDialog({ session, onClose }: { session: SessionRecord; onClo
         onOlder={olderForkStarts(options, end, events) ? source.older : null}
         loadingOlder={source.loadingOlder}
         error={failed}
+        onRetry={source.retry}
       />
       <ForkPicker
         open={picking === "to"}
@@ -167,6 +161,7 @@ export function ForkDialog({ session, onClose }: { session: SessionRecord; onClo
         onOlder={source.older}
         loadingOlder={source.loadingOlder}
         error={failed}
+        onRetry={source.retry}
       />
     </>
   );

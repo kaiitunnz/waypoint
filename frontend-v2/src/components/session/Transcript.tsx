@@ -4,7 +4,7 @@ import { Fragment, useEffect, useMemo, type MouseEvent, type ReactNode } from "r
 
 import { isWorkingStatus } from "@waypoint/web-core/sessionPresentation";
 import type { PendingSend } from "@waypoint/web-core/hooks/useOptimisticSends";
-import { turnStartId, type TranscriptTurn } from "@waypoint/web-core/session/turns";
+import { turnStartSequence, type TranscriptTurn } from "@waypoint/web-core/session/turns";
 import { placeUnsent } from "@waypoint/web-core/session/unsentStore";
 import type { SessionStatus } from "@waypoint/web-core/types";
 
@@ -121,7 +121,7 @@ export function Transcript({
     onLoadOlder();
   };
   const working = isWorkingStatus(status);
-  const placed = useMemo(() => placeUnsent(turns.map(turnStartId), unsent.messages), [turns, unsent.messages]);
+  const placed = useMemo(() => placeUnsent(turns.map(turnStartSequence), unsent.messages), [turns, unsent.messages]);
   const unsentAt = (index: number) => {
     const messages = placed.get(index);
     return messages ? <UnsentTurn messages={messages} unsent={unsent} /> : null;

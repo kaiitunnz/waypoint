@@ -52,7 +52,6 @@ interface ComposerProps {
   onScheduleOpenChange: (open: boolean) => void;
   onPending: OptimisticSends["add"];
   onScheduled: () => void;
-  // What the transcript does with a message that did not go out.
   unsentRunner: Ref<UnsentRunner>;
   blockedWayOut: () => Refusal["action"];
 }

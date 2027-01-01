@@ -1,6 +1,6 @@
 // What becomes of a message or `!` command that did not go through.
 
-import { ApiError, isAuthError } from "../api";
+import { ApiError } from "../api";
 import { ConnectCancelled } from "../errors";
 import { FollowUpError } from "../sessionDelivery";
 
@@ -15,22 +15,9 @@ export function sendUnanswered(error: unknown): boolean {
   return !(error instanceof ApiError || error instanceof FollowUpError || error instanceof ConnectCancelled);
 }
 
-// True where it stays in the chat, marked; else its text is the box's again.
-export function keepsFailedSend(
-  error: unknown,
-  {
-    tracked,
-    away,
-    mixed,
-  }: {
-    tracked: boolean;
-    // The person has left the session, and its box with it.
-    away: boolean;
-    // The box now holds the other kind: a command and a message never share it.
-    mixed: boolean;
-  },
-): boolean {
-  if (!tracked || isAuthError(error)) return false;
-  if (away) return true;
+// Whether a tracked send that failed stays in the chat, marked, while its box is still there; else its
+// text is the box's again. `mixed`: the box holds the other kind, as a command and a message never
+// share it.
+export function keepsFailedSend(error: unknown, mixed: boolean): boolean {
   return !(error instanceof ConnectCancelled) && (sendUnanswered(error) || mixed);
 }

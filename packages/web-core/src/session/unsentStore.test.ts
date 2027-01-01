@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import { MemoryStorage } from "../test-helpers";
-import { arrivedIds, createUnsentStore, lastEventId, newMessageId, placeUnsent, unsentKey, type UnsentMessage } from "./unsentStore";
+import { DRAFT_MAX_AGE_MS, DRAFT_MAX_TEXT } from "./draftStore";
+import { arrivedIds, createUnsentStore, newMessageId, placeUnsent, unsentKey, type UnsentMessage } from "./unsentStore";
 
 const HOST = "http://127.0.0.1:8797";
 
@@ -16,7 +17,8 @@ const message = (id: string, text = "run the tests", after: number | null = 5): 
   text,
   shell: false,
   at: 1_000,
-  after,
+  afterId: after,
+  afterSequence: after,
   files: 0,
 });
 const ids = (list: readonly UnsentMessage[]) => list.map((entry) => entry.id);
@@ -75,9 +77,38 @@ describe("unsent store", () => {
   });
 });
 
+describe("what the store keeps", () => {
+  it("forgets one older than a draft is kept", () => {
+    const storage = new MemoryStorage();
+    let time = 1_000;
+    const open = () => createUnsentStore({ storage: () => storage, now: () => time, idle: () => {} });
+    open().begin(HOST, "s", message("a"));
+    time += DRAFT_MAX_AGE_MS + 1;
+    expect(open().list(HOST, "s")).toEqual([]);
+  });
+
+  it("stores no over-long text, and holds it for as long as the page lives", () => {
+    const { store, open } = setup();
+    store.begin(HOST, "s", message("a", "x".repeat(DRAFT_MAX_TEXT + 1)));
+    store.keep(HOST, "s", "a");
+    expect(ids(store.list(HOST, "s"))).toEqual(["a"]);
+    expect(open().list(HOST, "s")).toEqual([]);
+  });
+
+  it("holds them where storage refuses", () => {
+    const full = () => {
+      throw new Error("quota");
+    };
+    const store = createUnsentStore({ storage: () => ({ ...new MemoryStorage(), getItem: full, setItem: full }) as never, now: () => 1_000, idle: () => {} });
+    store.begin(HOST, "s", message("a"));
+    store.keep(HOST, "s", "a");
+    expect(ids(store.list(HOST, "s"))).toEqual(["a"]);
+  });
+});
+
 describe("placeUnsent", () => {
   it("puts each message before the first turn that began after it was sent", () => {
-    const places = placeUnsent([2, null, 9], [message("a", "x", 5), message("b", "y", 12), message("c", "z", null)]);
+    const places = placeUnsent([2, 4, 9], [message("a", "x", 5), message("b", "y", 12), message("c", "z", null)]);
     expect(places.get(2)?.map((entry) => entry.id)).toEqual(["a"]);
     expect(places.get(3)?.map((entry) => entry.id)).toEqual(["b", "c"]);
   });
@@ -115,11 +146,6 @@ describe("what the events say", () => {
     expect(ids(store.list(HOST, "s"))).toEqual(["a"]);
     store.confirm(HOST, "s", arrivedIds([...first, event(8, "user_input", "a")]));
     expect(store.list(HOST, "s")).toEqual([]);
-  });
-
-  it("names the newest event by id, whatever its place", () => {
-    expect(lastEventId([event(4, "user_input"), event(2, "user_input"), event(undefined, "user_input")])).toBe(4);
-    expect(lastEventId([])).toBeNull();
   });
 
   it("gives every message its own id, short enough for the server", () => {

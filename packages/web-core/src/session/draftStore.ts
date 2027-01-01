@@ -10,7 +10,7 @@ const PREFIX = "waypoint.draft/";
 export const DRAFT_MAX_COUNT = 50;
 export const DRAFT_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 // Characters of keys and values together.
-export const DRAFT_MAX_SIZE = 1_000_000;
+const DRAFT_MAX_SIZE = 1_000_000;
 // The quota and the main thread are worth more than one huge paste.
 export const DRAFT_MAX_TEXT = 200_000;
 const PRUNE_INTERVAL_MS = 10 * 60 * 1000;

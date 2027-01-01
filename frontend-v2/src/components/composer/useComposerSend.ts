@@ -13,7 +13,8 @@ import { composerAvailability, draftAfterFailedSend } from "@waypoint/web-core/s
 import { isTrackedSend, keepsFailedSend, sendUnanswered } from "@waypoint/web-core/session/sendFailure";
 import type { SendMode } from "@waypoint/web-core/session/sendModes";
 import { shellDraftOf } from "@waypoint/web-core/session/shellMode";
-import { lastEventId, newMessageId, unsentStore, type UnsentMessage } from "@waypoint/web-core/session/unsentStore";
+import { maxEventId, maxSequence } from "@waypoint/web-core/session/stream";
+import { newMessageId, unsentStore, type UnsentMessage } from "@waypoint/web-core/session/unsentStore";
 import { deliverInput, FollowUpError } from "@waypoint/web-core/sessionDelivery";
 import type { EventRecord, SessionCommandInvocation, SessionRecord } from "@waypoint/web-core/types";
 
@@ -60,7 +61,7 @@ interface Options {
   // The command a shell field would run, null where it is blank.
   shellCommand: string | null;
   setDraft: (update: string | ((current: string) => string)) => void;
-  // Keep the stored copy of the text out of a send in flight, and store it again at once when it did not go.
+  // Keep the stored copy of the text out of a send in flight, and store it again at once where it goes back to the box.
   holdDraft: () => void;
   releaseDraft: (sent: boolean, kept: string) => void;
   attachments: ReturnType<typeof useAttachments>;
@@ -119,7 +120,6 @@ export function useComposerSend({
   const [sending, setSending] = useState(false);
   const [stopping, setStopping] = useState(false);
   const { connected, refuse } = useErrorDialogs();
-  // The tray's files, uploaded or not.
   const ids = attachments.items.map((item) => item.localId).join(",");
   const notices = useSendNotices(sessionId, `${draft}\n${ids}`, blockedWayOut);
   // One send at a time, whatever starts it.
@@ -179,11 +179,10 @@ export function useComposerSend({
       return false;
     }
     const lost = sendUnanswered(error);
-    const tracked = message !== null;
     if (!mounted.current) {
       if (message) unsentStore.keep(host, sessionId, message.id);
       reportAway(error);
-      return keepsFailedSend(error, { tracked, away: true, mixed: false });
+      return message !== null;
     }
     const { draft: current, shell: shelled } = latest.current;
     // A command and a message never share the box.
@@ -195,7 +194,7 @@ export function useComposerSend({
       : payload.shell
         ? "The command may not have run."
         : "The message may not have arrived.";
-    if (message && keepsFailedSend(error, { tracked, away: false, mixed })) {
+    if (message && keepsFailedSend(error, mixed)) {
       unsentStore.keep(host, sessionId, message.id);
       attachments.release(payload.attachmentIds);
       if (!lost) notices.failed(error, { title, after: doubt });
@@ -231,19 +230,21 @@ export function useComposerSend({
     holdDraft();
     // The text has left the box for good: delivered, or kept in the chat.
     let gone = false;
-    const immediate = payload.mode === "now";
+    const { mode } = payload;
+    const immediate = mode === "now";
     const sent = attachments.items.flatMap((item) =>
       item.spec && payload.attachmentIds.includes(item.spec.id) ? [item.spec] : [],
     );
     // Kept over a Retry, so the server takes the request once.
     const id = retried ?? newMessageId();
-    const message: UnsentMessage | null = isTrackedSend({ immediate: payload.mode === "now", shell: Boolean(payload.shell), command: Boolean(payload.command), text: payload.text })
+    const message: UnsentMessage | null = isTrackedSend({ immediate, shell: Boolean(payload.shell), command: Boolean(payload.command), text: payload.text })
       ? {
           id,
           text: payload.text,
           shell: Boolean(payload.shell),
           at: serverNow(),
-          after: lastEventId(events),
+          afterId: maxEventId(events),
+          afterSequence: maxSequence(events),
           files: sent.length,
           attachments: sent.length ? sent : undefined,
         }
@@ -282,18 +283,18 @@ export function useComposerSend({
           createMessageSchedule(host, token, sessionId, payload.text, {
             submit: true,
             trigger: "idle",
-            idleBatchMode: payload.mode as Exclude<SendMode, "now">,
+            idleBatchMode: mode,
             command: payload.command ?? null,
             attachments: payload.attachmentIds,
           }),
         );
         gone = true;
         // An idle session takes it at once.
-        if (payload.mode === "with_previous" && session?.status === "idle") noteSend?.();
+        if (mode === "with_previous" && session?.status === "idle") noteSend?.();
         setDraft((current) => (current === origin.draft ? origin.rest : current));
         resetCompletions();
         attachments.release(payload.attachmentIds);
-        toast({ message: IDLE_QUEUED[payload.mode as Exclude<SendMode, "now">] });
+        toast({ message: IDLE_QUEUED[mode] });
         onScheduled();
       }
     } catch (error) {

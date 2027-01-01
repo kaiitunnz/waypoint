@@ -13,7 +13,7 @@ const NONE: readonly UnsentMessage[] = [];
 export async function reconcileUnsent(host: string, token: string, sessionId: string, signal?: AbortSignal): Promise<void> {
   const messages = unsentStore.list(host, sessionId);
   if (messages.length === 0) return;
-  const after = Math.min(...messages.map((message) => message.after ?? 0));
+  const after = Math.min(...messages.map((message) => message.afterId ?? 0));
   const page = await fetchEvents(host, token, sessionId, { afterId: after, signal });
   unsentStore.confirm(host, sessionId, arrivedIds(page.events));
 }

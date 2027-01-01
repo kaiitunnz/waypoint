@@ -1804,7 +1804,7 @@ export async function sendInput(
   text: string,
   command?: SessionCommandInvocation,
   attachments?: string[],
-  // Recorded on the message's event, and a repeat of it is not sent again.
+  // Recorded on the message's event; a repeat of a delivered one is not sent again.
   clientId?: string,
 ): Promise<void> {
   const response = await fetch(`${host}/api/sessions/${sessionId}/input`, {

@@ -1,5 +1,4 @@
-// Messages that were sent but not answered, kept on this device per session so a reload does not
-// lose them. One localStorage key per session holds `{ t, v }` (time written, messages), within the
+// Messages that did not go out, kept on this device per session so a reload does not lose them. One localStorage key per session holds `{ t, v }` (time written, messages), within the
 // bounds of the drafts; attached files are never stored. A message in flight is held too, unseen:
 // which ones are is only this window's to know, so after a reload one shows as not sent until the
 // transcript has it. Every storage call is guarded: a blocked or full store keeps them for as long
@@ -22,8 +21,10 @@ export interface UnsentMessage {
   shell: boolean;
   // When it was sent, by the server's clock.
   at: number;
-  // The last event on screen as it was sent: it belongs after that one.
-  after: number | null;
+  // The newest event id on screen as it was sent: its arrival is looked for after it.
+  afterId: number | null;
+  // The last sequence on screen as it was sent: it belongs after that event.
+  afterSequence: number | null;
   // How many files went with it.
   files: number;
   // The files themselves, for as long as this page lives.
@@ -66,11 +67,6 @@ export function arrivedIds(events: readonly Pick<EventRecord, "kind" | "metadata
     const id = event.kind === "user_input" ? event.metadata.client_id : undefined;
     return typeof id === "string" && !refused.has(event.sequence) ? [id] : [];
   });
-}
-
-// The newest event on screen, which a message sent now belongs after.
-export function lastEventId(events: readonly Pick<EventRecord, "id">[]): number | null {
-  return events.reduce<number | null>((last, event) => (event.id !== undefined && (last === null || event.id > last) ? event.id : last), null);
 }
 
 export function unsentKey(host: string, sessionId: string): string {
@@ -183,13 +179,13 @@ export type UnsentStore = ReturnType<typeof createUnsentStore>;
 
 export const unsentStore: UnsentStore = createUnsentStore();
 
-// Where each message goes: before the first turn that begins after it was sent, by the first event
-// id of each (null where a turn has none). The rest, `turns.length`, follow the last.
-export function placeUnsent<T extends Pick<UnsentMessage, "after">>(starts: readonly (number | null)[], messages: readonly T[]): Map<number, T[]> {
+// Where each message goes: before the first turn that begins after it was sent, by the sequence
+// each turn starts at. The rest, at `starts.length`, follow the last.
+export function placeUnsent<T extends Pick<UnsentMessage, "afterSequence">>(starts: readonly number[], messages: readonly T[]): Map<number, T[]> {
   const places = new Map<number, T[]>();
   for (const message of messages) {
-    const after = message.after;
-    const found = after === null ? -1 : starts.findIndex((start) => start !== null && start > after);
+    const after = message.afterSequence;
+    const found = after === null ? -1 : starts.findIndex((start) => start > after);
     const at = found < 0 ? starts.length : found;
     places.set(at, [...(places.get(at) ?? []), message]);
   }

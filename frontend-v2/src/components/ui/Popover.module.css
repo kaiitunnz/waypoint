@@ -12,6 +12,12 @@
   outline: none;
 }
 
+.cover {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-overlay);
+}
+
 .scroll {
   min-height: 0;
   overflow-y: auto;

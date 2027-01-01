@@ -7,8 +7,16 @@ import { isDialogSubmitKey, trapTabFocus } from "@waypoint/web-core/keyboard";
 
 // Open dialogs, topmost last: only the topmost answers Escape, so a sheet opened
 // from a modal closes alone.
-const stack: RefObject<HTMLElement | null>[] = [];
+const stack: { panel: RefObject<HTMLElement | null>; close: () => void }[] = [];
 let scrollLocks = 0;
+
+export function isTopDialog(panel: RefObject<HTMLElement | null>): boolean {
+  return stack.at(-1)?.panel === panel;
+}
+
+export function closeTopDialog(): void {
+  stack.at(-1)?.close();
+}
 
 // Behaviour every dialog shares: focus moves in and returns to the opener on
 // close, Tab stays inside, Escape closes the topmost, and the page behind does
@@ -22,6 +30,8 @@ export function useDialog(
   panel: RefObject<HTMLElement | null>,
   onSubmit?: () => void,
   returnFocus?: RefObject<HTMLElement | null>,
+  // The element the focus goes back to, where it was taken before the dialog could.
+  openedBy?: RefObject<HTMLElement | null>,
 ) {
   const back = useRef(returnFocus);
   const close = useRef(onClose);
@@ -36,8 +46,9 @@ export function useDialog(
     if (!open) {
       return;
     }
-    const opener = document.activeElement as HTMLElement | null;
-    stack.push(panel);
+    const opener = openedBy?.current ?? (document.activeElement as HTMLElement | null);
+    const entry = { panel, close: () => close.current() };
+    stack.push(entry);
     const forget = openDialogLayer();
     if (scrollLocks++ === 0) {
       document.body.style.overflow = "hidden";
@@ -47,7 +58,7 @@ export function useDialog(
     target?.focus({ preventScroll: true });
 
     function onKeyDown(event: KeyboardEvent) {
-      if (stack[stack.length - 1] !== panel) return;
+      if (!isTopDialog(panel)) return;
       // A popover opened from the dialog is portaled outside it: it handles
       // Escape, and Tab cycles within it.
       const active = document.activeElement;
@@ -77,14 +88,14 @@ export function useDialog(
     return () => {
       document.removeEventListener("keydown", onKeyDown);
       forget();
-      const under = stack[stack.indexOf(panel) - 1]?.current ?? null;
-      stack.splice(stack.indexOf(panel), 1);
+      const under = stack[stack.indexOf(entry) - 1]?.panel.current ?? null;
+      stack.splice(stack.indexOf(entry), 1);
       if (--scrollLocks === 0) {
         document.body.style.overflow = "";
       }
       focusAfter(opener, under, back.current?.current ?? null);
     };
-  }, [open, panel]);
+  }, [open, panel, openedBy]);
 }
 
 function usable(node: HTMLElement | null): node is HTMLElement {

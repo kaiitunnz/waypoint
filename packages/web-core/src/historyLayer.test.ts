@@ -129,3 +129,46 @@ describe("createHistoryLayer", () => {
     expect(onBack).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("layers over one another", () => {
+  it("takes the topmost on Back", () => {
+    const fake = fakeWindow();
+    const under = vi.fn();
+    const over = vi.fn();
+    createHistoryLayer(fake.win).open(under);
+    createHistoryLayer(fake.win).open(over);
+    fake.back();
+    expect(over).toHaveBeenCalledTimes(1);
+    expect(under).not.toHaveBeenCalled();
+    fake.back();
+    expect(under).toHaveBeenCalledTimes(1);
+    expect(fake.depth()).toBe(0);
+    expect(fake.listening()).toBe(0);
+  });
+
+  it("pops both when they close together", () => {
+    const fake = fakeWindow();
+    const under = createHistoryLayer(fake.win);
+    const over = createHistoryLayer(fake.win);
+    under.open(() => {});
+    over.open(() => {});
+    over.close();
+    under.close();
+    fake.settle();
+    expect(fake.depth()).toBe(0);
+    expect(fake.listening()).toBe(0);
+  });
+
+  it("passes over the entry of a layer closed out of turn", () => {
+    const fake = fakeWindow();
+    const under = createHistoryLayer(fake.win);
+    const over = vi.fn();
+    under.open(() => {});
+    createHistoryLayer(fake.win).open(() => {});
+    createHistoryLayer(fake.win).open(over);
+    under.close();
+    fake.back();
+    expect(over).toHaveBeenCalledTimes(1);
+    expect(fake.depth()).toBe(2);
+  });
+});

@@ -77,6 +77,7 @@ export function MenuButton({
         width={220}
         align="right"
         flush
+        menu={items.length}
       >
         {header}
         <Menu label={label}>

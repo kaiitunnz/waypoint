@@ -1,14 +1,18 @@
 "use client";
 
-import { useRef, useState, type MouseEvent, type PointerEvent, type ReactNode, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
+
+import { createHistoryLayer } from "@waypoint/web-core/historyLayer";
 
 import { cx } from "@/lib/cx";
 import { usePointerUI } from "@/lib/layout";
 
 import { Icon } from "./Icon";
 import { IconButton } from "./IconButton";
-import { useDialog } from "./useDialog";
+import { SheetStack } from "./SheetStack";
+import { closeTopDialog, isTopDialog, useDialog } from "./useDialog";
+import { InSheetContext, sheetStack, useStackedSheet } from "./useStackedSheet";
 import styles from "./Dialog.module.css";
 
 interface DialogProps {
@@ -40,6 +44,27 @@ interface DialogProps {
   onSubmit?: () => void;
   // Takes the focus on close when the opener has gone (see `useDialog`).
   returnFocus?: RefObject<HTMLElement | null>;
+  // False for a dialog that already has a history entry of its own.
+  pageEntry?: boolean;
+}
+
+// Back on the device takes a sheet's page, or the confirmation standing over it first.
+function usePageEntry(page: boolean, panel: RefObject<HTMLElement | null>, onClose: () => void) {
+  const close = useRef(onClose);
+  useEffect(() => {
+    close.current = onClose;
+  });
+  useEffect(() => {
+    if (!page) return;
+    const layer = createHistoryLayer(window);
+    const onBack = () => {
+      if (isTopDialog(panel)) return close.current();
+      closeTopDialog();
+      layer.open(onBack);
+    };
+    layer.open(onBack);
+    return () => layer.close();
+  }, [page, panel]);
 }
 
 // Opaque with a scrim: dialogs carry text, so they are never glass.
@@ -60,16 +85,28 @@ function Surface({
   hideClose,
   onSubmit,
   returnFocus,
+  pageEntry = true,
   variant,
 }: DialogProps & { variant: "sheet" | "modal" }) {
   const panel = useRef<HTMLDivElement>(null);
   const [drag, setDrag] = useState(0);
   const dragStart = useRef<number | null>(null);
-  useDialog(open, onClose, panel, onSubmit, returnFocus);
+  const isSheet = variant === "sheet";
+  // A sheet over a sheet is a page of it; a modal stands over whatever is there.
+  const { place, hasPages, slot, setSlot } = useStackedSheet(open && isSheet, onClose);
+  const placed = !isSheet || place !== "waiting";
+  const opener = useRef<HTMLElement | null>(null);
+  // Taken as it opens: a page's own content hides the button that opened it.
+  useLayoutEffect(() => {
+    if (open) opener.current = document.activeElement as HTMLElement | null;
+  }, [open]);
+  useDialog(open && placed, onClose, panel, onSubmit, returnFocus, opener);
+  usePageEntry(open && isSheet && place === "page" && pageEntry, panel, onClose);
 
-  if (!open || typeof document === "undefined") {
+  if (!open || !placed || typeof document === "undefined") {
     return null;
   }
+  const dismiss = hasPages ? sheetStack.closeTop : onClose;
 
   function onPointerDown(event: PointerEvent<HTMLDivElement>) {
     dragStart.current = event.clientY;
@@ -83,13 +120,13 @@ function Surface({
     if (dragStart.current === null) return;
     dragStart.current = null;
     setDrag(0);
-    if (drag > 90) onClose();
+    if (drag > 90) dismiss();
   }
 
   function onScrimDown(event: MouseEvent) {
     // A modal's press would otherwise take the focus that closing returns to the opener.
     if (variant === "modal") event.preventDefault();
-    onClose();
+    dismiss();
   }
 
   const close = (
@@ -97,8 +134,48 @@ function Surface({
       <Icon name="close" size={18} />
     </IconButton>
   );
-  const isSheet = variant === "sheet";
   const start = closeAlign === "start";
+  const heading = header ?? (
+    <div className={styles.heading}>
+      <h2 className={styles.title}>
+        {title}
+        {count !== undefined ? <span className={styles.count}>{count}</span> : null}
+      </h2>
+      {subtitle ? <p className={styles.subtitle}>{subtitle}</p> : null}
+    </div>
+  );
+  const content = (
+    <>
+      <div className={cx(styles.body, flush && styles.flush, isSheet && tall && styles.bodyTall)}>{children}</div>
+      {footer ? <div className={styles.footer}>{footer}</div> : null}
+    </>
+  );
+
+  if (place === "page" && isSheet) {
+    return slot
+      ? createPortal(
+          <InSheetContext.Provider value>
+            <div ref={panel} role="dialog" aria-label={title} tabIndex={-1} data-sheet-page="" data-tall={tall || undefined} className={styles.page}>
+              <div className={cx(styles.head, styles.pageHead)}>
+                <IconButton label="Back" size="sm" onClick={onClose}>
+                  <Icon name="chevron-left" size={20} />
+                </IconButton>
+                {heading}
+              </div>
+              {content}
+            </div>
+          </InSheetContext.Provider>,
+          slot,
+        )
+      : null;
+  }
+
+  const head = (
+    <div className={cx(styles.head, start && styles.headStart)}>
+      {heading}
+      {hideClose ? null : start ? <span className={styles.closeSlot}>{close}</span> : close}
+    </div>
+  );
   return createPortal(
     <div className={cx(styles.root, isSheet ? styles.rootSheet : styles.rootModal)}>
       <div className={styles.scrim} onMouseDown={onScrimDown} aria-hidden="true" />
@@ -108,34 +185,34 @@ function Surface({
         aria-modal="true"
         aria-label={title}
         tabIndex={-1}
+        data-sheet={isSheet ? "" : undefined}
         className={isSheet ? cx(styles.sheet, tall && styles.sheetTall, still && styles.sheetStill) : cx(styles.modal, size === "lg" && styles.modalLg, size === "xl" && styles.modalXl)}
         style={drag ? { transform: `translateY(${drag}px)`, transition: "none" } : undefined}
       >
         {isSheet ? (
-          <div
-            className={styles.handle}
-            onPointerDown={onPointerDown}
-            onPointerMove={onPointerMove}
-            onPointerUp={onPointerUp}
-            onPointerCancel={onPointerUp}
-          >
-            <span className={styles.grabber} />
-          </div>
-        ) : null}
-        <div className={cx(styles.head, start && styles.headStart)}>
-          {header ?? (
-            <div className={styles.heading}>
-              <h2 className={styles.title}>
-                {title}
-                {count !== undefined ? <span className={styles.count}>{count}</span> : null}
-              </h2>
-              {subtitle ? <p className={styles.subtitle}>{subtitle}</p> : null}
+          <>
+            <div
+              className={styles.handle}
+              onPointerDown={onPointerDown}
+              onPointerMove={onPointerMove}
+              onPointerUp={onPointerUp}
+              onPointerCancel={onPointerUp}
+            >
+              <span className={styles.grabber} />
             </div>
-          )}
-          {hideClose ? null : start ? <span className={styles.closeSlot}>{close}</span> : close}
-        </div>
-        <div className={cx(styles.body, flush && styles.flush)}>{children}</div>
-        {footer ? <div className={styles.footer}>{footer}</div> : null}
+            <InSheetContext.Provider value>
+              <SheetStack slotRef={setSlot}>
+                {head}
+                {content}
+              </SheetStack>
+            </InSheetContext.Provider>
+          </>
+        ) : (
+          <>
+            {head}
+            {content}
+          </>
+        )}
       </div>
     </div>,
     document.body,

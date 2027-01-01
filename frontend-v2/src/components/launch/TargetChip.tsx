@@ -44,6 +44,7 @@ export function TargetChip({ activeId, onSelect, disabled }: TargetChipProps) {
   const connectingTarget = launchTargets.targets.find((target) => target.id === connecting) ?? null;
 
   const choose = (target: LaunchTargetSummary | null) => {
+    trigger.current?.focus({ preventScroll: true });
     onSelect(target?.id ?? "");
     setOpen(false);
     if (target && needsPassword(target)) setConnecting(target.id);
@@ -73,7 +74,7 @@ export function TargetChip({ activeId, onSelect, disabled }: TargetChipProps) {
           <Icon name="chevron-down" size={15} strokeWidth={2} />
         </button>
       </span>
-      <Flyout open={open} onClose={() => setOpen(false)} triggerRef={trigger} title="Launch on" width={300} flush>
+      <Flyout open={open} onClose={() => setOpen(false)} triggerRef={trigger} title="Launch on" width={300} flush menu={rows.length <= 7 ? rows.length : undefined}>
         <ul className={styles.list} role="listbox" aria-label="Launch on">
           {rows.map((row) => {
             const selected = row.key === activeId;

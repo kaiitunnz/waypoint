@@ -1,0 +1,39 @@
+/* The content and its pages share one cell, so the host keeps at least its content's height and
+   what it holds, scrolled and typed, stays as it was. */
+.stack {
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.content {
+  display: flex;
+  flex-direction: column;
+  grid-area: 1 / 1;
+  min-height: 0;
+}
+
+.pages {
+  display: grid;
+  grid-area: 1 / 1;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  min-height: 0;
+}
+
+.pages:empty {
+  display: none;
+}
+
+/* Covered, so neither a tap nor the keyboard reaches it. */
+.stack:has(> .pages > *) > .content {
+  visibility: hidden;
+}
+
+.pages > * {
+  grid-area: 1 / 1;
+}
+
+.pages > :not(:last-child) {
+  visibility: hidden;
+}

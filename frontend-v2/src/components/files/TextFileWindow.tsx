@@ -140,7 +140,7 @@ export function TextFileWindow({ file, onClose }: TextFileWindowProps) {
   );
 
   return (
-    <Dialog open onClose={onClose} title={name} header={header} size="xl" tall flush>
+    <Dialog open onClose={onClose} title={name} header={header} size="xl" tall flush pageEntry={false}>
       <SessionContextProvider value={context}>
         <div className={styles.content}>
           {state.status === "loading" ? (

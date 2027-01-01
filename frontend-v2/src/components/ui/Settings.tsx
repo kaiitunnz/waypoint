@@ -28,6 +28,8 @@ interface SettingsRowProps {
   onNavigate?: () => void;
   // Opens a picker or editor over the current view; the row then ends in a chevron too.
   onPress?: () => void;
+  // The press opens a menu at the row, which its mark says.
+  menu?: boolean;
   // The detail is a machine string, such as a path.
   mono?: boolean;
   disabled?: boolean;
@@ -36,7 +38,7 @@ interface SettingsRowProps {
   buttonRef?: Ref<HTMLButtonElement>;
 }
 
-export function SettingsRow({ label, detail, control, href, onNavigate, onPress, mono, disabled, staged, buttonRef }: SettingsRowProps) {
+export function SettingsRow({ label, detail, control, href, onNavigate, onPress, menu, mono, disabled, staged, buttonRef }: SettingsRowProps) {
   const valued = detail ? styles.valued : undefined;
   const content = (
     <>
@@ -50,7 +52,7 @@ export function SettingsRow({ label, detail, control, href, onNavigate, onPress,
       {control}
       {href || onPress ? (
         <span className={styles.chev} aria-hidden="true">
-          <Icon name="chevron-right" size={16} strokeWidth={2} />
+          <Icon name={menu ? "chevrons-up-down" : "chevron-right"} size={16} strokeWidth={2} />
         </span>
       ) : null}
     </>

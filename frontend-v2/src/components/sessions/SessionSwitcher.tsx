@@ -25,6 +25,7 @@ import { useSessionsData, useShellData } from "@/lib/shell-data";
 
 import { ExitedToggle } from "./ExitedGroup";
 import { RailHeading, RailItem, useRailRows } from "./RailItem";
+import { SessionListFailed } from "./SessionListFailed";
 import { SessionSearchField } from "./SessionSearchField";
 import styles from "./SessionSwitcher.module.css";
 import { EXITED_PAGE_SIZE } from "./useExitedSessions";
@@ -177,11 +178,12 @@ export function SessionSwitcher({ onClose }: { onClose: () => void }) {
           onKeyDown={onKeyDown}
         />
       </div>
+      <SessionListFailed line className={styles.failed} />
       <ul ref={list} id={listId} role="listbox" aria-label="Sessions" className={styles.list}>
         {listed.map((entry, index) => renderEntry(entry, index))}
         {exitedHeading}
         {exited.map((entry, index) => renderEntry(entry, listed.length + index))}
-        {entries.length === 0 && (exitedUnknown || exitedCount === 0) ? (
+        {entries.length === 0 && !feed.loadError && (exitedUnknown || exitedCount === 0) ? (
           <li role="presentation" className={styles.empty}>
             {exitedUnknown ? "Searching…" : "No matching sessions"}
           </li>

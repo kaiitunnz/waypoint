@@ -1830,7 +1830,7 @@ def test_sessions_start_worktree_needs_a_cwd_and_a_branch(
         branch=branch,
     )
     assert result.exit_code == 2
-    assert parameter in result.stderr
+    assert parameter in error_text(result.stderr)
     assert body == {}
 
 

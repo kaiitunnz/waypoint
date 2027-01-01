@@ -364,7 +364,8 @@ function LaunchSurface({
             {resume.more} more threads
           </ActionChip>
         ) : null}
-        <span className={styles.grow} />
+        {/* A block button fills the row; a spacer before it would push it in by the gap. */}
+        {pointer || mode === "resume" ? <span className={styles.grow} /> : null}
         {pointer ? (
           <Button variant="text" onClick={onClose}>
             Cancel

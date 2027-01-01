@@ -899,7 +899,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         _: Annotated[str, Depends(token_dependency())],
     ) -> Any:
         if request.sender_session_id is None:
-            session = await context.runtime.run_shell(session_id, request.command)
+            session = await context.runtime.run_shell(
+                session_id, request.command, request.client_id
+            )
             return {"session": session.model_dump(mode="json")}
         # Refused now, not when a hold ends.
         context.runtime.require_shell_commands(session_id)

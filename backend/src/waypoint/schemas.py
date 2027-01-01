@@ -1733,6 +1733,9 @@ class SessionInputRequest(BaseModel):
     # The sending session, stamped by the CLI from ``WAYPOINT_SESSION_ID``.
     # Marks the input as an agent send, which a focused target holds.
     sender_session_id: str | None = None
+    # The client's own id for this message: recorded on its event, and a repeat
+    # of it is not sent again.
+    client_id: str | None = Field(default=None, max_length=64)
 
 
 class SessionShellRequest(BaseModel):
@@ -1743,6 +1746,8 @@ class SessionShellRequest(BaseModel):
     # command from a session is delivered as its messages are: a focused target
     # holds it.
     sender_session_id: str | None = None
+    # As on ``SessionInputRequest``.
+    client_id: str | None = Field(default=None, max_length=64)
 
 
 class ShellInputRequest(SessionInputRequest):

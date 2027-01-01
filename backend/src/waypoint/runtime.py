@@ -105,6 +105,7 @@ from waypoint.context_watch.capabilities import resolve_compaction
 from waypoint.context_watch.service import ContextWatchService
 from waypoint.credentials import Credentials
 from waypoint.events import (
+    CLIENT_ID_KEY,
     FORK_ORIGIN_METHOD,
     NOT_DELIVERED_KEY,
     USER_SHELL_REFUSED_KEY,
@@ -133,6 +134,7 @@ from waypoint.pictures import run_picture_work
 from waypoint.plugin_availability import PluginAvailability
 from waypoint.presets import PresetManager
 from waypoint.refusals import RefusalError
+from waypoint.request_once import RequestOnce
 from waypoint.restores import RestoreCoordinator
 from waypoint.scheduler import Scheduler
 from waypoint.schemas import (
@@ -713,6 +715,7 @@ class SessionRuntime:
         self.presets = PresetManager(storage)
         self.managers = ManagerRegistry(storage)
         self.scheduler = Scheduler(self)
+        self._sends: RequestOnce[SessionRecord] = RequestOnce()
         self.held = HeldQueue(self)
         self.fork_summaries = ForkSummaries(self)
         # Forks being made, which outlive the requests for them.
@@ -3359,7 +3362,11 @@ class SessionRuntime:
     async def handle_input(
         self, session_id: str, request: SessionInputRequest
     ) -> SessionRecord:
-        return await self.dispatch_input(await self.prepare_input(session_id, request))
+        async def send() -> SessionRecord:
+            prepared = await self.prepare_input(session_id, request)
+            return await self.dispatch_input(prepared)
+
+        return await self._sends.run(session_id, request.client_id, send)
 
     def _shell_transport(self, session: SessionRecord) -> ShellCommands:
         transport = self.transport_for(session)
@@ -3373,13 +3380,19 @@ class SessionRuntime:
     def require_shell_commands(self, session_id: str) -> None:
         self._shell_transport(self.get_session(session_id))
 
-    async def run_shell(self, session_id: str, command: str) -> SessionRecord:
+    async def run_shell(
+        self, session_id: str, command: str, client_id: str | None = None
+    ) -> SessionRecord:
         """Run ``command`` for the human, as the agent's own ``!`` does."""
-        session = self.require_drivable(session_id)
-        transport = self._shell_transport(session)
-        if session.status in {SessionStatus.EXITED, SessionStatus.ERROR}:
-            session = await self._reattach_session(session)
-        return await self._run_shell(session, transport, command, None)
+
+        async def run() -> SessionRecord:
+            session = self.require_drivable(session_id)
+            transport = self._shell_transport(session)
+            if session.status in {SessionStatus.EXITED, SessionStatus.ERROR}:
+                session = await self._reattach_session(session)
+            return await self._run_shell(session, transport, command, None, client_id)
+
+        return await self._sends.run(session_id, client_id, run)
 
     async def _run_shell(
         self,
@@ -3387,11 +3400,14 @@ class SessionRuntime:
         transport: ShellCommands,
         command: str,
         sender_session_id: str | None,
+        client_id: str | None = None,
     ) -> SessionRecord:
         """Record ``command`` as a ``!command`` message, naming the sender where
         there is one, then hand it to the agent. The agent's stream shows the
         command, and moves the status."""
         extra: dict[str, Any] = {USER_SHELL_SENT_KEY: True}
+        if client_id:
+            extra[CLIENT_ID_KEY] = client_id
         if sender_session_id:
             sender = self.storage.get_session(sender_session_id)
             extra[USER_SHELL_SENDER_KEY] = sender_session_id
@@ -3484,6 +3500,9 @@ class SessionRuntime:
             submit=request.submit,
             status=next_status,
             attachments=[item.spec for item in attachments],
+            extra_metadata=(
+                {CLIENT_ID_KEY: request.client_id} if request.client_id else None
+            ),
         )
         # The recorded user event now references these blobs, so exempt them
         # from the orphan sweep; then reap any earlier eager uploads this

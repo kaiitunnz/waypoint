@@ -2,7 +2,7 @@
 
 import { useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from "react";
 
-import { ApiError, createMessageSchedule, isAuthError, postAction, runShell } from "@waypoint/web-core/api";
+import { createMessageSchedule, isAuthError, postAction, runShell } from "@waypoint/web-core/api";
 import type { BackendCatalog } from "@waypoint/web-core/backends";
 import { ConnectCancelled, errorSentence } from "@waypoint/web-core/errors";
 import type { useAttachments } from "@waypoint/web-core/hooks/useAttachments";
@@ -10,6 +10,7 @@ import type { OptimisticSends } from "@waypoint/web-core/hooks/useOptimisticSend
 import { reconcileUnsent } from "@waypoint/web-core/hooks/useUnsentMessages";
 import { serverNow } from "@waypoint/web-core/serverClock";
 import { composerAvailability, draftAfterFailedSend } from "@waypoint/web-core/session/send";
+import { isTrackedSend, keepsFailedSend, sendUnanswered } from "@waypoint/web-core/session/sendFailure";
 import type { SendMode } from "@waypoint/web-core/session/sendModes";
 import { shellDraftOf } from "@waypoint/web-core/session/shellMode";
 import { lastEventId, newMessageId, unsentStore, type UnsentMessage } from "@waypoint/web-core/session/unsentStore";
@@ -46,11 +47,6 @@ export interface UnsentRunner {
   edit: (message: UnsentMessage) => void;
   // Whether the box takes the message's kind now, so its text can go back into it.
   canEdit: (message: UnsentMessage) => boolean;
-}
-
-// A `/` command may be taken over by the agent's plugin, which records no message to know it by.
-function isTracked(payload: Payload): boolean {
-  return payload.mode === "now" && (Boolean(payload.shell) || (!payload.command && !payload.text.startsWith("/")));
 }
 
 interface Options {
@@ -182,12 +178,12 @@ export function useComposerSend({
       handleAuthFailure();
       return false;
     }
-    // No answer at all, so the message may or may not have arrived.
-    const lost = !(error instanceof ApiError || error instanceof FollowUpError || error instanceof ConnectCancelled);
+    const lost = sendUnanswered(error);
+    const tracked = message !== null;
     if (!mounted.current) {
       if (message) unsentStore.keep(host, sessionId, message.id);
       reportAway(error);
-      return message !== null;
+      return keepsFailedSend(error, { tracked, away: true, mixed: false });
     }
     const { draft: current, shell: shelled } = latest.current;
     // A command and a message never share the box.
@@ -199,7 +195,7 @@ export function useComposerSend({
       : payload.shell
         ? "The command may not have run."
         : "The message may not have arrived.";
-    if (message && (lost || (mixed && !(error instanceof ConnectCancelled)))) {
+    if (message && keepsFailedSend(error, { tracked, away: false, mixed })) {
       unsentStore.keep(host, sessionId, message.id);
       attachments.release(payload.attachmentIds);
       if (!lost) notices.failed(error, { title, after: doubt });
@@ -241,7 +237,7 @@ export function useComposerSend({
     );
     // Kept over a Retry, so the server takes the request once.
     const id = retried ?? newMessageId();
-    const message: UnsentMessage | null = isTracked(payload)
+    const message: UnsentMessage | null = isTrackedSend({ immediate: payload.mode === "now", shell: Boolean(payload.shell), command: Boolean(payload.command), text: payload.text })
       ? {
           id,
           text: payload.text,

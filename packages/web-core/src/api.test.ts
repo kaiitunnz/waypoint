@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { ApiError, deleteThread, fetchAttachmentPreview, forkSession, getForkOptions, isRestartRequired, setSessionModel } from "./api";
+import { ApiError, deleteThread, fetchAttachmentPreview, forkSession, getForkOptions, isRestartRequired, runShell, sendInput, setSessionModel } from "./api";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -11,6 +11,17 @@ const respond = (status: number, body: unknown) => {
   vi.stubGlobal("fetch", fetch);
   return fetch;
 };
+
+describe("sendInput and runShell", () => {
+  it("name the send, so a repeat of it is not sent again", async () => {
+    let fetch = respond(200, {});
+    await sendInput("h", "t", "s1", "hi", undefined, undefined, "m-1");
+    expect(JSON.parse(fetch.mock.calls[0][1].body as string)).toEqual({ text: "hi", submit: true, client_id: "m-1" });
+    fetch = respond(200, {});
+    await runShell("h", "t", "s1", "date", "m-2");
+    expect(JSON.parse(fetch.mock.calls[0][1].body as string)).toEqual({ command: "date", client_id: "m-2" });
+  });
+});
 
 describe("forkSession", () => {
   it("sends where the fork starts and ends, and nothing for a fork of everything", async () => {

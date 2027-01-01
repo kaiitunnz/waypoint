@@ -26,6 +26,7 @@ from waypoint.backends.claude_tty.byte_source import LocalTranscriptByteSource
 from waypoint.backends.claude_tty.plugin import ClaudeTtyPlugin, _TailerRun
 from waypoint.backends.claude_tty.tailer import TranscriptTailer
 from waypoint.questions import QuestionLiveness
+from waypoint.refusals import RefusalError
 from waypoint.schemas import (
     EventKind,
     EventRecord,
@@ -505,6 +506,8 @@ async def test_an_answer_is_refused_while_the_terminal_is_on_the_text_row(
         'the terminal is on "Type something else"; '
         "choose another row there, or cancel the question"
     )
+    assert isinstance(refused.value, RefusalError)
+    assert refused.value.code == "request-in-terminal"
     claude.tmux.send_input.assert_not_called()
     await claude.poll()
     assert claude.open == [tool_use_id]

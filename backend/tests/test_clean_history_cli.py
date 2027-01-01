@@ -103,29 +103,21 @@ def test_a_dry_run_migrates_nothing(tmp_path: Path) -> None:
     assert _has_index(tmp_path, "idx_events_tool_name")
 
 
-def test_apply_cleans_and_a_second_run_finds_nothing(tmp_path: Path) -> None:
+def test_a_cleaned_history_has_nothing_left_to_offer(tmp_path: Path) -> None:
     _history(tmp_path)
 
     first = _run(tmp_path, "--yes")
     second = _run(tmp_path, "--yes")
+    dry = _run(tmp_path)
 
     assert first.exit_code == 0, first.output
     assert "Superseded turn diff notes: 4 removed and 4 rewritten" in first.output
     assert "Superseded" not in second.output
-
-
-def test_a_dry_run_with_nothing_to_take_out_offers_no_next_step(
-    tmp_path: Path,
-) -> None:
-    _history(tmp_path)
-    _run(tmp_path, "--yes")
-
-    result = _run(tmp_path)
-
-    assert "Events that keep their pictures: " in result.output
-    assert "Dry run: nothing was changed." in result.output
-    assert "--yes" not in result.output
-    assert "vacuum" not in result.output
+    # A run that confirms ends with the vacuum step, whatever it found.
+    assert "`waypoint maintenance vacuum`" in second.output
+    assert "Events that keep their pictures: " in dry.output
+    assert "Dry run: nothing was changed." in dry.output
+    assert "--yes" not in dry.output and "vacuum" not in dry.output
 
 
 def test_only_sessions_with_pictures_to_take_out_are_counted(tmp_path: Path) -> None:

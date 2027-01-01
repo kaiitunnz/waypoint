@@ -204,8 +204,7 @@ def _streamed_items(
 
 @dataclass
 class TurnProgress:
-    """The turns a walk over a session's events has seen end or start, which says
-    what a turn can no longer add to."""
+    """The turns a walk over a session's events has seen end or start."""
 
     ended: set[str] = field(default_factory=set)
     # The sequence of the last event that started a turn.

@@ -71,7 +71,11 @@ from waypoint.schemas import (
 from waypoint.settings import Settings, load_settings
 from waypoint.storage import MergeStats, Storage
 from waypoint.telemetry.ingest import TelemetryIngester
-from waypoint.tool_pictures import KEEPS_TOOL_PICTURES_HEALTH_KEY, ToolPictures
+from waypoint.tool_pictures import (
+    KEEPS_TOOL_PICTURES_HEALTH_KEY,
+    PictureSkip,
+    ToolPictures,
+)
 from waypoint.transports.base import RESTART_REQUIRED_DETAIL
 
 # Statuses that, by default, end a `sessions wait`: the session is idle,
@@ -6987,7 +6991,7 @@ def _cleanup_summary(report: CleanupReport, *, applied: bool) -> Iterator[str]:
     notes, pictures = report.total.notes, report.total.pictures
     done = "gives" if applied else "would give"
     if notes:
-        name = " and ".join(sorted(report.note_names)) or "notes"
+        name = " and ".join(sorted(report.note_names))
         yield (
             f"Superseded {name}: {notes.removed:,} "
             f"{'removed' if applied else 'to remove'} and {notes.slimmed:,} "
@@ -7013,9 +7017,18 @@ def _cleanup_summary(report: CleanupReport, *, applied: bool) -> Iterator[str]:
     left = [
         f"{count:,} {why}"
         for count, why in (
-            (pictures.too_large, "with a picture too large to keep"),
-            (pictures.unreadable, "with a picture that is not base64"),
-            (pictures.unwritable, "whose picture could not be written"),
+            (
+                pictures.skipped[PictureSkip.TOO_LARGE],
+                "with a picture too large to keep",
+            ),
+            (
+                pictures.skipped[PictureSkip.UNREADABLE],
+                "with a picture that is not base64",
+            ),
+            (
+                pictures.skipped[PictureSkip.UNWRITABLE],
+                "whose picture could not be written",
+            ),
             (pictures.unkept_calls, "calls with a picture no result keeps"),
             (pictures.running, "of a turn that may still run"),
         )
@@ -7086,9 +7099,9 @@ def maintenance_clean_history(
 
     Removes the turn diff notes that a later note of the same turn replaced, and
     moves the pictures tool results hold in the database into attachment files.
-    Without --yes it only says what it would free. It runs beside the server, which
-    must be on this version, and running it again finishes a stopped run. The
-    database file shrinks after `maintenance vacuum`, with the server stopped.
+    It runs beside the server, which must be on this version, and running it again
+    finishes a stopped run. The database file shrinks after `maintenance vacuum`,
+    with the server stopped.
     """
     settings = _settings_from_ctx(ctx)
     if not settings.database_path.is_file():
@@ -7220,7 +7233,7 @@ class _Backend(NamedTuple):
     listening: bool
     # Whether it says it merges streamed items.
     merges_items: bool
-    # Whether it says it serves the pictures a cleaned row no longer holds.
+    # Whether it says it serves the pictures ``clean-history`` moves to files.
     keeps_tool_pictures: bool
 
 

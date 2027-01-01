@@ -1392,7 +1392,6 @@ class CodexAppServerAdapter:
         status: SessionStatus | None = rendered.status
         diff_preview = diff_preview_for_notification(method, payload)
         if method == TURN_DIFF_METHOD:
-            # The preview carries the diff; the payload would be a second copy.
             payload = without_diff(payload)
         metadata: dict[str, Any] = {
             "method": method,

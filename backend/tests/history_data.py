@@ -1,7 +1,6 @@
 """Made-up history in the shapes ``maintenance clean-history`` meets: old Codex
 turn diff notes, and each agent's tool results with their pictures inline."""
 
-import json
 from typing import Any
 
 from item_stream_harness import append_event, codex_metadata, seed_session
@@ -29,20 +28,15 @@ def diff_of(path: str, lines: int = 1) -> str:
     )
 
 
-def diff_note(
-    storage: Storage, session: str, turn: str, diff: str, *, old: bool = True
-) -> None:
-    """A turn diff note. An ``old`` one has a running status and the diff in its
-    payload beside the preview; any other has the preview alone."""
+def diff_note(storage: Storage, session: str, turn: str, diff: str) -> None:
+    """A turn diff note as old history holds it: a running status, and the diff
+    in its payload beside the preview."""
     preview = build_preview("aggregate", files_from_unified_diff(diff, "Turn changes"))
-    payload: dict[str, Any] = {"threadId": "thread", "turnId": turn}
-    if old:
-        payload["diff"] = diff
     metadata: dict[str, Any] = {
         "method": "turn/diff/updated",
-        "payload": payload,
+        "payload": {"threadId": "thread", "turnId": turn, "diff": diff},
         **preview_to_metadata(preview),
-        **({"status": "running"} if old else {}),
+        "status": "running",
     }
     append_event(
         storage, session, EventKind.SYSTEM_NOTE, "Turn changes: +1 -0", metadata
@@ -89,21 +83,14 @@ def claude_result(
     )
 
 
-def codex_item(
-    storage: Storage,
-    session: str,
-    item: dict[str, Any],
-    *,
-    method: str = "item/completed",
-    kind: EventKind = EventKind.TOOL_RESULT,
-) -> None:
+def codex_item(storage: Storage, session: str, item: dict[str, Any]) -> None:
     append_event(
         storage,
         session,
-        kind,
+        EventKind.TOOL_RESULT,
         f"{item['type']} done",
         {
-            **codex_metadata(method, item["id"]),
+            **codex_metadata("item/completed", item["id"]),
             "payload": {"turnId": "turn-1", "item": item},
             "status": "running",
         },
@@ -174,8 +161,8 @@ def opencode_result(
 
 
 def old_history(storage: Storage, *, big: str) -> None:
-    """One session of each kind a clean-up meets. ``big`` is base64 past the
-    upload limit."""
+    """One session of each kind a clean-up meets. ``big`` is the picture of the
+    ``too-big`` result."""
     seed_session(storage, "codex-done", SessionStatus.EXITED)
     message(storage, "codex-done", "change the parser")
     turn_note(storage, "codex-done", "turn-1", "turn/started")
@@ -239,13 +226,6 @@ def old_history(storage: Storage, *, big: str) -> None:
         "UPDATE sessions SET backend = 'nobody' WHERE id = 'stranger'"
     )
     storage.connection.commit()
-    append_event(
-        storage,
-        "stranger",
-        EventKind.TOOL_RESULT,
-        "x",
-        {"payload": {"content": [json.loads('{"type": "image"}')]}},
-    )
     # Appending an event with a status moves its session there.
     for session_id, status in (
         ("codex-done", SessionStatus.EXITED),

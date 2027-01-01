@@ -233,30 +233,6 @@ def _decode_picture(encoded: str) -> bytes:
     return base64.b64decode("".join(encoded.split()), validate=True)
 
 
-def _picture_spec(
-    attachment_id: str, data: bytes, mime: str, filename: str | None
-) -> tuple[AttachmentSpec, str]:
-    """A tool picture's spec and the name its file is stored under."""
-    if (info := read_picture_info(data)) is not None:
-        mime, extension = info.mime, info.extension
-    else:
-        mime = mime.partition(";")[0].strip().lower()
-        if mime not in _DECLARED_IMAGE_TYPES:
-            mime = _DEFAULT_MIME
-        extension = _DECLARED_IMAGE_TYPES.get(mime, "bin")
-    spec = AttachmentSpec(
-        id=attachment_id,
-        filename=_safe_filename(filename or "", fallback=f"image.{extension}"),
-        mime=mime,
-        size=len(data),
-        kind=_kind_for(mime),
-        origin=AttachmentOrigin.TOOL_RESULT,
-        width=info.width if info else None,
-        height=info.height if info else None,
-    )
-    return spec, f"{attachment_id}.{extension}"
-
-
 def _stored_name(sidecar: Any) -> str | None:
     """The file a parsed sidecar names, if it stays inside the session folder. An
     upload named like a sidecar can claim anything."""
@@ -435,9 +411,11 @@ class AttachmentStore:
         encoded: str,
         mime: str,
         filename: str | None = None,
+        dry_run: bool = False,
     ) -> AttachmentSpec:
         """Store a picture a tool returned or opened, given as base64. A picture
-        stored already is neither decoded nor written again.
+        stored already is neither decoded nor written again. A dry run gives the
+        spec and writes nothing.
 
         Raises ``ValueError`` for text that is not base64.
         """
@@ -446,13 +424,32 @@ class AttachmentStore:
             spec, _ = resolved
             return spec
         data = _decode_picture(encoded)
-        spec, name = _picture_spec(attachment_id, data, mime, filename)
+        if (info := read_picture_info(data)) is not None:
+            mime, extension = info.mime, info.extension
+        else:
+            mime = mime.partition(";")[0].strip().lower()
+            if mime not in _DECLARED_IMAGE_TYPES:
+                mime = _DEFAULT_MIME
+            extension = _DECLARED_IMAGE_TYPES.get(mime, "bin")
+        spec = AttachmentSpec(
+            id=attachment_id,
+            filename=_safe_filename(filename or "", fallback=f"image.{extension}"),
+            mime=mime,
+            size=len(data),
+            kind=_kind_for(mime),
+            origin=AttachmentOrigin.TOOL_RESULT,
+            width=info.width if info else None,
+            height=info.height if info else None,
+        )
+        if dry_run:
+            return spec
         pictures_dir = self._session_dir(session_id) / _PICTURES_DIR
         pictures_dir.mkdir(parents=True, exist_ok=True)
-        _write_atomic(pictures_dir / name, data)
+        stored_name = f"{attachment_id}.{extension}"
+        _write_atomic(pictures_dir / stored_name, data)
         sidecar = {
             **spec.model_dump(mode="json"),
-            "stored_name": f"{_PICTURES_DIR}/{name}",
+            "stored_name": f"{_PICTURES_DIR}/{stored_name}",
         }
         _write_atomic(
             pictures_dir / f"{attachment_id}.json",
@@ -460,25 +457,9 @@ class AttachmentStore:
         )
         return spec
 
-    def preview_picture(
-        self,
-        session_id: str,
-        *,
-        encoded: str,
-        mime: str,
-        filename: str | None = None,
-    ) -> tuple[AttachmentSpec, bool]:
-        """The spec ``save_picture`` would return, and whether the picture is
-        stored already. Writes nothing. Raises ``ValueError`` as it does."""
-        attachment_id = picture_id(encoded)
-        if resolved := self.resolve(session_id, attachment_id):
-            return resolved[0], True
-        data = _decode_picture(encoded)
-        return _picture_spec(attachment_id, data, mime, filename)[0], False
-
     def secure_picture(self, session_id: str, encoded: str) -> None:
-        """Make sure a saved picture holds these bytes and has reached the disk,
-        for a caller about to drop its other copy. Raises ``OSError`` otherwise."""
+        """Make sure a saved picture holds these bytes and has reached the disk.
+        Raises ``OSError`` otherwise."""
         session_dir = self._session_dir(session_id)
         located = _locate(session_dir, picture_id(encoded))
         if located is None:

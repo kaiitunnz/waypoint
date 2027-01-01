@@ -864,9 +864,7 @@ def turn_diff_turn(metadata: Mapping[str, Any]) -> str | None:
     """The turn whose diff a stored event notes, or ``None``."""
     if metadata.get("method") != TURN_DIFF_METHOD:
         return None
-    payload = metadata.get("payload")
-    turn = payload.get("turnId") if isinstance(payload, dict) else None
-    return turn if isinstance(turn, str) and turn else None
+    return stream_mark(metadata).turn
 
 
 def slim_turn_diff_note(metadata: Mapping[str, Any]) -> SlimmedNote | None:

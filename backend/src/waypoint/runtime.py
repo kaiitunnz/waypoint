@@ -1856,9 +1856,8 @@ class SessionRuntime:
         session_id: str | None = None,
     ) -> SessionRecord:
         """Launch a session. ``launch_timeout`` bounds the launch of one without
-        a terminal pane, whose half-started record is then marked ``error``. A
-        caller that must reach the record of a launch that failed chooses its
-        ``session_id``."""
+        a terminal pane, whose half-started record is then marked ``error``. Pass
+        ``session_id`` to reach the record of a launch that fails."""
         if request.source_mode != SessionSource.MANAGED:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -2381,20 +2380,10 @@ class SessionRuntime:
                 pinned_at=datetime.now(UTC),
             )
         except BaseException:
-            await self._discard_failed_launch(session_id)
-            raise
-
-    async def _discard_failed_launch(self, session_id: str) -> None:
-        """Stop the agent of a launch that failed and delete what it had stored,
-        so that the failure leaves only its error."""
-        if self.storage.get_session(session_id) is None:
-            return
-        try:
             await self.restores.tear_down_within_timeout(
-                session_id, partial(self.delete, session_id, force=True)
+                session_id, partial(self._discard_launch, session_id)
             )
-        except Exception:
-            log.exception("failed to discard the launch of %s", session_id)
+            raise
 
     def _assistant_workspace_dir(self) -> Path:
         return self.settings.data_dir / "assistant"
@@ -3114,7 +3103,7 @@ class SessionRuntime:
                 new_session, usage_selection
             )
         except BaseException:
-            await self._discard_fork(new_session_id)
+            await self._discard_launch(new_session_id)
             raise
         finally:
             self._fork_titles.discard(new_title)
@@ -3151,7 +3140,7 @@ class SessionRuntime:
                 metadata=mark_important({"method": FORK_ORIGIN_METHOD}),
             )
         except BaseException:
-            await self._discard_fork(created.id)
+            await self._discard_launch(created.id)
             raise
         return self._launched_read(self.get_session(created.id))
 
@@ -3222,15 +3211,15 @@ class SessionRuntime:
             self.storage.update_session(session_id, status=SessionStatus.IDLE)
             self._publish_session_state(session_id)
 
-    async def _discard_fork(self, session_id: str) -> None:
-        """Remove what a fork that failed left behind."""
+    async def _discard_launch(self, session_id: str) -> None:
+        """Remove what a launch that failed left behind."""
         self._close_structured_log(session_id)
         if self.storage.get_session(session_id) is not None:
             try:
                 await self.delete(session_id, force=True)
             except Exception:
                 log.warning(
-                    "cannot delete the failed fork %s", session_id, exc_info=True
+                    "cannot delete the failed launch %s", session_id, exc_info=True
                 )
         await asyncio.to_thread(
             shutil.rmtree, self.settings.sessions_dir / session_id, ignore_errors=True

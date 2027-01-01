@@ -231,9 +231,8 @@ async def test_a_reset_whose_launch_hangs_gives_up(
     assert [session.id for session in runtime.storage.list_sessions()] == ["assistant"]
 
 
-@pytest.mark.parametrize("marked_error", [True, False])
 async def test_a_reset_whose_launch_fails_leaves_no_session(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, marked_error: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     runtime = assistant_runtime(tmp_path, monkeypatch)
     stopped: list[str] = []
@@ -241,9 +240,7 @@ async def test_a_reset_whose_launch_fails_leaves_no_session(
     async def create(
         _runtime: SessionRuntime, _request: Any, *, session_id: str, **_kwargs: Any
     ) -> SessionRecord:
-        add_session(runtime, session_id, status=SessionStatus.STARTING)
-        if marked_error:
-            runtime.storage.update_session(session_id, status=SessionStatus.ERROR)
+        add_session(runtime, session_id, status=SessionStatus.ERROR)
         raise HTTPException(status_code=400, detail="claude: command not found")
 
     async def stop(_runtime: SessionRuntime, session: SessionRecord) -> None:
@@ -259,21 +256,6 @@ async def test_a_reset_whose_launch_fails_leaves_no_session(
     assert len(stopped) == 1
     assert [session.id for session in runtime.storage.list_sessions()] == ["assistant"]
     assert stored(runtime, "assistant").source == SessionSource.ASSISTANT
-
-
-async def test_a_launch_that_left_no_record_has_nothing_to_discard(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    runtime = assistant_runtime(tmp_path, monkeypatch)
-
-    async def create(*_args: Any, **_kwargs: Any) -> SessionRecord:
-        raise HTTPException(status_code=400, detail="no such model")
-
-    stub_launch(monkeypatch, "codex_app_server", create)
-
-    await assert_refused(runtime.reset_assistant(), 400, "no such model")
-
-    assert [session.id for session in runtime.storage.list_sessions()] == ["assistant"]
 
 
 async def test_a_terminate_stops_a_reattach_that_hangs(

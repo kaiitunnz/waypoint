@@ -457,8 +457,8 @@ class SessionWriteListener(Protocol):
 
 class Storage:
     def __init__(self, database_path: Path, *, read_only: bool = False) -> None:
-        """``read_only`` opens an existing database as it is, writing nothing:
-        no table is created and no migration runs."""
+        """``read_only`` opens an existing database without writing to it or
+        migrating it."""
         self.database_path = database_path
         self._lock = threading.RLock()
         self._session_column_cache: frozenset[str] | None = None
@@ -3013,25 +3013,23 @@ class Storage:
         changes: Sequence[RowChange],
         *,
         seconds: float,
-    ) -> tuple[list[RowChange], list[RowChange]]:
+    ) -> list[bool]:
         """Rewrite or delete events of one session in one transaction, leaving a
         row that no longer holds what its change replaces. No change starts once
-        the write lock has been held for ``seconds``. Returns the changes that
-        took effect and those not reached.
+        the write lock has been held for ``seconds``. Returns, for each change
+        reached, whether it took effect.
 
         A delete raises ``sequence_floor``, so its sequence is not used again.
         """
         if self.connection.in_transaction:
             self.connection.commit()
-        applied: list[RowChange] = []
-        left: list[RowChange] = []
+        took: list[bool] = []
         with self.connection:
             self.connection.execute("BEGIN IMMEDIATE")
             started = monotonic()
             floor = 0
             for index, change in enumerate(changes):
                 if index and monotonic() - started > seconds:
-                    left = list(changes[index:])
                     break
                 if change.after is None:
                     cursor = self.connection.execute(
@@ -3048,11 +3046,10 @@ class Storage:
                         "AND session_id = ? AND text = ? AND metadata = ?",
                         (*change.after, change.id, session_id, *change.before),
                     )
-                if cursor.rowcount:
-                    applied.append(change)
+                took.append(cursor.rowcount > 0)
             if floor:
                 self._raise_sequence_floor(session_id, floor)
-        return applied, left
+        return took
 
     @_synchronized
     def used_bytes(self) -> int:

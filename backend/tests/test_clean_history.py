@@ -35,7 +35,7 @@ from waypoint.schemas import EventKind, SessionStatus
 from waypoint.served_events import ServedEvents
 from waypoint.settings import Settings
 from waypoint.storage import RowChange, Storage, stored_size
-from waypoint.tool_pictures import ToolPictures
+from waypoint.tool_pictures import PictureSkip, ToolPictures
 
 LIMIT = 1_000_000
 BIG = b64(b"0" * 2_000_000)
@@ -175,8 +175,8 @@ def test_nothing_a_client_gets_changes_but_the_removed_notes(tmp_path: Path) -> 
     notes, pictures = report.total.notes, report.total.pictures
     assert (notes.removed, notes.slimmed, notes.kept_whole) == (4, 4, 1)
     assert (pictures.events, pictures.files, pictures.saved_before) == (8, 5, 0)
-    assert (pictures.too_large, pictures.unreadable) == (1, 1)
-    assert (pictures.unkept_calls, pictures.unwritable, pictures.running) == (1, 0, 0)
+    assert pictures.skipped == {PictureSkip.TOO_LARGE: 1, PictureSkip.UNREADABLE: 1}
+    assert (pictures.unkept_calls, pictures.running) == (1, 0)
     assert report.total.changed == 0
 
 
@@ -251,11 +251,11 @@ def test_a_removed_sequence_is_not_used_again(tmp_path: Path) -> None:
     last = storage.list_events("ended")[-1]
     assert last.id is not None
 
-    applied, left = storage.apply_row_changes(
+    took = storage.apply_row_changes(
         "ended", [RowChange(last.id, last.sequence, None, None)], seconds=1
     )
 
-    assert (len(applied), left) == (1, [])
+    assert took == [True]
     assert storage.next_sequence("ended") == highest
 
 
@@ -314,7 +314,7 @@ def test_a_picture_that_cannot_be_written_stays_in_its_row(
 
     assert _rows(storage) == rows
     assert report.total.pictures.events == 0
-    assert report.total.pictures.unwritable > 0
+    assert report.total.pictures.skipped[PictureSkip.UNWRITABLE] > 0
 
 
 def test_a_picture_reaches_the_disk_before_its_row_changes(
@@ -479,6 +479,8 @@ def test_a_session_deleted_while_cleaned_keeps_no_files(
         storage.delete_session_record(session_id)
 
     monkeypatch.setattr(AttachmentStore, "secure_picture", delete_meanwhile)
+    # Rows are still to be read when the delete lands.
+    monkeypatch.setattr(history_cleanup, "_BATCH_ROWS", 1)
     _clean(storage, data, session_ids={"claude"})
 
     assert not (data / "attachments" / "claude").exists()

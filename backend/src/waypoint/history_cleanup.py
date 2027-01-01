@@ -10,7 +10,7 @@ turns, which takes the form the agent stores.
 import json
 import logging
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Callable, Collection
 from dataclasses import dataclass, field, fields
 from typing import Any, Literal, NamedTuple, Self
@@ -41,11 +41,13 @@ from waypoint.tool_pictures import (
 
 log = logging.getLogger(__name__)
 
-# What one transaction handles. A single larger row is a batch of its own.
+# Stored bytes one transaction handles. A single larger row is a batch of its own.
 _BATCH_BYTES = 8 * 2**20
+# Rows one transaction handles.
 _BATCH_ROWS = 500
-# What a read holds in memory at once, beyond its last row.
+# Bytes one read holds in memory, beyond its last row.
 _PAGE_BYTES = 16 * 2**20
+# Rows one read holds.
 _PAGE_ROWS = 2000
 
 # A session with any other status may be in a turn, and an event with one of these
@@ -85,15 +87,12 @@ class PictureCounts(_Counts):
     events: int = 0
     # Stored bytes freed.
     freed: int = 0
-    # Picture files written, and their bytes.
     files: int = 0
     file_bytes: int = 0
     # Pictures whose file was there already.
     saved_before: int = 0
-    # Events left as they are, by why.
-    too_large: int = 0
-    unreadable: int = 0
-    unwritable: int = 0
+    # Events left as they are because a picture of theirs is not kept.
+    skipped: Counter[PictureSkip] = field(default_factory=Counter)
     # Calls holding a picture that no result of the session keeps.
     unkept_calls: int = 0
     # Events of a turn that may still run.
@@ -102,13 +101,7 @@ class PictureCounts(_Counts):
     @property
     def left(self) -> int:
         """Events left as they are."""
-        return (
-            self.too_large
-            + self.unreadable
-            + self.unwritable
-            + self.unkept_calls
-            + self.running
-        )
+        return self.skipped.total() + self.unkept_calls + self.running
 
 
 @dataclass
@@ -125,7 +118,6 @@ class SessionCleanup:
 @dataclass
 class CleanupReport:
     total: SessionCleanup = field(default_factory=SessionCleanup)
-    # Sessions with notes, and with pictures, to take out.
     note_sessions: int = 0
     picture_sessions: int = 0
     # What the agents call their superseded notes.
@@ -166,7 +158,6 @@ class _SessionCleaner:
         session: SessionRecord,
         *,
         notes: SupersededTurnNotes | None,
-        reads_pictures: bool,
         apply: bool,
         seconds: float,
         pause_seconds: float,
@@ -177,7 +168,6 @@ class _SessionCleaner:
         self._session = session
         self._id = session.id
         self._notes = notes
-        self._reads_pictures = reads_pictures
         self._apply = apply
         self._seconds = seconds
         self._pause = pause_seconds
@@ -191,18 +181,14 @@ class _SessionCleaner:
         self._progress = TurnProgress()
         # Rows after this sequence may be in a turn that still runs.
         self._open_after: int | None = None
-        # Set once the session is deleted, which ends its cleaning.
-        self._gone = False
 
     def run(self) -> None:
-        if self._reads_pictures and self._session.status not in _TURN_ENDS:
+        if self._session.status not in _TURN_ENDS:
             end = self._storage.last_turn_end_sequence(self._id, _TURN_ENDS)
             self._open_after = end or 0
         after: tuple[int, int] | None = None
-        while not self._gone and (
-            rows := self._storage.event_rows_page(
-                self._id, after, max_rows=_PAGE_ROWS, max_bytes=_PAGE_BYTES
-            )
+        while rows := self._storage.event_rows_page(
+            self._id, after, max_rows=_PAGE_ROWS, max_bytes=_PAGE_BYTES
         ):
             for row in rows:
                 self._read(row)
@@ -210,17 +196,17 @@ class _SessionCleaner:
         self._clean_notes()
         self._clean_calls()
         self._flush()
+        # A delete that ran meanwhile must not leave what was written here.
+        if self._apply and self._storage.get_session(self._id) is None:
+            self._attachments.discard(self._id)
 
     def _read(self, row: StoredRow) -> None:
-        # A row without a payload holds no picture, and only the agent's own
-        # turns need every row's marks.
+        # A picture is always under a payload; turn notes need every row's marks.
         if self._notes is None and '"payload"' not in row.metadata:
             return
         metadata: dict[str, Any] = json.loads(row.metadata)
         if self._notes is not None:
             self._read_note(self._notes, row, metadata)
-        if not self._reads_pictures:
-            return
         split = self._pictures.split(self._id, row.text, metadata)
         if split is None:
             return
@@ -266,24 +252,15 @@ class _SessionCleaner:
 
     def _clean_result(self, row: StoredRow, split: PictureSplit) -> None:
         kept = [self._keep(picture) for picture in split.pictures]
-        counts = self.counts.pictures
-        for skip in kept:
-            match skip:
-                case PictureSkip.TOO_LARGE:
-                    counts.too_large += 1
-                case PictureSkip.UNREADABLE:
-                    counts.unreadable += 1
-                case PictureSkip.UNWRITABLE:
-                    counts.unwritable += 1
-                case _:
-                    continue
+        if skip := next((one for one in kept if isinstance(one, PictureSkip)), None):
+            self.counts.pictures.skipped[skip] += 1
             return
-        specs = [spec for spec in kept if isinstance(spec, AttachmentSpec)]
+        specs = [one for one in kept if isinstance(one, AttachmentSpec)]
         self._strip(row, split, specs)
 
     def _clean_calls(self) -> None:
-        """Take the pictures out of calls whose every picture a result keeps: what
-        a client is served of a call saves nothing."""
+        """Take the pictures out of calls whose every picture a result keeps, as
+        serving a call saves none."""
         for event_id in self._calls:
             row = self._storage.event_row(self._id, event_id)
             if row is None:
@@ -299,16 +276,14 @@ class _SessionCleaner:
     def _strip(
         self, row: StoredRow, split: PictureSplit, specs: list[AttachmentSpec]
     ) -> None:
-        metadata = served_metadata(split, specs)
-        change = _rewrite(row, split.text, metadata)
-        if change.after != change.before:
-            size = stored_size(row.text, row.metadata)
-            self._pend(_Pending(change, size, pictures=split.pictures))
+        change = _rewrite(row, split.text, served_metadata(split, specs))
+        size = stored_size(row.text, row.metadata)
+        self._pend(_Pending(change, size, pictures=split.pictures))
 
     def _keep(self, picture: InlinePicture) -> AttachmentSpec | PictureSkip:
         """Save a picture, or on a dry run see what saving it would do."""
-        keep = self._pictures.keep if self._apply else self._pictures.preview
-        if isinstance(found := keep(self._id, picture), PictureSkip):
+        found = self._pictures.keep(self._id, picture, dry_run=not self._apply)
+        if isinstance(found, PictureSkip):
             return found
         spec, saved = found
         if (digest := picture_id(picture.encoded)) not in self._kept:
@@ -336,7 +311,7 @@ class _SessionCleaner:
 
     def _flush(self) -> None:
         batch, self._batch, self._held = self._batch, [], 0
-        if not batch or self._gone:
+        if not batch:
             return
         if not self._apply:
             for pending in batch:
@@ -344,34 +319,28 @@ class _SessionCleaner:
             return
         batch = [pending for pending in batch if self._secure(pending)]
         while batch:
-            applied, left = self._storage.apply_row_changes(
+            took = self._storage.apply_row_changes(
                 self._id,
                 [pending.change for pending in batch],
                 seconds=self._seconds,
             )
-            done = batch[: len(batch) - len(left)]
-            took = {change.id for change in applied}
-            for pending in done:
-                if pending.change.id in took:
+            for pending, applied in zip(batch, took, strict=False):
+                if applied:
                     self._count(pending)
                 else:
                     self.counts.changed += 1
-            batch = batch[len(done) :]
+            batch = batch[len(took) :]
             # Lets the server's writes in between batches.
             time.sleep(self._pause)
-        # A delete that ran meanwhile must not leave what was just written.
-        if self._storage.get_session(self._id) is None:
-            self._attachments.discard(self._id)
-            self._gone = True
 
     def _secure(self, pending: _Pending) -> bool:
         """Put the pictures a change drops safely on disk, before it does."""
         try:
             for picture in pending.pictures:
                 self._attachments.secure_picture(self._id, picture.encoded)
-        except (OSError, ValueError) as error:
+        except OSError as error:
             log.warning("cannot keep a picture of %s: %s", self._id, error)
-            self.counts.pictures.unwritable += 1
+            self.counts.pictures.skipped[PictureSkip.UNWRITABLE] += 1
             return False
         return True
 
@@ -422,8 +391,7 @@ def clean_history(
         except KeyError:
             continue
         notes = plugin if isinstance(plugin, SupersededTurnNotes) else None
-        reads_pictures = isinstance(plugin, ResultPictures)
-        if notes is None and not reads_pictures:
+        if notes is None and not isinstance(plugin, ResultPictures):
             continue
         cleaner = _SessionCleaner(
             storage,
@@ -431,7 +399,6 @@ def clean_history(
             attachments,
             session,
             notes=notes,
-            reads_pictures=reads_pictures,
             apply=apply,
             seconds=seconds,
             pause_seconds=pause_seconds,

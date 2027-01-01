@@ -7,7 +7,7 @@ Each agent says where its results carry them (``ResultPictures``).
 import base64
 import logging
 from collections.abc import Iterable, Sequence
-from enum import StrEnum
+from enum import Enum, auto
 from pathlib import Path
 from typing import Any
 
@@ -32,12 +32,12 @@ log = logging.getLogger(__name__)
 KEEPS_TOOL_PICTURES_HEALTH_KEY = "keeps_tool_pictures"
 
 
-class PictureSkip(StrEnum):
+class PictureSkip(Enum):
     """Why a picture is not kept."""
 
-    TOO_LARGE = "too large"
-    UNREADABLE = "not base64"
-    UNWRITABLE = "not writable"
+    TOO_LARGE = auto()
+    UNREADABLE = auto()
+    UNWRITABLE = auto()
 
 
 def keeps_pictures(kind: EventKind) -> bool:
@@ -135,58 +135,36 @@ class ToolPictures:
         ]
 
     def keep(
-        self, session_id: str, picture: InlinePicture
+        self, session_id: str, picture: InlinePicture, *, dry_run: bool = False
     ) -> tuple[AttachmentSpec, bool] | PictureSkip:
         """Save one picture, giving its spec and whether it was stored already, or
-        say why it is not kept. Blocking."""
-        if self._too_large(picture):
-            log.warning(
-                "a picture of %s exceeds %d bytes",
-                session_id,
-                self._settings.max_upload_bytes,
-            )
-            return PictureSkip.TOO_LARGE
+        say why it is not kept. A dry run writes and logs nothing, and cannot tell
+        that a folder is not writable. Blocking."""
+        max_bytes = self._settings.max_upload_bytes
         try:
-            if resolved := self._attachments.resolve(
+            # Four characters of base64 hold three bytes.
+            if len(picture.encoded) // 4 * 3 > max_bytes:
+                skip, why = PictureSkip.TOO_LARGE, f"it exceeds {max_bytes} bytes"
+            elif resolved := self._attachments.resolve(
                 session_id, picture_id(picture.encoded)
             ):
                 return resolved[0], True
-            spec = self._attachments.save_picture(
-                session_id,
-                encoded=picture.encoded,
-                mime=picture.mime,
-                filename=picture.filename,
-            )
-            return spec, False
+            else:
+                spec = self._attachments.save_picture(
+                    session_id,
+                    encoded=picture.encoded,
+                    mime=picture.mime,
+                    filename=picture.filename,
+                    dry_run=dry_run,
+                )
+                return spec, False
         except ValueError as error:
-            log.warning("cannot keep a picture of %s: %s", session_id, error)
-            return PictureSkip.UNREADABLE
+            skip, why = PictureSkip.UNREADABLE, str(error)
         except OSError as error:
-            log.warning("cannot keep a picture of %s: %s", session_id, error)
-            return PictureSkip.UNWRITABLE
-
-    def preview(
-        self, session_id: str, picture: InlinePicture
-    ) -> tuple[AttachmentSpec, bool] | PictureSkip:
-        """What ``keep`` would return, and whether the picture is stored already,
-        writing nothing. It cannot tell that a folder is not writable."""
-        if self._too_large(picture):
-            return PictureSkip.TOO_LARGE
-        try:
-            return self._attachments.preview_picture(
-                session_id,
-                encoded=picture.encoded,
-                mime=picture.mime,
-                filename=picture.filename,
-            )
-        except ValueError:
-            return PictureSkip.UNREADABLE
-        except OSError:
-            return PictureSkip.UNWRITABLE
-
-    def _too_large(self, picture: InlinePicture) -> bool:
-        # Four characters of base64 hold three bytes.
-        return len(picture.encoded) // 4 * 3 > self._settings.max_upload_bytes
+            skip, why = PictureSkip.UNWRITABLE, str(error)
+        if not dry_run:
+            log.warning("cannot keep a picture of %s: %s", session_id, why)
+        return skip
 
     def save_files(
         self, session_id: str, paths: Iterable[Path]

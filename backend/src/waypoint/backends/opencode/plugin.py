@@ -56,6 +56,7 @@ from waypoint.questions import (
     QuestionDecline,
     QuestionLiveness,
 )
+from waypoint.refusals import RefusalError
 from waypoint.schemas import (
     AttachmentSpec,
     CommandCompletion,
@@ -1220,9 +1221,11 @@ class OpenCodePlugin(DefaultLaunchContract):
         adapter = self._live_adapter(runtime, session)
         request_id = tool_use_id or adapter.current_question_id(session.id)
         if not request_id:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="no pending question to answer",
+            raise RefusalError(
+                status.HTTP_400_BAD_REQUEST,
+                "no pending question to answer",
+                "request-closed",
+                session_id=session.id,
             )
         with runtime.questions.operation(session.id, request_id):
             success = await adapter.answer_question(

@@ -80,6 +80,7 @@ from waypoint.recurrence import (
     next_occurrences,
     resolve_recurrence_base,
 )
+from waypoint.refusals import RefusalError
 from waypoint.runtime import PostedFile, SessionRuntime
 from waypoint.schemas import (
     AccountProbeResult,
@@ -390,6 +391,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.add_middleware(JsonGZipMiddleware, minimum_size=1024, compresslevel=5)
     app.state.context = context
+
+    @app.exception_handler(RefusalError)
+    async def refused(_request: Request, error: RefusalError) -> JSONResponse:
+        return JSONResponse(
+            error.body(), status_code=error.status_code, headers=error.headers
+        )
 
     def token_dependency() -> Callable[..., str]:
         def wrapper(authorization: Annotated[str | None, Header()] = None) -> str:

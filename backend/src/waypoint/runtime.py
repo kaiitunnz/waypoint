@@ -132,6 +132,7 @@ from waypoint.perf import debug_timer
 from waypoint.pictures import run_picture_work
 from waypoint.plugin_availability import PluginAvailability
 from waypoint.presets import PresetManager
+from waypoint.refusals import RefusalError
 from waypoint.restores import RestoreCoordinator
 from waypoint.scheduler import Scheduler
 from waypoint.schemas import (
@@ -4041,7 +4042,7 @@ class SessionRuntime:
                 detail="this session cannot be reattached after exit",
             )
         await self._require_live_master(
-            self._find_launch_target(session.launch_target_id)
+            self._find_launch_target(session.launch_target_id), session.id
         )
         begin_teardown()
         await self.restores.tear_down(
@@ -4381,7 +4382,7 @@ class SessionRuntime:
         if launch_target is not None:
             # Clean 409 ``ssh-master-required`` for a dead password master
             # before any destructive step (the frontend prompts + retries).
-            await self._require_live_master(launch_target)
+            await self._require_live_master(launch_target, session.id)
             await self._warm_remote_home_for_profile(
                 launch_target, session.backend, selected_profile_id
             )
@@ -5727,9 +5728,11 @@ class SessionRuntime:
                 session, request.decision, request.text, request.approval_id
             )
             if not handled:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="no pending approval request",
+                raise RefusalError(
+                    status.HTTP_400_BAD_REQUEST,
+                    "no pending approval request",
+                    "request-closed",
+                    session_id=session_id,
                 )
             # Stay WAITING_INPUT if more approvals remain so the pager stays
             # visible; flip to RUNNING only once the queue fully drains.
@@ -5938,7 +5941,9 @@ class SessionRuntime:
         )
 
     async def _require_live_master(
-        self, launch_target: SshLaunchTargetConfig | None
+        self,
+        launch_target: SshLaunchTargetConfig | None,
+        session_id: str | None = None,
     ) -> None:
         """Reject a launch on a password-auth target whose ControlMaster is not
         up. The frontend matches the ``ssh-master-required`` detail to prompt
@@ -5947,9 +5952,12 @@ class SessionRuntime:
         if launch_target is None or not launch_target.requires_password:
             return
         if not await self.ssh_master.is_connected(launch_target):
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="ssh-master-required",
+            raise RefusalError(
+                status.HTTP_409_CONFLICT,
+                "ssh-master-required",
+                "ssh-master-required",
+                session_id=session_id,
+                launch_target_id=launch_target.id,
             )
 
     async def _record_user_event(

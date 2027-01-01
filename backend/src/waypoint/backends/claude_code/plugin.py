@@ -126,6 +126,7 @@ from waypoint.git_meta import GitMeta
 from waypoint.launch_targets import SshLaunchTargetConfig
 from waypoint.offload import run_read
 from waypoint.questions import ASK_QUESTION_ANSWER, QuestionDecline, QuestionLiveness
+from waypoint.refusals import RefusalError
 from waypoint.schemas import (
     AccountProbeResult,
     BackendModelOption,
@@ -1129,9 +1130,11 @@ class ClaudeCodePlugin(DefaultLaunchContract):
         if tool_use_id is None:
             pending_ids = adapter.pending_ask_question_ids(session.id)
             if not pending_ids:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="no pending question for this session",
+                raise RefusalError(
+                    status.HTTP_400_BAD_REQUEST,
+                    "no pending question for this session",
+                    "request-closed",
+                    session_id=session.id,
                 )
             tool_use_id = pending_ids[0]
         with runtime.questions.operation(session.id, tool_use_id):
@@ -1144,9 +1147,11 @@ class ClaudeCodePlugin(DefaultLaunchContract):
                     status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
                 ) from exc
             if not answered:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="no pending question for this session",
+                raise RefusalError(
+                    status.HTTP_400_BAD_REQUEST,
+                    "no pending question for this session",
+                    "request-closed",
+                    session_id=session.id,
                 )
             # Stash structured per-question answers + notes so the frontend
             # renders this user_input as a styled "answers" card instead of

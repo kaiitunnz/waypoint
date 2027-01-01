@@ -122,6 +122,7 @@ from waypoint.git_meta import GitMeta
 from waypoint.launch_targets import SshLaunchTargetConfig, _resolve_local_binary
 from waypoint.offload import run_read
 from waypoint.questions import QuestionDecline, QuestionLiveness
+from waypoint.refusals import RefusalError
 from waypoint.schemas import (
     CommandCompletion,
     CompletionDispatch,
@@ -834,9 +835,11 @@ class CodexPlugin(DefaultLaunchContract):
         if transport.has_pending_approval(session):
             # The SDK routes no responses while an approval is open, so the
             # reply would hang until it is resolved.
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="resolve the pending approval before answering",
+            raise RefusalError(
+                status.HTTP_409_CONFLICT,
+                "resolve the pending approval before answering",
+                "waiting-on-dialog",
+                session_id=session.id,
             )
         tool_input = event.metadata.get("tool_input")
         questions = (
@@ -913,9 +916,11 @@ class CodexPlugin(DefaultLaunchContract):
 
         plan = _current_plan_text_for_item(runtime, session.id, plan_item_id)
         if not plan:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="codex plan item was not found or is no longer current",
+            raise RefusalError(
+                status.HTTP_400_BAD_REQUEST,
+                "codex plan item was not found or is no longer current",
+                "request-closed",
+                session_id=session.id,
             )
 
         accept = decision in {"accept", "acceptForSession"}

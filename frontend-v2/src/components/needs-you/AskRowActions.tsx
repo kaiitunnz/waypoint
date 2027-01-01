@@ -18,7 +18,7 @@ import { IconButton } from "@/components/ui/IconButton";
 import styles from "./AskRowActions.module.css";
 
 function QuestionActions({ ask }: { ask: PendingQuestionAsk }) {
-  const { phase, send, busy } = useAskResponder(ask.id);
+  const { phase, send, busy } = useAskResponder(ask.id, ask.session_id);
   const prompts = ask.question.questions;
   const prompt = prompts[0];
   const disabled = busy || ask.availability !== "actionable";

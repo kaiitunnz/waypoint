@@ -2,6 +2,7 @@
 
 import { useRef, type PointerEvent } from "react";
 
+import { errorSentence } from "@waypoint/web-core/errors";
 import type { PendingAttachment } from "@waypoint/web-core/hooks/useAttachments";
 
 import { Icon } from "@/components/ui/Icon";
@@ -27,7 +28,7 @@ export function PictureTile({ item, onView, onRemove, onRetry, locked }: Picture
   const failed = item.status === "error";
   const uploading = item.status === "uploading";
   const name = item.referenced ? `${item.name} (linked)` : item.name;
-  const why = failed ? `Upload failed: ${item.error ?? "no reason given"}` : null;
+  const why = failed ? `Upload failed: ${item.error ? errorSentence(item.error, "no reason given") : "no reason given"}` : null;
   const open = useRef<HTMLButtonElement>(null);
   const reveal = useReveal(open, why ? `${name}. ${why}` : name, { always: true });
   const label = why ? `Retry ${name}. ${why}` : `View ${name}${uploading ? ", uploading" : ""}`;

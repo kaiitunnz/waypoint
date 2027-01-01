@@ -30,6 +30,8 @@ interface PopoverProps {
   autoFocus?: boolean;
   // Escape closes this panel ahead of the field and the dialog it was opened from.
   claimEscape?: boolean;
+  // Covers the page while the panel is open, so on touch a tap outside closes it and presses nothing.
+  cover?: boolean;
   children: ReactNode;
 }
 
@@ -45,12 +47,14 @@ export function Popover({
   resizeKey,
   autoFocus = true,
   claimEscape,
+  cover,
   children,
 }: PopoverProps) {
   const panel = useRef<HTMLDivElement>(null);
+  const shade = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const anchor = usePopoverAnchor(anchorRef ?? triggerRef, open, align, { gap: 8, panelWidth: width }, side === "top" ? "rise" : "dropdown");
-  usePopoverDismiss(open, onOpenChange, triggerRef, panel, triggerRef, { keepOutsideFocus: !autoFocus, claimEscape });
+  usePopoverDismiss(open, onOpenChange, triggerRef, panel, triggerRef, { keepOutsideFocus: !autoFocus, claimEscape, within: shade });
   // The free edges are the ones away from the anchor.
   const direction = { width: anchor.align === "right" ? -1 : 1, height: side === "top" ? -1 : 1 } as const;
   const placed = open && anchor.style !== null;
@@ -73,6 +77,18 @@ export function Popover({
     return null;
   }
   return createPortal(
+    <>
+    {cover ? (
+      <div
+        ref={shade}
+        className={styles.cover}
+        aria-hidden="true"
+        onClick={() => {
+          onOpenChange(false);
+          triggerRef.current?.focus({ preventScroll: true });
+        }}
+      />
+    ) : null}
     <div
       ref={panel}
       role="dialog"
@@ -100,7 +116,8 @@ export function Popover({
       <div ref={body} className={styles.scroll}>
         {children}
       </div>
-    </div>,
+    </div>
+    </>,
     document.body,
   );
 }

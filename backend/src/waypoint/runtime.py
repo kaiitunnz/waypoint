@@ -104,6 +104,7 @@ from waypoint.context_watch.capabilities import resolve_compaction
 from waypoint.context_watch.service import ContextWatchService
 from waypoint.credentials import Credentials
 from waypoint.events import (
+    CLIENT_ID_KEY,
     FORK_ORIGIN_METHOD,
     NOT_DELIVERED_KEY,
     USER_SHELL_REFUSED_KEY,
@@ -131,6 +132,8 @@ from waypoint.perf import debug_timer
 from waypoint.pictures import run_picture_work
 from waypoint.plugin_availability import PluginAvailability
 from waypoint.presets import PresetManager
+from waypoint.refusals import RefusalError, request_closed
+from waypoint.request_once import RequestOnce
 from waypoint.restores import RestoreCoordinator
 from waypoint.scheduler import Scheduler
 from waypoint.schemas import (
@@ -223,7 +226,6 @@ from waypoint.telemetry.summarizer import CodingAgentSummarizer, build_nl_reques
 from waypoint.tool_pictures import ToolPictures
 from waypoint.transports import (
     InputBlockedError,
-    InputNotSubmittedError,
     RestartRequiredError,
     TransportAdapter,
 )
@@ -719,6 +721,7 @@ class SessionRuntime:
         self.presets = PresetManager(storage)
         self.managers = ManagerRegistry(storage)
         self.scheduler = Scheduler(self)
+        self._sends: RequestOnce[SessionRecord] = RequestOnce()
         self.held = HeldQueue(self)
         self.fork_summaries = ForkSummaries(self)
         # Forks being made, which outlive the requests for them.
@@ -3432,7 +3435,11 @@ class SessionRuntime:
     async def handle_input(
         self, session_id: str, request: SessionInputRequest
     ) -> SessionRecord:
-        return await self.dispatch_input(await self.prepare_input(session_id, request))
+        async def send() -> SessionRecord:
+            prepared = await self.prepare_input(session_id, request)
+            return await self.dispatch_input(prepared)
+
+        return await self._sends.run(session_id, request.client_id, send)
 
     def _shell_transport(self, session: SessionRecord) -> ShellCommands:
         transport = self.transport_for(session)
@@ -3446,13 +3453,19 @@ class SessionRuntime:
     def require_shell_commands(self, session_id: str) -> None:
         self._shell_transport(self.get_session(session_id))
 
-    async def run_shell(self, session_id: str, command: str) -> SessionRecord:
+    async def run_shell(
+        self, session_id: str, command: str, client_id: str | None = None
+    ) -> SessionRecord:
         """Run ``command`` for the human, as the agent's own ``!`` does."""
-        session = self.require_drivable(session_id)
-        transport = self._shell_transport(session)
-        if session.status in {SessionStatus.EXITED, SessionStatus.ERROR}:
-            session = await self._reattach_session(session)
-        return await self._run_shell(session, transport, command, None)
+
+        async def run() -> SessionRecord:
+            session = self.require_drivable(session_id)
+            transport = self._shell_transport(session)
+            if session.status in {SessionStatus.EXITED, SessionStatus.ERROR}:
+                session = await self._reattach_session(session)
+            return await self._run_shell(session, transport, command, None, client_id)
+
+        return await self._sends.run(session_id, client_id, run)
 
     async def _run_shell(
         self,
@@ -3460,11 +3473,14 @@ class SessionRuntime:
         transport: ShellCommands,
         command: str,
         sender_session_id: str | None,
+        client_id: str | None = None,
     ) -> SessionRecord:
         """Record ``command`` as a ``!command`` message, naming the sender where
         there is one, then hand it to the agent. The agent's stream shows the
         command, and moves the status."""
         extra: dict[str, Any] = {USER_SHELL_SENT_KEY: True}
+        if client_id:
+            extra[CLIENT_ID_KEY] = client_id
         if sender_session_id:
             sender = self.storage.get_session(sender_session_id)
             extra[USER_SHELL_SENDER_KEY] = sender_session_id
@@ -3557,6 +3573,9 @@ class SessionRuntime:
             submit=request.submit,
             status=next_status,
             attachments=[item.spec for item in attachments],
+            extra_metadata=(
+                {CLIENT_ID_KEY: request.client_id} if request.client_id else None
+            ),
         )
         # The recorded user event now references these blobs, so exempt them
         # from the orphan sweep; then reap any earlier eager uploads this
@@ -3573,18 +3592,20 @@ class SessionRuntime:
             current = self.storage.get_session(session.id)
             if current is not None and current.status == next_status:
                 self.storage.restore_status(session)
-            # The message recorded above did not, or may not have, reached the agent.
-            reason = None
+            # The message recorded above did not, or may not have, reached the agent,
+            # and a client that sent it must not take the record for delivery.
             if isinstance(exc, InputBlockedError):
                 reason = "a dialog opened first"
-            elif isinstance(exc, InputNotSubmittedError):
+            elif isinstance(exc, HTTPException):
                 reason = exc.detail
-            if reason is not None:
-                await self._record_system_event(
-                    session.id,
-                    f"Message not delivered: {reason}",
-                    metadata={NOT_DELIVERED_KEY: sent.sequence},
-                )
+            else:
+                log.warning("send failed", exc_info=True)
+                reason = "the agent could not take the message"
+            await self._record_system_event(
+                session.id,
+                f"Message not delivered: {reason}",
+                metadata={NOT_DELIVERED_KEY: sent.sequence},
+            )
             raise
         return updated
 
@@ -4115,7 +4136,7 @@ class SessionRuntime:
                 detail="this session cannot be reattached after exit",
             )
         await self._require_live_master(
-            self._find_launch_target(session.launch_target_id)
+            self._find_launch_target(session.launch_target_id), session.id
         )
         begin_teardown()
         await self.restores.tear_down(
@@ -4455,7 +4476,7 @@ class SessionRuntime:
         if launch_target is not None:
             # Clean 409 ``ssh-master-required`` for a dead password master
             # before any destructive step (the frontend prompts + retries).
-            await self._require_live_master(launch_target)
+            await self._require_live_master(launch_target, session.id)
             await self._warm_remote_home_for_profile(
                 launch_target, session.backend, selected_profile_id
             )
@@ -5754,10 +5775,7 @@ class SessionRuntime:
                 session, request.decision, request.text, request.approval_id
             )
             if not handled:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="no pending approval request",
-                )
+                raise request_closed("no pending approval request", session_id)
             # Stay WAITING_INPUT if more approvals remain so the pager stays
             # visible; flip to RUNNING only once the queue fully drains.
             next_status = (
@@ -5965,18 +5983,22 @@ class SessionRuntime:
         )
 
     async def _require_live_master(
-        self, launch_target: SshLaunchTargetConfig | None
+        self,
+        launch_target: SshLaunchTargetConfig | None,
+        session_id: str | None = None,
     ) -> None:
-        """Reject a launch on a password-auth target whose ControlMaster is not
-        up. The frontend matches the ``ssh-master-required`` detail to prompt
-        for the password (via ``/api/launch-targets/{id}/connect``) and retry.
+        """Refuse a request on a password-auth target whose ControlMaster is not
+        up, naming the target to connect.
         """
         if launch_target is None or not launch_target.requires_password:
             return
         if not await self.ssh_master.is_connected(launch_target):
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="ssh-master-required",
+            raise RefusalError(
+                status.HTTP_409_CONFLICT,
+                "ssh-master-required",
+                "ssh-master-required",
+                session_id=session_id,
+                launch_target_id=launch_target.id,
             )
 
     async def _record_user_event(

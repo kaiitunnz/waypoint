@@ -2,6 +2,7 @@
 
 import { useMemo, useRef, useState } from "react";
 
+import { errorSentence } from "@waypoint/web-core/errors";
 import { login } from "@waypoint/web-core/api";
 import { useBackendProbe } from "@waypoint/web-core/hooks/useBackendProbe";
 import { useTailnetSnapshot } from "@waypoint/web-core/hooks/useTailnetSnapshot";
@@ -136,13 +137,7 @@ export function LoginScreen({ defaultHost, hostName, notice }: LoginScreenProps)
       writeRecentHost({ url, name: choice.name });
       signIn(url, token);
     } catch (failure) {
-      setError(
-        failure instanceof TypeError
-          ? `Could not reach ${url}`
-          : failure instanceof Error
-            ? failure.message
-            : "Login failed",
-      );
+      setError(failure instanceof TypeError ? `Could not reach ${url}` : errorSentence(failure, "Login failed"));
       setBusy(false);
     }
   }

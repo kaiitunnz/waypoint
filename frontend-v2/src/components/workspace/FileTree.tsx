@@ -2,12 +2,14 @@
 
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 
+import { errorSentence } from "@waypoint/web-core/errors";
 import type { WorkspaceGitFileStatus } from "@waypoint/web-core/api";
 import type { WorkspaceTree } from "@waypoint/web-core/hooks/useWorkspaceTree";
 import { gitBadge } from "@waypoint/web-core/workspace/gitChanges";
 import { revealsOpenFile } from "@waypoint/web-core/workspace/openTarget";
 import { joinPath, type DirState } from "@waypoint/web-core/workspace/tree";
 
+import { LoadFailed } from "@/components/ui/LoadFailed";
 import { ActionChip } from "@/components/ui/ActionChip";
 import { FileName } from "@/components/ui/FileName";
 import { Icon } from "@/components/ui/Icon";
@@ -31,12 +33,7 @@ export function FileTree() {
   if (!root || (root.loading && root.entries.length === 0)) return <p className={styles.note}>Loading…</p>;
   if (root.error) {
     return (
-      <div className={styles.failed}>
-        <p className={styles.error}>{root.error}</p>
-        <ActionChip icon="refresh" onClick={() => tree.reload("")}>
-          Retry
-        </ActionChip>
-      </div>
+      <LoadFailed title="Couldn't read the folder" error={root.error} onRetry={() => void tree.reload("")} />
     );
   }
   return (
@@ -151,7 +148,7 @@ function Node({ path, name, isDir, depth, tree, gitFileMap, dirtyDirs, selectedP
             </li>
           ) : state?.error ? (
             <li className={cx(styles.child, styles.failed)} style={{ "--depth": depth + 1 } as CSSProperties}>
-              <span className={styles.error}>{state.error}</span>
+              <span className={styles.error}>{errorSentence(state.error, "Couldn't read the folder")}</span>
               <ActionChip icon="refresh" onClick={() => tree.reload(path)}>
                 Retry
               </ActionChip>

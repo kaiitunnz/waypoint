@@ -4,6 +4,7 @@ Exercised through the real FastAPI app over an in-process ASGI transport;
 ``asyncio.create_subprocess_exec`` is monkeypatched so no real ``ssh`` runs.
 """
 
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +12,7 @@ import httpx
 
 from waypoint.api import create_app
 from waypoint.launch_targets import SshLaunchTargetConfig
+from waypoint.schemas import SessionRecord, SessionSource, SessionStatus
 from waypoint.settings import Settings
 
 _MULTIPLEX_ARGS = [
@@ -155,4 +157,44 @@ async def test_create_session_requires_live_master_409(
             headers=_auth(token),
         )
     assert resp.status_code == 409
-    assert resp.json()["detail"] == "ssh-master-required"
+    assert resp.json() == {
+        "detail": "ssh-master-required",
+        "code": "ssh-master-required",
+        "launch_target_id": "pw",
+    }
+
+
+async def test_reattach_requires_live_master_and_names_the_session(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setattr(
+        "waypoint.ssh_master.asyncio.create_subprocess_exec",
+        _make_recorder(connected=False),
+    )
+    app, token = _build(tmp_path)
+    now = datetime.now(UTC)
+    app.state.context.runtime.storage.create_session(
+        SessionRecord(
+            id="s1",
+            backend="claude_code",
+            source=SessionSource.MANAGED,
+            title="remote",
+            cwd="~",
+            launch_target_id="pw",
+            status=SessionStatus.EXITED,
+            created_at=now,
+            updated_at=now,
+            last_event_at=now,
+            raw_log_path=str(tmp_path / "raw.log"),
+            structured_log_path=str(tmp_path / "events.jsonl"),
+        )
+    )
+    async with _client(app) as client:
+        resp = await client.post("/api/sessions/s1/reattach", headers=_auth(token))
+    assert resp.status_code == 409
+    assert resp.json() == {
+        "detail": "ssh-master-required",
+        "code": "ssh-master-required",
+        "session_id": "s1",
+        "launch_target_id": "pw",
+    }

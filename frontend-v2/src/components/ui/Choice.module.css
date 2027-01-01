@@ -53,3 +53,11 @@
   font-size: var(--f-meta);
   color: var(--muted);
 }
+
+/* Keeps every menu label at one x, ticked or not. */
+.menuCheck {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 18px;
+}

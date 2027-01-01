@@ -54,6 +54,7 @@ export function WatchStopDialog({ controls, returnFocus }: { controls: WatchCont
       title="Stop watching this session?"
       detail="Its lead stops getting context alerts."
       confirmLabel="Stop watch"
+      failureTitle="Couldn't stop the watch"
       onConfirm={controls.stop}
       onClose={controls.cancelStop}
       returnFocus={returnFocus}

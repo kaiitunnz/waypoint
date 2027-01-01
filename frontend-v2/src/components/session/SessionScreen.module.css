@@ -58,3 +58,13 @@
     grid-template-columns: minmax(200px, var(--session-rail)) minmax(330px, 1fr) minmax(250px, var(--pane-width, var(--side-pane)));
   }
 }
+
+/* A session that did not load takes the whole column, clear of the floating session bar. */
+.failed {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  padding-top: calc(var(--safe-top) + var(--bar-height));
+  overflow-y: auto;
+}

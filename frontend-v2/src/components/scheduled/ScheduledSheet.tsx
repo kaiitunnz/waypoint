@@ -34,6 +34,7 @@ import { Button } from "@/components/ui/Button";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { Dialog } from "@/components/ui/Dialog";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { useErrorDialogs } from "@/components/errors/ErrorDialogs";
 import { useToast } from "@/components/ui/Toast";
 import { cx } from "@/lib/cx";
 import { useShellData } from "@/lib/shell-data";
@@ -110,7 +111,6 @@ interface GroupProps {
 function Group({ kind, rows, onClose }: GroupProps) {
   const { host, token } = useShellData();
   const { toast } = useToast();
-  const fail = useFailureToast();
   const [expanded, setExpanded] = useState(false);
   const [confirming, setConfirming] = useState(false);
   if (rows.length === 0) return null;
@@ -120,12 +120,8 @@ function Group({ kind, rows, onClose }: GroupProps) {
   const { title, one, many, clear: clearHistory } = GROUPS[kind];
 
   async function clear() {
-    try {
-      const removed = await clearHistory(host, token);
-      toast({ message: `Cleared ${removed} finished ${removed === 1 ? "entry" : "entries"}` });
-    } catch (error) {
-      fail(error, "Could not clear the history");
-    }
+    const removed = await clearHistory(host, token);
+    toast({ message: `Cleared ${removed} finished ${removed === 1 ? "entry" : "entries"}` });
   }
 
   return (
@@ -152,6 +148,7 @@ function Group({ kind, rows, onClose }: GroupProps) {
         title="Clear history"
         detail={`Remove ${history.length} finished ${history.length === 1 ? one : many}? Pending ones stay.`}
         confirmLabel="Clear"
+        failureTitle="Couldn't clear the history"
         onConfirm={clear}
         onClose={() => setConfirming(false)}
       />
@@ -164,6 +161,7 @@ function Row({ row, onClose }: { row: RowView; onClose: () => void }) {
   const router = useRouter();
   const { toast } = useToast();
   const fail = useFailureToast();
+  const { connected } = useErrorDialogs();
   const [sending, setSending] = useState(false);
   // `resolved` as it stood when a cancel or dismiss went through. The list changes with
   // the broadcast that follows, and a second cancel before then would dismiss the record.
@@ -183,7 +181,7 @@ function Row({ row, onClose }: { row: RowView; onClose: () => void }) {
     setSending(true);
     try {
       if (action === "sendNow") {
-        const { held } = await sendMessageScheduleNow(host, token, row.id);
+        const { held } = await connected(() => sendMessageScheduleNow(host, token, row.id), { verb: "send" });
         toast({ message: sendNowOutcome(held) });
       } else {
         if (row.kind === "launch") await cancelSchedule(host, token, row.id);

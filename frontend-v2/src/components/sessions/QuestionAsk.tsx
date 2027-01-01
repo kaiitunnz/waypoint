@@ -40,7 +40,7 @@ export function QuestionAsk({ ask, agent, now, openHref }: QuestionAskProps) {
   const single = prompts.length === 1 ? prompts[0] : null;
   const [picks, setPicks] = useState<PromptPick[]>(() => emptyPicks(prompts));
   const [open, setOpen] = useState(false);
-  const { phase, send, busy, dismiss } = useAskResponder(ask.id);
+  const { phase, send, busy, dismiss } = useAskResponder(ask.id, ask.session_id);
   const actionable = ask.availability === "actionable";
   const disabled = busy || !actionable;
   const answerable = isAnswerable(prompts, picks);

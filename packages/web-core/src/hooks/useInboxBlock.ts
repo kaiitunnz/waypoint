@@ -19,9 +19,12 @@ interface InboxBlockOptions {
   token: string;
   item: InboxItem;
   block: InboxBlock;
+  // Each takes its failure in place of `error`.
+  onSaveFailure?: (error: unknown) => void;
+  onUploadFailure?: (message: string) => void;
 }
 
-export function useInboxBlock({ host, token, item, block }: InboxBlockOptions) {
+export function useInboxBlock({ host, token, item, block, onSaveFailure, onUploadFailure }: InboxBlockOptions) {
   const [error, setError] = useState<string | null>(null);
   // Reply files are pinned so the requesting session can read them back later.
   const attachments = useAttachments({
@@ -29,7 +32,7 @@ export function useInboxBlock({ host, token, item, block }: InboxBlockOptions) {
     token,
     sessionId: item.from_session_id,
     pin: true,
-    onError: setError,
+    onError: onUploadFailure ?? setError,
   });
   const committed = () => blockDraft(block);
   // A block has one reply, which a save replaces, so the draft starts from it.
@@ -110,7 +113,8 @@ export function useInboxBlock({ host, token, item, block }: InboxBlockOptions) {
       setEditing(tray.current.some((file) => !file.spec || !sent.includes(file.spec.id)));
     } catch (reason) {
       letGo();
-      setError(reason instanceof Error ? reason.message : "failed to submit");
+      if (onSaveFailure) onSaveFailure(reason);
+      else setError(reason instanceof Error ? reason.message : "failed to submit");
     } finally {
       saving.current = false;
       setSubmitting(false);

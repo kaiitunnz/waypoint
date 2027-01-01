@@ -80,6 +80,7 @@ from waypoint.recurrence import (
     next_occurrences,
     resolve_recurrence_base,
 )
+from waypoint.refusals import RefusalError
 from waypoint.runtime import PostedFile, SessionRuntime
 from waypoint.schemas import (
     AccountProbeResult,
@@ -390,6 +391,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.add_middleware(JsonGZipMiddleware, minimum_size=1024, compresslevel=5)
     app.state.context = context
+
+    @app.exception_handler(RefusalError)
+    async def refused(_request: Request, error: RefusalError) -> JSONResponse:
+        return JSONResponse(
+            error.body(), status_code=error.status_code, headers=error.headers
+        )
 
     def token_dependency() -> Callable[..., str]:
         def wrapper(authorization: Annotated[str | None, Header()] = None) -> str:
@@ -892,7 +899,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         _: Annotated[str, Depends(token_dependency())],
     ) -> Any:
         if request.sender_session_id is None:
-            session = await context.runtime.run_shell(session_id, request.command)
+            session = await context.runtime.run_shell(
+                session_id, request.command, request.client_id
+            )
             return {"session": session.model_dump(mode="json")}
         # Refused now, not when a hold ends.
         context.runtime.require_shell_commands(session_id)

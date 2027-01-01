@@ -21,6 +21,7 @@ import { IconButton, IconLink } from "@/components/ui/IconButton";
 import { InlineCode } from "@/components/ui/InlineCode";
 import { SummaryText } from "@/components/ui/SummaryText";
 import { List, ListRow } from "@/components/ui/List";
+import { LoadFailed } from "@/components/ui/LoadFailed";
 import { MenuButton } from "@/components/ui/MenuButton";
 import { Meter } from "@/components/ui/Meter";
 import { Menu, MenuItem, Popover } from "@/components/ui/Popover";
@@ -394,6 +395,10 @@ export function Gallery() {
           Stacked toast
         </Button>
       </div>
+
+      <SectionHeading title="Failed loads" />
+      <LoadFailed title="Couldn't load the session" error="Couldn't reach Waypoint." onRetry={() => {}} />
+      <LoadFailed line title="Couldn't load the threads" error="Couldn't reach Waypoint." onRetry={() => {}} />
 
       <SectionHeading title="Glass bar" />
       <div className={styles.glassDemo}>

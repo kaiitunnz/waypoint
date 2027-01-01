@@ -2,9 +2,11 @@
 
 import { useCallback, useMemo, useState, type ReactNode } from "react";
 
+import { errorSentence } from "@waypoint/web-core/errors";
 import { useSessionActions } from "@waypoint/web-core/hooks/useSessionActions";
 import type { AssistantSettingsSource, SessionRecord } from "@waypoint/web-core/types";
 
+import { useErrorDialogs } from "@/components/errors/ErrorDialogs";
 import { useToast } from "@/components/ui/Toast";
 import { handleAuthFailure } from "@/lib/auth";
 import { useSessionsData, useShellData } from "@/lib/shell-data";
@@ -36,8 +38,10 @@ export function useSessionMenuActions({ onRemoved, onUpdated, assistant }: Sessi
   const { host, token } = useShellData();
   const feed = useSessionsData();
   const { toast } = useToast();
-  const reportError = useCallback((message: string) => toast({ message, tone: "error" }), [toast]);
-  const actions = useSessionActions(host, token, feed, reportError, handleAuthFailure);
+  const reportError = useCallback((message: string) => toast({ message: errorSentence(message, "Something went wrong"), tone: "error" }), [toast]);
+  const { connected } = useErrorDialogs();
+  const reconnected = useCallback(<T,>(run: () => Promise<T>) => connected(run, { verb: "reconnect" }), [connected]);
+  const actions = useSessionActions(host, token, feed, reportError, handleAuthFailure, reconnected);
   const [dialog, setDialog] = useState<HomeDialog | null>(null);
 
   const confirmed = useMemo(

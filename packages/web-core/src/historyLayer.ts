@@ -1,5 +1,6 @@
-// One history entry that stands for an overlay, so Back closes it and stays on the page. The entry
-// keeps the state under it, which a framework router reads.
+// A history entry that stands for an overlay, so Back closes it and stays on the page. The entry
+// keeps the state under it, which a framework router reads. The layers of a window form one stack:
+// Back takes the topmost.
 
 const KEY = "waypointLayer";
 
@@ -20,48 +21,107 @@ export interface HistoryLayer {
   close(): void;
 }
 
-export function createHistoryLayer(win: HistoryWindow): HistoryLayer {
-  let layer: { id: string; onBack: () => void } | null = null;
+interface Entry {
+  // Set as the entry is pushed, and higher for every later push, reloads included.
+  serial: number | null;
+  onBack: () => void;
+}
+
+interface Stack {
+  add(onBack: () => void): Entry;
+  remove(entry: Entry): void;
+}
+
+const stacks = new WeakMap<HistoryWindow, Stack>();
+
+function createStack(win: HistoryWindow): Stack {
+  // Open layers, oldest first.
+  let entries: Entry[] = [];
   // Our own `back()` has not landed yet.
   let popping = false;
-  let serial = 0;
+  let listening = false;
+  let last = Date.now();
 
-  const entryId = () => (win.history.state as Record<string, unknown> | null)?.[KEY];
-  const push = () => {
-    if (layer) win.history.pushState({ ...(win.history.state as object | null), [KEY]: layer.id }, "");
+  const current = () => {
+    const serial = (win.history.state as Record<string, unknown> | null)?.[KEY];
+    return typeof serial === "number" ? serial : null;
   };
-  const unlisten = () => win.removeEventListener("popstate", onPop);
+  const push = (entry: Entry) => {
+    entry.serial = ++last;
+    win.history.pushState({ ...(win.history.state as object | null), [KEY]: entry.serial }, "");
+  };
+  const back = () => {
+    popping = true;
+    win.history.back();
+  };
+  // An entry whose layer closed out of turn is passed over.
+  const skipDead = () => {
+    const at = current();
+    if (at === null || entries.some((entry) => entry.serial === at)) return false;
+    back();
+    return true;
+  };
+  const settle = () => {
+    if (entries.length > 0 || popping || !listening) return;
+    listening = false;
+    win.removeEventListener("popstate", onPop);
+  };
+
   function onPop() {
     if (popping) {
       popping = false;
-      push();
-      if (!layer) unlisten();
+      // An entry pushed before our own `back()` landed would have been popped by it.
+      if (!skipDead()) entries.filter((entry) => entry.serial === null).forEach(push);
+      settle();
       return;
     }
-    if (!layer || entryId() === layer.id) return;
-    const { onBack } = layer;
-    layer = null;
-    unlisten();
-    onBack();
+    const at = current() ?? 0;
+    const left = entries.filter((entry) => entry.serial !== null && entry.serial > at).reverse();
+    if (left.length === 0) return;
+    entries = entries.filter((entry) => !left.includes(entry));
+    left.forEach((entry) => entry.onBack());
+    if (entries.length > 0) skipDead();
+    settle();
   }
 
   return {
+    add(onBack) {
+      const entry: Entry = { serial: null, onBack };
+      entries.push(entry);
+      if (!listening) {
+        listening = true;
+        win.addEventListener("popstate", onPop);
+      }
+      if (!popping) push(entry);
+      return entry;
+    },
+    remove(entry) {
+      if (!entries.includes(entry)) return;
+      entries = entries.filter((other) => other !== entry);
+      if (!popping && entry.serial !== null && current() === entry.serial) back();
+      settle();
+    },
+  };
+}
+
+export function createHistoryLayer(win: HistoryWindow): HistoryLayer {
+  let stack = stacks.get(win);
+  if (!stack) {
+    stack = createStack(win);
+    stacks.set(win, stack);
+  }
+  const shared = stack;
+  let entry: Entry | null = null;
+
+  return {
     open(onBack) {
-      layer = { id: `${Date.now()}-${++serial}`, onBack };
-      win.addEventListener("popstate", onPop);
-      // An entry pushed before our own `back()` lands would be popped by it.
-      if (!popping) push();
+      if (entry) shared.remove(entry);
+      entry = shared.add(onBack);
     },
     close() {
-      if (!layer) return;
-      const { id } = layer;
-      layer = null;
-      if (entryId() === id) {
-        popping = true;
-        win.history.back();
-      } else if (!popping) {
-        unlisten();
-      }
+      if (!entry) return;
+      shared.remove(entry);
+      entry = null;
     },
   };
 }

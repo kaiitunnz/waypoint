@@ -79,6 +79,8 @@ export interface DeliverOptions {
   attachments?: string[];
   // False sends ``/new`` and ``/fork`` to the agent as text.
   controlCommands?: boolean;
+  // Names this message, so a repeat of it is sent once.
+  clientId?: string;
 }
 
 export interface Delivery {
@@ -97,6 +99,7 @@ export async function deliverInput({
   command,
   attachments,
   controlCommands = true,
+  clientId,
 }: DeliverOptions): Promise<Delivery> {
   if (composerAvailability(session, catalog).dormant) {
     await withFallback("failed to reconnect", () => postAction(host, token, sessionId, "reattach"));
@@ -107,7 +110,7 @@ export async function deliverInput({
     const openSessionId = await runControlCommand({ host, token, sessionId, text, allowFork });
     if (openSessionId !== null) return { openSessionId };
   }
-  await withFallback("failed to send input", () => sendInput(host, token, sessionId, text, command, attachments));
+  await withFallback("failed to send input", () => sendInput(host, token, sessionId, text, command, attachments, clientId));
   return { openSessionId: null };
 }
 

@@ -20,15 +20,14 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { SearchInput } from "@/components/ui/Field";
 import { Icon } from "@/components/ui/Icon";
 import { IconButton } from "@/components/ui/IconButton";
+import { LoadFailed } from "@/components/ui/LoadFailed";
 import { MenuButton } from "@/components/ui/MenuButton";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { cx } from "@/lib/cx";
 import { useShellData } from "@/lib/shell-data";
-import { useFailureToast } from "@/lib/useFailureToast";
 
 import { CheckMark } from "./CheckMark";
 import { entryView } from "./entryView";
-import { LoadFailed } from "./LoadFailed";
 import { useNeedsYou } from "./NeedsYouContext";
 import { QueueCard } from "./QueueCard";
 import { QueueRow } from "./QueueRow";
@@ -71,7 +70,6 @@ export function QueuePane() {
   const { host, token, waiting: counts, retryGates, catalog } = useShellData();
   const { columns, selected, leave } = useNeedsYou();
   const now = useServerNow(30_000);
-  const toastFailure = useFailureToast();
 
   const [status, setStatus] = useState<InboxStatusFilter>("open");
   const [source, setSource] = useState<SourceFilter>("all");
@@ -111,24 +109,20 @@ export function QueuePane() {
   };
 
   async function confirmDeletion(target: Deletion) {
-    try {
-      let gone: Set<string>;
-      if (target.kind === "one") {
-        await deleteInboxItem(host, token, target.id);
-        gone = new Set([target.id]);
-      } else if (target.kind === "selected") {
-        gone = new Set(await batchDeleteInboxItems(host, token, target.ids));
-        exitSelect();
-      } else {
-        gone = new Set(await deleteResolvedInboxItems(host, token));
-        exitSelect();
-      }
-      list.remove(gone);
-      resolved.remove(gone);
-      if (selected && gone.has(selected)) leave();
-    } catch (error) {
-      toastFailure(error, "Could not delete");
+    let gone: Set<string>;
+    if (target.kind === "one") {
+      await deleteInboxItem(host, token, target.id);
+      gone = new Set([target.id]);
+    } else if (target.kind === "selected") {
+      gone = new Set(await batchDeleteInboxItems(host, token, target.ids));
+      exitSelect();
+    } else {
+      gone = new Set(await deleteResolvedInboxItems(host, token));
+      exitSelect();
     }
+    list.remove(gone);
+    resolved.remove(gone);
+    if (selected && gone.has(selected)) leave();
   }
 
   const row = (entry: QueueEntry) => {
@@ -219,9 +213,9 @@ export function QueuePane() {
       ) : null}
 
       <div ref={queueRef} tabIndex={-1} className={cx(styles.scroll, selection.selecting && styles.selecting)}>
-        {failed ? <LoadFailed className={styles.failed} message={list.error ?? ""} onRetry={list.retry} /> : null}
+        {failed ? <LoadFailed line className={styles.failed} title="Couldn't load the inbox" error={list.error} onRetry={list.retry} /> : null}
         {boardFailed ? (
-          <LoadFailed className={styles.failed} message={"Couldn't load board gates"} onRetry={retryGates} />
+          <LoadFailed line className={styles.failed} title="Couldn't load board gates" onRetry={retryGates} />
         ) : null}
         <ul ref={listRef} className={styles.list}>
           {entries.map(row)}

@@ -99,6 +99,23 @@ def test_the_vacuum_is_told_twice_the_cleaned_size_for_each_of_its_files(
     assert "up to 2.0 GB free beside the database" in apart
 
 
+def test_the_vacuum_advice_follows_a_linked_database(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    disk, data = tmp_path / "disk", tmp_path / "data"
+    disk.mkdir()
+    data.mkdir()
+    (disk / "waypoint.db").touch()
+    (data / "waypoint.db").symlink_to(disk / "waypoint.db")
+    elsewhere = MagicMock(spec=Path)
+    elsewhere.stat.return_value.st_dev = -1
+    monkeypatch.setattr("waypoint.cli._sqlite_temp_dir", lambda: elsewhere)
+
+    advice = _vacuum_advice(data / "waypoint.db", 1_000_000_000)
+
+    assert f"beside the database in {disk.resolve()}," in advice
+
+
 def _has_index(tmp_path: Path, name: str) -> bool:
     with closing(sqlite3.connect(_database(tmp_path))) as connection:
         query = "SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ?"

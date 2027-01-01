@@ -1,10 +1,10 @@
 "use client";
 
-import { useMemo } from "react";
+import { useCallback, useMemo } from "react";
 
 import { humaniseBackend } from "@waypoint/web-core/backends";
 import { useApprovalRequest } from "@waypoint/web-core/hooks/useApprovalRequest";
-import { useAskQuestionState, type AskQuestionController } from "@waypoint/web-core/hooks/useAskQuestionState";
+import { useAskQuestionState } from "@waypoint/web-core/hooks/useAskQuestionState";
 import { useServerNow } from "@waypoint/web-core/hooks/useServerNow";
 import { askUserQuestions, titleAndPath } from "@waypoint/web-core/needsYou";
 import { askPreview, askTitle, decideAsk, decisionView, needsTerminal } from "@waypoint/web-core/pendingAskActions";
@@ -15,6 +15,7 @@ import { requestText, type AskSession } from "@waypoint/web-core/session/wholeRe
 import { sessionHref, sessionTerminalHref } from "@waypoint/web-core/shellNav";
 import type { PendingApprovalAsk, PendingAsk, PendingPlanAsk, PendingQuestionAsk } from "@waypoint/web-core/types";
 
+import { useQuestionNotices } from "@/components/errors/useQuestionNotices";
 import { ApprovalBody } from "@/components/session/attention/ApprovalBody";
 import { AskFormView } from "@/components/session/attention/AskForm";
 import { DecisionCard } from "@/components/session/attention/DecisionCard";
@@ -24,16 +25,14 @@ import { useAskLocks } from "@/components/sessions/AskLocks";
 import { SourceLine } from "@/components/sessions/SourceLine";
 import { useAskResponder } from "@/components/sessions/useAskResponder";
 import { useAskSessions } from "@/components/sessions/useAskSessions";
+import { LoadFailed } from "@/components/ui/LoadFailed";
 import { StatusLamp } from "@/components/ui/StatusLamp";
 import { TitleText } from "@/components/ui/SummaryText";
 import { handleAuthFailure } from "@/lib/auth";
 import { usePointerUI } from "@/lib/layout";
 import { useSessionsData, useShellData } from "@/lib/shell-data";
-import { useFailureToast } from "@/lib/useFailureToast";
-import { useMountedRef } from "@/lib/useMountedRef";
 
 import { DetailFrame, DetailState } from "./DetailFrame";
-import { LoadFailed } from "./LoadFailed";
 import { RequestFields } from "./RequestFields";
 import { useDetailContext } from "./useDetailContext";
 import styles from "./AskDetail.module.css";
@@ -44,9 +43,18 @@ const noop = () => {};
 function QuestionDetail({ ask }: { ask: PendingQuestionAsk }) {
   const { host, token } = useShellData();
   const locks = useAskLocks();
-  // The phase of a reply the row sent, without its Retry: the form has a reply of its own.
-  const { phase: held, dismiss } = useAskResponder(ask.id);
-  const toastFailure = useFailureToast();
+  // The phase of a reply the row sent: the form has a reply of its own.
+  const { phase: held } = useAskResponder(ask.id, ask.session_id);
+  // Reports the form's reply to AskLocks, so the ask's row waits while the form sends.
+  const track = useCallback(
+    async (request: Promise<boolean>) => {
+      locks?.setPhase(ask.id, { state: "sending", retrying: false });
+      const sent = await request;
+      locks?.setPhase(ask.id, sent ? { state: "sent" } : { state: "idle" });
+    },
+    [locks, ask.id],
+  );
+  const { onFailure, wrap } = useQuestionNotices({ sessionId: ask.session_id, noticeKey: ask.id, track });
   const controller = useAskQuestionState({
     host,
     token,
@@ -56,30 +64,10 @@ function QuestionDetail({ ask }: { ask: PendingQuestionAsk }) {
     canReattach: false,
     reattach: noop,
     onRequestError: handleAuthFailure,
-    retry: true,
+    onFailure,
   });
-  const mounted = useMountedRef();
-  // Reports the form's reply to AskLocks, so the ask's row waits while the form sends.
-  const shared = useMemo<AskQuestionController>(() => {
-    const report = async (request: Promise<boolean>) => {
-      locks?.setPhase(ask.id, { state: "sending", retrying: false });
-      const sent = await request;
-      locks?.setPhase(ask.id, sent ? { state: "sent" } : { state: "idle" });
-      // The form shows its own failure; once it is gone, nothing else would.
-      if (!sent && !mounted.current) toastFailure(null, `Could not reply to ${ask.session_title}`);
-      return sent;
-    };
-    return {
-      ...controller,
-      updateDraft: (toolUseId, update) => {
-        // A row's failed reply is stale once the form says something else.
-        dismiss();
-        controller.updateDraft(toolUseId, update);
-      },
-      answer: (toolUseId, text, answers) => report(controller.answer(toolUseId, text, answers)),
-      cancel: (toolUseId) => report(controller.cancel(toolUseId)),
-    };
-  }, [controller, dismiss, locks, mounted, ask.id, ask.session_title, toastFailure]);
+  // The row's notice shares the form's key, so a changed answer drops that too.
+  const shared = useMemo(() => wrap(controller), [controller, wrap]);
   const questions = useMemo(() => askUserQuestions(ask), [ask]);
   const toolUseId = ask.question.tool_use_id;
   const { entry } = askFormView(questions, controller.draft(toolUseId));
@@ -153,7 +141,7 @@ function RequestDetail({ ask, session, agent }: RequestDetailProps) {
         ) : request.status === "loading" ? (
           <p className={styles.note}>Loading…</p>
         ) : (
-          <LoadFailed message={"Couldn't load the request"} onRetry={retry} />
+          <LoadFailed line title="Couldn't load the request" onRetry={retry} />
         )}
       </DecisionCard>
     </SessionContextProvider>

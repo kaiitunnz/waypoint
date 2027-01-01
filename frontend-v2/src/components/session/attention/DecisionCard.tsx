@@ -16,6 +16,7 @@ import { TextArea } from "@/components/ui/Field";
 import { StatusLamp } from "@/components/ui/StatusLamp";
 
 import { CopyButton } from "../cards/CopyButton";
+import { useSessionContext } from "../SessionContext";
 import styles from "./DecisionCard.module.css";
 
 interface DecisionCardProps<Id extends string> {
@@ -54,7 +55,8 @@ export function DecisionCard<Id extends string>({
 }: DecisionCardProps<Id>) {
   const [noteOpen, setNoteOpen] = useState(false);
   const [note, setNote] = useState("");
-  const { phase, send, busy: pending, dismiss } = useAskResponder(lockId);
+  const { sessionId, openTerminal } = useSessionContext();
+  const { phase, send, busy: pending, dismiss } = useAskResponder(lockId, sessionId, openTerminal);
   const sending = (id: Id) => phase.state === "sending" && phase.action === id;
   const busy = pending || locked || availability !== "actionable";
 
@@ -72,7 +74,7 @@ export function DecisionCard<Id extends string>({
   };
 
   return (
-    <section className={cx(styles.card, roomy && styles.roomy)} aria-label="Needs your decision">
+    <section className={cx(styles.card, roomy && styles.roomy)} aria-label="Needs your decision" tabIndex={-1} data-decision>
       <div className={styles.head}>
         <span className={styles.lamp}>
           <StatusLamp state="needs" size="sm" flat />

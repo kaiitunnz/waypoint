@@ -91,6 +91,10 @@ export function maxEventId(events: readonly EventRecord[], from: number | null =
   );
 }
 
+export function maxSequence(events: readonly EventRecord[]): number | null {
+  return events.reduce<number | null>((highest, event) => (highest !== null && highest >= event.sequence ? highest : event.sequence), null);
+}
+
 // The events a client has not applied yet, given the highest event id it has: an
 // event carries its id, and a coalesced item keeps its first, so only ids tell
 // a repeated delta from a new one.

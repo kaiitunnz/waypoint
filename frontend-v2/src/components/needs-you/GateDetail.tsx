@@ -5,7 +5,7 @@ import { useServerNow } from "@waypoint/web-core/hooks/useServerNow";
 import { formatSessionTime } from "@waypoint/web-core/sessionPresentation";
 
 import { SourceLine } from "@/components/sessions/SourceLine";
-import { ActionChip } from "@/components/ui/ActionChip";
+import { LoadFailed } from "@/components/ui/LoadFailed";
 import { useShellData } from "@/lib/shell-data";
 
 import { DetailFrame, DetailState } from "./DetailFrame";
@@ -21,14 +21,9 @@ export function GateDetail({ id }: { id: string }) {
   // A gate that was not read may well be waiting still.
   if (!gate && gatesFailed) {
     return (
-      <DetailState
-        title={"Couldn't load board gates"}
-        action={
-          <ActionChip icon="refresh" onClick={retryGates}>
-            Retry
-          </ActionChip>
-        }
-      />
+      <DetailFrame>
+        <LoadFailed title="Couldn't load board gates" onRetry={retryGates} />
+      </DetailFrame>
     );
   }
   if (!gates) return <DetailState title="Loading…" />;

@@ -46,13 +46,15 @@ interface ResumeOptions {
   defaultLaunchEnvByBackend: Record<Backend, Record<string, string>>;
   // Changes refetch, such as a launch target connecting.
   revision: unknown;
-  onError: (message: string) => void;
 }
 
 export interface ResumeState {
   backends: Backend[];
   counts: Record<string, number>;
   loading: boolean;
+  // Why an agent's threads could not be listed, until they are asked for again.
+  listError: string | null;
+  reload: () => void;
   filter: ThreadFilter;
   setFilter: (filter: ThreadFilter) => void;
   query: string;
@@ -92,11 +94,10 @@ export function useResume({
   formAccountProfileId,
   defaultLaunchEnvByBackend,
   revision,
-  onError,
 }: ResumeOptions): ResumeState {
   const backends = useMemo(() => threadDiscoveryBackends(launchable, catalog), [launchable, catalog]);
   const scopeProfile = formAccountProfileId || null;
-  const { threadsByBackend, loadingByBackend, removeThread } = useResumableThreads({
+  const { threadsByBackend, loadingByBackend, removeThread, error: listError, reload } = useResumableThreads({
     host,
     token,
     backends,
@@ -106,7 +107,6 @@ export function useResume({
     enabled,
     revision,
     onAuthFailure: handleAuthFailure,
-    onError,
   });
 
   const [chosenFilter, setFilterState] = useState<ThreadFilter>(() => initialThreadFilter(backends));
@@ -187,6 +187,8 @@ export function useResume({
     backends,
     counts,
     loading,
+    listError,
+    reload,
     filter,
     setFilter,
     query,

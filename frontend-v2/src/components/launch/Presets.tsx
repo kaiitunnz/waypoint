@@ -2,6 +2,9 @@
 
 import { useId, useMemo, useRef, useState } from "react";
 
+import { ApiError } from "@waypoint/web-core/api";
+import { errorSentence } from "@waypoint/web-core/errors";
+
 import type { BackendCatalog } from "@waypoint/web-core/backends";
 import { humaniseBackend } from "@waypoint/web-core/backends";
 import {
@@ -20,6 +23,7 @@ import type {
   UsageProviderOption,
 } from "@waypoint/web-core/types";
 
+import { useFormFailure } from "@/components/errors/useFormFailure";
 import { Button } from "@/components/ui/Button";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { Dialog } from "@/components/ui/Dialog";
@@ -31,6 +35,7 @@ import { SettingsRow } from "@/components/ui/Settings";
 import { Toggle } from "@/components/ui/Toggle";
 import { cx } from "@/lib/cx";
 import { usePointerUI } from "@/lib/layout";
+import { useLatestCallback } from "@/lib/useLatestCallback";
 
 import type { PresetControls, SourceControl } from "./usePresetControls";
 import styles from "./Presets.module.css";
@@ -346,6 +351,7 @@ export function PresetDialogs({
         title="Delete preset"
         detail={controls.pendingDelete ? deletePresetMessage(controls.pendingDelete) : ""}
         confirmLabel="Delete"
+        failureTitle="Couldn't delete the preset"
         onConfirm={controls.confirmDelete}
         onClose={controls.cancelDelete}
       />
@@ -378,10 +384,22 @@ function PresetSaveDialog({
   const [description, setDescription] = useState("");
   const [asDefault, setAsDefault] = useState(false);
   const chips = specSummaryChips(summarizeSpec(spec), profiles, usageProviders);
+  // A name the server will not take, said at its field.
+  const [taken, setTaken] = useState<string | null>(null);
+  const failure = useFormFailure("preset-save");
+  const retry = useLatestCallback(() => void save());
 
-  function save() {
+  async function save() {
     if (!name.trim() || busy) return;
-    void onSave({ name: name.trim(), description: description.trim() || null, spec, is_default: asDefault });
+    setTaken(null);
+    failure.clear();
+    try {
+      await onSave({ name: name.trim(), description: description.trim() || null, spec, is_default: asDefault });
+    } catch (error) {
+      const sentence = errorSentence(error, "Couldn't save the preset");
+      if (error instanceof ApiError && /already exists/i.test(error.message)) setTaken(sentence);
+      else failure.say(error, { title: "Preset not saved", retry });
+    }
   }
 
   return (
@@ -389,7 +407,7 @@ function PresetSaveDialog({
       open
       onClose={onClose}
       title="New preset"
-      onSubmit={save}
+      onSubmit={() => void save()}
       footer={
         <>
           {pointer ? (
@@ -397,7 +415,7 @@ function PresetSaveDialog({
               Cancel
             </Button>
           ) : null}
-          <Button variant="primary" block={!pointer} busy={busy} disabled={!name.trim()} onClick={save}>
+          <Button variant="primary" block={!pointer} busy={busy} disabled={!name.trim()} onClick={() => void save()}>
             Save preset
           </Button>
         </>
@@ -410,8 +428,16 @@ function PresetSaveDialog({
             mono
             data-autofocus=""
             value={name}
-            onChange={(event) => setName(event.target.value)}
+            onChange={(event) => {
+              setName(event.target.value);
+              setTaken(null);
+            }}
           />
+          {taken ? (
+            <p className={styles.fieldError} role="alert">
+              {taken}
+            </p>
+          ) : null}
         </Field>
         <Field label="Description" htmlFor={`${id}-description`}>
           <TextInput id={`${id}-description`} value={description} onChange={(event) => setDescription(event.target.value)} />

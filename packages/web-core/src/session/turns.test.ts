@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { ev } from "../test-helpers";
 import { buildTranscriptItems, itemKey, mergeEvents } from "./transcript";
-import { groupTurns, keepTurnKeys, lastRunIndex, NO_TURN_KEYS, runCallsOf, type TranscriptTurn } from "./turns";
+import { groupTurns, keepTurnKeys, lastRunIndex, NO_TURN_KEYS, runCallsOf, turnStartSequence, type TranscriptTurn } from "./turns";
 
 const call = (seq: number, id: string, tool = "Bash") => ev(seq, "tool_call", "", { item_id: id, tool_name: tool });
 
@@ -149,5 +149,17 @@ describe("keepTurnKeys", () => {
     const split = [...events.slice(0, 3), ev(35, "user_input", "steer"), ...events.slice(3)];
     const keys = keepTurnKeys(turns(split), whole.keys).turns.map((turn) => turn.key);
     expect(new Set(keys).size).toBe(keys.length);
+  });
+});
+
+describe("turnStartSequence", () => {
+  it("names the event each turn begins with, its first call for a run", () => {
+    const events = [ev(1, "user_input", "hi"), call(2, "a"), call(3, "b"), ev(4, "user_input", "more")];
+    expect(turns(events).map(turnStartSequence)).toEqual([events[0].sequence, events[1].sequence, events[3].sequence]);
+  });
+
+  it("begins a streamed reply where its first piece did", () => {
+    const events = [ev(1, "user_input", "hi"), { ...ev(9, "agent_output", "a long reply"), first_sequence: 2 }];
+    expect(turns(events).map(turnStartSequence)).toEqual([1, 2]);
   });
 });

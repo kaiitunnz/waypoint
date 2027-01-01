@@ -13,6 +13,7 @@ import type { SessionRecord } from "@waypoint/web-core/types";
 
 import { ExitedGroup } from "@/components/sessions/ExitedGroup";
 import { RailHeading, RailItem, useRailRows } from "@/components/sessions/RailItem";
+import { SessionListFailed } from "@/components/sessions/SessionListFailed";
 import { SessionMenu, type SessionAction } from "@/components/sessions/SessionMenu";
 import { useSwitcher } from "@/components/sessions/SwitcherProvider";
 import { useExitedSessions } from "@/components/sessions/useExitedSessions";
@@ -186,6 +187,7 @@ export function SessionRail({ currentId, catalog, onAction, control, onNewSessio
         <NewSessionButton onNewSession={onNewSession} />
       </div>
       <div ref={scroller} className={styles.scroll} onScroll={(event) => (scrollTop = event.currentTarget.scrollTop)}>
+        <SessionListFailed line className={styles.failed} />
         {SECTIONS.map((section) => {
           const sessions = grouped[section];
           if (sessions.length === 0) return null;

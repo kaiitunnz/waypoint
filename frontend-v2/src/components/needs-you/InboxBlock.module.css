@@ -98,11 +98,6 @@
   color: var(--muted);
 }
 
-.error {
-  font-size: var(--f-meta);
-  color: var(--error);
-}
-
 .echo {
   display: flex;
   flex-wrap: wrap;

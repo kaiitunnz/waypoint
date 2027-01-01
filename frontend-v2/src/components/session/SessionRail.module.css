@@ -121,3 +121,7 @@
     opacity: 0;
   }
 }
+
+.failed {
+  padding: 8px 16px;
+}

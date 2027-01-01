@@ -32,6 +32,7 @@ import { ExitedGroup } from "./ExitedGroup";
 import { HomeHeader } from "./HomeHeader";
 import { NeedsYouSection } from "./NeedsYouSection";
 import { SearchResults } from "./SearchResults";
+import { SessionListFailed } from "./SessionListFailed";
 import { SessionMenu } from "./SessionMenu";
 import { CompactRow, LiveTile, ResultRow } from "./SessionRows";
 import { useExitedSessions } from "./useExitedSessions";
@@ -154,6 +155,7 @@ export function SessionsHome() {
         agentLabel={agentLabel}
         now={now}
       />
+      <SessionListFailed />
       {cardGroup("Pinned", sections.pinned)}
       {cardGroup("Live", sections.live)}
       {exitedCount > 0 ? (
@@ -202,6 +204,7 @@ export function SessionsHome() {
         onTitle={switcher.open}
       />
       {phone ? <LimitsStrip usage={usage} now={now} catalog={catalog} /> : null}
+      {searching ? <SessionListFailed line className={styles.failed} /> : null}
       {results}
       {sectionsView}
       {phone && !searching ? (

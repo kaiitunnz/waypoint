@@ -42,3 +42,7 @@
   font-size: var(--f-meta);
   color: var(--muted);
 }
+
+.failed {
+  padding: 0 18px 8px;
+}

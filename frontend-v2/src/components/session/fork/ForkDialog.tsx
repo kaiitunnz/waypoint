@@ -2,6 +2,7 @@
 
 import { useRef, useState } from "react";
 
+import { errorSentence } from "@waypoint/web-core/errors";
 import { useForkDialog } from "@waypoint/web-core/hooks/useForkDialog";
 import {
   FORK_END_NOW_LABEL,
@@ -19,10 +20,10 @@ import {
 } from "@waypoint/web-core/session/fork";
 import type { ForkEnd, SessionRecord } from "@waypoint/web-core/types";
 
-import { ActionChip } from "@/components/ui/ActionChip";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { TextInput } from "@/components/ui/Field";
+import { LoadFailed } from "@/components/ui/LoadFailed";
 import { SettingsRow, SettingsSection } from "@/components/ui/Settings";
 import { handleAuthFailure } from "@/lib/auth";
 import { useShellData } from "@/lib/shell-data";
@@ -40,6 +41,7 @@ export function ForkDialog({ session, onClose }: { session: SessionRecord; onClo
   const { host, token } = useShellData();
   const fork = useForkSession(session.id);
   const source = useForkDialog(host, token, session.id, handleAuthFailure);
+  const failed = source.failed ? errorSentence(source.failed, "Couldn't read the conversation") : null;
   // ``null`` while the person has chosen none.
   const [chosen, setChosen] = useState<ForkFrom | null>(null);
   const [end, setEnd] = useState<ForkEnd | null>(null);
@@ -98,6 +100,7 @@ export function ForkDialog({ session, onClose }: { session: SessionRecord; onClo
         open
         onClose={onClose}
         title="Fork session"
+        pageEntry={false}
         onSubmit={ready ? () => void submit() : undefined}
         footer={
           <div className={styles.foot}>
@@ -120,14 +123,7 @@ export function ForkDialog({ session, onClose }: { session: SessionRecord; onClo
             </SettingsSection>
           </div>
           {takesFocus ? <TextInput aria-label="What to cover" placeholder="What to cover" value={focus} onChange={(event) => setFocus(event.target.value)} /> : null}
-          {source.failed && !loaded ? (
-            <div className={styles.failed}>
-              <p className={styles.error}>{source.failed}</p>
-              <ActionChip icon="refresh" onClick={source.retry}>
-                Retry
-              </ActionChip>
-            </div>
-          ) : null}
+          {source.failed && !loaded ? <LoadFailed line title="Couldn't load where to fork" error={failed} onRetry={source.retry} /> : null}
         </div>
       </Dialog>
       <ForkPicker
@@ -146,7 +142,8 @@ export function ForkDialog({ session, onClose }: { session: SessionRecord; onClo
         onClose={() => setPicking(null)}
         onOlder={olderForkStarts(options, end, events) ? source.older : null}
         loadingOlder={source.loadingOlder}
-        error={source.failed}
+        error={failed}
+        onRetry={source.retry}
       />
       <ForkPicker
         open={picking === "to"}
@@ -163,7 +160,8 @@ export function ForkDialog({ session, onClose }: { session: SessionRecord; onClo
         onClose={() => setPicking(null)}
         onOlder={source.older}
         loadingOlder={source.loadingOlder}
-        error={source.failed}
+        error={failed}
+        onRetry={source.retry}
       />
     </>
   );

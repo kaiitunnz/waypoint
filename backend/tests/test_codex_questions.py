@@ -16,6 +16,7 @@ from waypoint.backends.codex.questions import (
     parse_reply,
 )
 from waypoint.questions import QuestionLiveness
+from waypoint.refusals import RefusalError
 from waypoint.runtime import SessionRuntime
 from waypoint.schemas import EventKind, SessionRecord, SessionSource, SessionStatus
 from waypoint.settings import Settings
@@ -217,6 +218,8 @@ async def test_answer_waits_for_a_pending_approval(tmp_path, monkeypatch) -> Non
         )
 
     assert exc.value.status_code == 409
+    assert isinstance(exc.value, RefusalError)
+    assert exc.value.code == "waiting-on-dialog"
     transport.send_input.assert_not_called()
     assert runtime.storage.open_question_tool_use_ids("s1") == ["call_1"]
 
@@ -230,6 +233,8 @@ async def test_answer_rejects_a_closed_question(tmp_path, monkeypatch) -> None:
             runtime, runtime.get_session("s1"), "A", "call_1", None
         )
     assert exc.value.status_code == 400
+    assert isinstance(exc.value, RefusalError)
+    assert exc.value.code == "request-closed"
 
 
 async def test_liveness_closes_questions_from_another_thread(tmp_path) -> None:

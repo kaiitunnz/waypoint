@@ -16,7 +16,7 @@ interface SettingsFooterProps {
 }
 
 export function SettingsFooter({ controller, onDone, onApply, applyRef }: SettingsFooterProps) {
-  const { loading, applying, applyFailure, plan, applyDisabled } = controller;
+  const { loading, applying, plan, applyDisabled } = controller;
   const { warnings } = plan;
   return (
     <div className={styles.footer}>
@@ -29,11 +29,6 @@ export function SettingsFooter({ controller, onDone, onApply, applyRef }: Settin
             </p>
           ))}
         </div>
-      ) : null}
-      {applyFailure ? (
-        <p className={styles.error} role="alert">
-          {applyFailure}
-        </p>
       ) : null}
       <div className={styles.actions}>
         <Button variant="text" disabled={applying} onClick={onDone}>

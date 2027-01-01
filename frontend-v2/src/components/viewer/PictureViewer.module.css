@@ -14,6 +14,10 @@
   -webkit-tap-highlight-color: transparent;
 }
 
+.viewer :where(button) {
+  -webkit-tap-highlight-color: initial;
+}
+
 .viewer :where(:focus-visible) {
   outline-color: var(--viewer-ring);
 }
@@ -197,6 +201,7 @@
   z-index: var(--z-overlay);
   inset: 0;
   touch-action: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .spinner {
@@ -338,10 +343,13 @@
     margin-inline: 76px;
   }
 
-  /* A picture's transparent parts stand on the solid dark, not on the page. */
   .box {
     border-radius: var(--r-sm);
     overflow: hidden;
+  }
+
+  /* Once drawn, a picture's transparent parts stand on the solid dark, not on the page. */
+  .box[data-keep] {
     background: var(--viewer-bg);
   }
 

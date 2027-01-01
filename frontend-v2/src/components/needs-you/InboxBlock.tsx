@@ -3,6 +3,7 @@
 import { useRef, type KeyboardEvent } from "react";
 
 import { attachFromPaste } from "@waypoint/web-core/fileDrop";
+import { errorSentence } from "@waypoint/web-core/errors";
 import { useElementFileDrop } from "@waypoint/web-core/hooks/useElementFileDrop";
 import { useInboxBlock, type InboxBlockController } from "@waypoint/web-core/hooks/useInboxBlock";
 import { blockAnswerEcho, blockEditLabel, isDecisionBlock, type InboxDecisionBlock } from "@waypoint/web-core/inbox";
@@ -125,7 +126,7 @@ export function ReplyEditor({ block, controller }: { block: InboxBlock; controll
       </div>
       {controller.error ? (
         <p className={styles.error} role="alert">
-          {controller.error}
+          {errorSentence(controller.error, "Couldn't save")}
         </p>
       ) : null}
     </>

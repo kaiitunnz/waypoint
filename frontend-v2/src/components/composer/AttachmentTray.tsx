@@ -1,4 +1,5 @@
 import { filesSummary, formatFileSize, typeTag } from "@waypoint/web-core/attachments";
+import { errorSentence } from "@waypoint/web-core/errors";
 import type { PendingAttachment } from "@waypoint/web-core/hooks/useAttachments";
 import { pendingPictures } from "@waypoint/web-core/pictures";
 
@@ -45,7 +46,7 @@ export function AttachmentTray({ items, onRemove, onRetry, onClear, locked }: At
             <li
               key={item.localId}
               className={cx(styles.chip, item.status === "error" && styles.failed)}
-              title={item.error ?? (item.referenced ? `${item.name} (linked)` : item.name)}
+              title={item.error ? errorSentence(item.error, "Upload failed") : item.referenced ? `${item.name} (linked)` : item.name}
             >
               <FileThumb className={styles.thumb} src={null} />
               <span className={styles.text}>

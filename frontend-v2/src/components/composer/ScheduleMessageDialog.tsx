@@ -2,6 +2,7 @@
 
 import { useId, useState } from "react";
 
+import { errorSentence } from "@waypoint/web-core/errors";
 import { createMessageSchedule, isAuthError } from "@waypoint/web-core/api";
 import { defaultRecurrenceState, type RecurrenceState, type TimingMode } from "@waypoint/web-core/recurrence";
 import {
@@ -104,7 +105,7 @@ export function ScheduleMessageDialog({
         handleAuthFailure();
         return;
       }
-      const message = err instanceof Error ? err.message : "failed to schedule message";
+      const message = errorSentence(err, "Couldn't schedule the message");
       if (shown.current) setError(message);
       else toast({ message, tone: "error" });
     } finally {

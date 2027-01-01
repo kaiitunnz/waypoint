@@ -13,6 +13,8 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 
+import { errorSentence } from "@waypoint/web-core/errors";
+
 import { cx } from "@/lib/cx";
 
 import { Icon } from "./Icon";
@@ -96,7 +98,12 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const dismiss = useCallback((key: string) => remove((entry) => entry.key === key), [remove]);
 
   const toast = useCallback(
-    (options: ToastOptions) => {
+    (given: ToastOptions) => {
+      // An error reads as a sentence, never as the browser's words or the server's own token.
+      const options =
+        given.tone === "error" && typeof given.message === "string"
+          ? { ...given, message: errorSentence(given.message, given.message) }
+          : given;
       const id = next.current++;
       // An error waits for the person to dismiss it.
       const duration = options.duration !== undefined ? options.duration : options.tone === "error" ? null : TOAST_DURATION_MS;

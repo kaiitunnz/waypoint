@@ -179,7 +179,7 @@ function LaunchSurface({
   const [busy, setBusy] = useState(false);
   // What went wrong; a failed launch can be retried, a failed list only dismissed.
   const [failure, setFailure] = useState<{ message: string; retry: boolean } | null>(null);
-  const reportError = useCallback((message: string) => setFailure({ message, retry: false }), []);
+  const reportError = useCallback((message: string) => setFailure({ message: errorSentence(message, "Something went wrong"), retry: false }), []);
   const [rejectedCwd, setCwdError] = useState<string | null>(null);
   // The folder error belongs to the folder the server rejected.
   const cwdError = rejectedCwd !== null && form.cwd === rejectedCwd ? rejectedCwd : null;
@@ -348,7 +348,7 @@ function LaunchSurface({
   // What went wrong with the session's variables outranks a failed launch: nothing launches without them.
   const problem =
     chosen?.error != null
-      ? { message: `Couldn't read this session's variables: ${chosen.error}`, retry: chosen.retry, retryDisabled: false, dismiss: null }
+      ? { message: `Couldn't read this session's variables. ${errorSentence(chosen.error, "Try again")}`, retry: chosen.retry, retryDisabled: false, dismiss: null }
       : failure
         ? { message: failure.message, retry: failure.retry ? submit : null, retryDisabled: busy || blocked, dismiss: () => setFailure(null) }
         : null;

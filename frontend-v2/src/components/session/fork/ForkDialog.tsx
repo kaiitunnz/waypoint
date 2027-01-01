@@ -2,6 +2,7 @@
 
 import { useRef, useState } from "react";
 
+import { errorSentence } from "@waypoint/web-core/errors";
 import { useForkDialog } from "@waypoint/web-core/hooks/useForkDialog";
 import {
   FORK_END_NOW_LABEL,
@@ -40,6 +41,7 @@ export function ForkDialog({ session, onClose }: { session: SessionRecord; onClo
   const { host, token } = useShellData();
   const fork = useForkSession(session.id);
   const source = useForkDialog(host, token, session.id, handleAuthFailure);
+  const failed = source.failed ? errorSentence(source.failed, "Couldn't read the conversation") : null;
   // ``null`` while the person has chosen none.
   const [chosen, setChosen] = useState<ForkFrom | null>(null);
   const [end, setEnd] = useState<ForkEnd | null>(null);
@@ -122,7 +124,7 @@ export function ForkDialog({ session, onClose }: { session: SessionRecord; onClo
           {takesFocus ? <TextInput aria-label="What to cover" placeholder="What to cover" value={focus} onChange={(event) => setFocus(event.target.value)} /> : null}
           {source.failed && !loaded ? (
             <div className={styles.failed}>
-              <p className={styles.error}>{source.failed}</p>
+              <p className={styles.error}>{failed}</p>
               <ActionChip icon="refresh" onClick={source.retry}>
                 Retry
               </ActionChip>
@@ -146,7 +148,7 @@ export function ForkDialog({ session, onClose }: { session: SessionRecord; onClo
         onClose={() => setPicking(null)}
         onOlder={olderForkStarts(options, end, events) ? source.older : null}
         loadingOlder={source.loadingOlder}
-        error={source.failed}
+        error={failed}
       />
       <ForkPicker
         open={picking === "to"}
@@ -163,7 +165,7 @@ export function ForkDialog({ session, onClose }: { session: SessionRecord; onClo
         onClose={() => setPicking(null)}
         onOlder={source.older}
         loadingOlder={source.loadingOlder}
-        error={source.failed}
+        error={failed}
       />
     </>
   );

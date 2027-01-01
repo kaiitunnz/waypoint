@@ -875,7 +875,8 @@ def turn_diff_turn(metadata: Mapping[str, Any]) -> str | None:
 
 # The header line of a file's diff that names the blob it started from.
 _INDEX_LINE = re.compile(r"^index ([0-9a-f]+)\.\.[0-9a-f]", re.MULTILINE)
-# The header line that names its path at that start; a new or empty file has none.
+# The header line that names its path at that start; a new file has none, nor does
+# one with no hunk.
 _LEFT_PATH = re.compile(r"^--- a/(.*)$", re.MULTILINE)
 
 

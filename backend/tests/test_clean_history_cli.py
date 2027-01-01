@@ -4,6 +4,7 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 from typing import Any
+from unittest.mock import MagicMock
 
 import click
 import httpx
@@ -82,14 +83,20 @@ def test_a_dry_run_says_what_it_would_free_and_the_next_step(tmp_path: Path) -> 
     assert "GB free" in result.output
 
 
-def test_the_vacuum_is_told_four_times_the_cleaned_size_on_one_disk(
+def test_the_vacuum_is_told_twice_the_cleaned_size_for_each_of_its_files(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("SQLITE_TMPDIR", str(tmp_path))
+    database = tmp_path / "waypoint.db"
+    together = _vacuum_advice(database, 1_000_000_000)
+    elsewhere = MagicMock(spec=Path)
+    elsewhere.stat.return_value.st_dev = -1
+    monkeypatch.setattr("waypoint.cli._sqlite_temp_dir", lambda: elsewhere)
 
-    advice = _vacuum_advice(tmp_path / "waypoint.db", 1_000_000_000)
+    apart = _vacuum_advice(database, 1_000_000_000)
 
-    assert "up to 4.0 GB free on the disk that holds" in advice
+    assert "up to 4.0 GB free on the disk that holds" in together
+    assert "up to 2.0 GB free beside the database" in apart
 
 
 def _has_index(tmp_path: Path, name: str) -> bool:

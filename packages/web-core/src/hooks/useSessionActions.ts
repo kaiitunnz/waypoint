@@ -10,6 +10,7 @@ import {
   setSessionPinned,
   setSessionTitle,
 } from "../api";
+import { ConnectCancelled, type Connected } from "../errors";
 import { revertTitle } from "../sessionActions";
 import { draftStore } from "../session/draftStore";
 import {
@@ -45,6 +46,8 @@ export function useSessionActions(
   feed: FeedMutations,
   onError: (message: string) => void,
   onAuthFailure?: () => void,
+  // Where given, reconnecting asks for the host's password when it needs one.
+  connected?: Connected,
 ): SessionActions {
   const { upsertSession, removeSessions, patchSession } = feed;
   return useMemo(() => {
@@ -53,6 +56,7 @@ export function useSessionActions(
         await run();
       } catch (error) {
         onFail?.();
+        if (error instanceof ConnectCancelled) return;
         if (isAuthError(error)) {
           onAuthFailure?.();
           return;
@@ -87,8 +91,10 @@ export function useSessionActions(
       },
       terminate: (sessionId) =>
         attempt(() => postAction(host, token, sessionId, "terminate"), "failed to terminate"),
-      reattach: (sessionId) =>
-        attempt(() => postAction(host, token, sessionId, "reattach"), "failed to reconnect"),
+      reattach: (sessionId) => {
+        const reattach = () => postAction(host, token, sessionId, "reattach");
+        return attempt(() => (connected ? connected(reattach) : reattach()), "failed to reconnect");
+      },
       remove: (sessionId, onRemoved) =>
         attempt(async () => {
           await deleteSession(host, token, sessionId);
@@ -106,5 +112,5 @@ export function useSessionActions(
           invalidateSessionHistory(host);
         }, "failed to delete exited sessions"),
     };
-  }, [host, token, upsertSession, removeSessions, patchSession, onError, onAuthFailure]);
+  }, [host, token, upsertSession, removeSessions, patchSession, onError, onAuthFailure, connected]);
 }

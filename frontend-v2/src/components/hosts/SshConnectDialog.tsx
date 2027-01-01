@@ -2,10 +2,11 @@
 
 import { useState } from "react";
 
+import { errorSentence } from "@waypoint/web-core/errors";
 import type { SshConnectOutcome } from "@waypoint/web-core/hooks/useLaunchTargets";
 
 import { Button } from "@/components/ui/Button";
-import { Dialog } from "@/components/ui/Dialog";
+import { Modal } from "@/components/ui/Dialog";
 import { Field, PasswordInput } from "@/components/ui/Field";
 
 import styles from "./SshConnectDialog.module.css";
@@ -14,11 +15,16 @@ interface SshConnectDialogProps {
   targetName: string;
   onConnect: (password: string) => Promise<SshConnectOutcome>;
   onClose: () => void;
+  // Set where something waits on the connection: what goes on once connected.
+  verb?: string;
 }
 
+// What starts a session, rather than going on with one.
+const STARTS = new Set(["launch", "schedule", "resume", "attach"]);
+
 // Asks for a password-auth target's SSH password. It lives in this component's
-// state only and is gone when it closes.
-export function SshConnectDialog({ targetName, onConnect, onClose }: SshConnectDialogProps) {
+// state only and is gone when it closes. A modal on touch too: it may stand over a sheet.
+export function SshConnectDialog({ targetName, onConnect, onClose, verb }: SshConnectDialogProps) {
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -32,12 +38,17 @@ export function SshConnectDialog({ targetName, onConnect, onClose }: SshConnectD
     if (outcome.connected) {
       onClose();
     } else {
-      setError(outcome.detail ?? "Authentication failed");
+      setError(errorSentence(outcome.detail, "Authentication failed"));
     }
   }
 
   const body = (
     <div className={styles.form}>
+      {verb ? (
+        <p>
+          {targetName} needs its password before {STARTS.has(verb) ? "a session can start on it" : "this session can go on"}.
+        </p>
+      ) : null}
       <Field label="SSH password" htmlFor="ssh-password">
         <PasswordInput
           id="ssh-password"
@@ -63,12 +74,12 @@ export function SshConnectDialog({ targetName, onConnect, onClose }: SshConnectD
         Cancel
       </Button>
       <Button variant="primary" busy={busy} disabled={!password} onClick={() => void submit()}>
-        {busy ? "Connecting" : "Connect"}
+        {busy ? "Connecting" : verb ? `Connect and ${verb}` : "Connect"}
       </Button>
     </>
   );
   return (
-    <Dialog
+    <Modal
       open
       title={`Connect to ${targetName}`}
       onClose={onClose}
@@ -76,6 +87,6 @@ export function SshConnectDialog({ targetName, onConnect, onClose }: SshConnectD
       footer={footer}
     >
       {body}
-    </Dialog>
+    </Modal>
   );
 }

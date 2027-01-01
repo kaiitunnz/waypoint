@@ -72,3 +72,31 @@ export function refusalKind(error: unknown): RefusalKind | null {
   if (error.status >= 500 || error.status === 408 || error.status === 429) return null;
   return "refused";
 }
+
+// Wraps a call that may need its SSH host connected first, as `withConnection` does.
+export type Connected = <T>(run: () => Promise<T>) => Promise<T>;
+
+// The person backed out of connecting the host, so what they asked for does not run.
+export class ConnectCancelled extends Error {
+  constructor() {
+    super("connecting was cancelled");
+    this.name = "ConnectCancelled";
+  }
+}
+
+// Runs `run`; where the server refuses it for want of an SSH connection, connects the host and
+// runs it again. `connect` gets the target the refusal names, if any, and resolves false where
+// the person backs out.
+export async function withConnection<T>(
+  run: () => Promise<T>,
+  connect: (targetId: string | null) => Promise<boolean>,
+): Promise<T> {
+  try {
+    return await run();
+  } catch (error) {
+    if (refusalKind(error) !== "ssh-master-required") throw error;
+    const targetId = error instanceof ApiError ? error.launchTargetId : null;
+    if (!(await connect(targetId))) throw new ConnectCancelled();
+    return run();
+  }
+}

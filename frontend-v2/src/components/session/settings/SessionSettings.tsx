@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { replacementQuestion, type AssistantQuestion } from "@waypoint/web-core/assistant";
 
@@ -8,6 +8,7 @@ import { assistantSettingsControls, useSessionSettings } from "@waypoint/web-cor
 import { useSwitchBackConfirmation } from "@waypoint/web-core/hooks/useSwitchBackConfirmation";
 import type { AssistantSettingsSource, SessionRecord } from "@waypoint/web-core/types";
 
+import { useErrorDialogs } from "@/components/errors/ErrorDialogs";
 import { SwitchBackDialog } from "@/components/session/SwitchBackDialog";
 import { ActionChip } from "@/components/ui/ActionChip";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
@@ -44,6 +45,9 @@ export function SessionSettings({ session, assistant, onApplied, onDone, stayOpe
   // The restart question after a switch back that could not be picked in place.
   const restartConfirm = useSwitchBackConfirmation(session, catalog);
   const applyButton = useRef<HTMLButtonElement>(null);
+  const { connected } = useErrorDialogs();
+  const targetId = session.launch_target_id;
+  const applyConnected = useCallback(<T,>(run: () => Promise<T>) => connected(run, { verb: "apply", targetId }), [connected, targetId]);
   const controller = useSessionSettings({
     host,
     token,
@@ -56,6 +60,7 @@ export function SessionSettings({ session, assistant, onApplied, onDone, stayOpe
     assistantControls,
     endedWord: "exited",
     confirmRestart: restartConfirm.ask,
+    connected: applyConnected,
   });
   const { loading, loadError, applying, dirty } = controller;
   useEffect(() => {

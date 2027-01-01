@@ -1,7 +1,15 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { ApiError } from "./api";
-import { errorSentence, isAgentNotReady, NOT_READY_MESSAGE, OFFLINE_MESSAGE, refusalKind } from "./errors";
+import {
+  ConnectCancelled,
+  errorSentence,
+  isAgentNotReady,
+  NOT_READY_MESSAGE,
+  OFFLINE_MESSAGE,
+  refusalKind,
+  withConnection,
+} from "./errors";
 
 const FALLBACK = "failed to save";
 
@@ -65,5 +73,30 @@ describe("refusalKind", () => {
     }
     expect(refusalKind(new ApiError("the agent is not ready for a reply to this question yet", 409))).toBeNull();
     expect(refusalKind(new Error("nothing to send"))).toBeNull();
+  });
+});
+
+describe("withConnection", () => {
+  const refused = () => new ApiError("ssh-master-required", 409, null, { code: "ssh-master-required", launchTargetId: "pw" });
+
+  it("connects the host the refusal names and runs again", async () => {
+    const run = vi.fn().mockRejectedValueOnce(refused()).mockResolvedValue("done");
+    const connect = vi.fn().mockResolvedValue(true);
+    await expect(withConnection(run, connect)).resolves.toBe("done");
+    expect(connect).toHaveBeenCalledWith("pw");
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not run again where the person backs out", async () => {
+    const run = vi.fn().mockRejectedValue(refused());
+    await expect(withConnection(run, async () => false)).rejects.toBeInstanceOf(ConnectCancelled);
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves any other failure as it is", async () => {
+    const error = new ApiError("no", 400);
+    const connect = vi.fn();
+    await expect(withConnection(() => Promise.reject(error), connect)).rejects.toBe(error);
+    expect(connect).not.toHaveBeenCalled();
   });
 });

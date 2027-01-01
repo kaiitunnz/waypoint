@@ -3,11 +3,13 @@
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 
-import { forkSession } from "@waypoint/web-core/api";
+import { forkSession, isAuthError } from "@waypoint/web-core/api";
+import { ConnectCancelled, errorSentence, refusalKind } from "@waypoint/web-core/errors";
 import { ComposerHandoff } from "@waypoint/web-core/session/composerHandoff";
 import { draftStore } from "@waypoint/web-core/session/draftStore";
 import type { ForkPoints } from "@waypoint/web-core/types";
 
+import { useErrorDialogs } from "@/components/errors/ErrorDialogs";
 import { usePointerUI } from "@/lib/layout";
 import { useShellData } from "@/lib/shell-data";
 import { useFailureToast } from "@/lib/useFailureToast";
@@ -29,13 +31,14 @@ export function useForkSession(sessionId: string) {
   const { host, token } = useShellData();
   const router = useRouter();
   const reportFailure = useFailureToast();
+  const { connected, refuse } = useErrorDialogs();
   const pointer = usePointerUI();
   const mounted = useMountedRef();
   return useCallback(
     async (points: ForkPoints | undefined, { draft, beforeOpen }: ForkThen = {}): Promise<boolean> => {
       const handoff = new ComposerHandoff();
       try {
-        const made = await handoff.duringReplacement(sessionId, pointer, () => forkSession(host, token, sessionId, points));
+        const made = await connected(() => handoff.duringReplacement(sessionId, pointer, () => forkSession(host, token, sessionId, points)), { verb: "fork" });
         if (draft !== undefined) draftStore.write(host, made.id, draft);
         if (!mounted.current) return true;
         opening.set(made.id, handoff);
@@ -43,11 +46,14 @@ export function useForkSession(sessionId: string) {
         router.push(`/session/${made.id}`);
         return true;
       } catch (error) {
-        reportFailure(error, "Couldn't fork the session");
+        if (error instanceof ConnectCancelled) return false;
+        // A refusal is answered where it was asked; a failure may go through on another try.
+        if (refusalKind(error) && !isAuthError(error)) refuse({ title: "Session not forked", detail: errorSentence(error, "Couldn't fork the session") });
+        else reportFailure(error, "Couldn't fork the session");
         return false;
       }
     },
-    [sessionId, host, token, router, reportFailure, pointer, mounted],
+    [sessionId, host, token, router, reportFailure, connected, refuse, pointer, mounted],
   );
 }
 

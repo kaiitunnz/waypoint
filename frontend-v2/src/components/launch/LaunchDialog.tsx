@@ -7,13 +7,14 @@ import { attachTmux, createSchedule, createSession } from "@waypoint/web-core/ap
 import type { LaunchContext } from "@waypoint/web-core/hooks/useLaunchContext";
 import { useLaunchForm } from "@waypoint/web-core/hooks/useLaunchForm";
 import { attachRequest, attachTargetError } from "@waypoint/web-core/launch/attach";
+import { ConnectCancelled, errorSentence } from "@waypoint/web-core/errors";
 import { classifyLaunchFailure } from "@waypoint/web-core/launch/failure";
 import { openingPreset, type PresetSelection } from "@waypoint/web-core/launch/presets";
 import { withScheduleTiming } from "@waypoint/web-core/launch/schedule";
 import { sessionHref } from "@waypoint/web-core/shellNav";
 import { pushRecentCwd, readRecentCwds } from "@waypoint/web-core/store";
 
-import { SshConnectDialog } from "@/components/hosts/SshConnectDialog";
+import { useErrorDialogs } from "@/components/errors/ErrorDialogs";
 import { ActionChip } from "@/components/ui/ActionChip";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
@@ -182,7 +183,7 @@ function LaunchSurface({
   const [rejectedCwd, setCwdError] = useState<string | null>(null);
   // The folder error belongs to the folder the server rejected.
   const cwdError = rejectedCwd !== null && form.cwd === rejectedCwd ? rejectedCwd : null;
-  const [sshRetry, setSshRetry] = useState<(() => void) | null>(null);
+  const { connected } = useErrorDialogs();
   const [attach, setAttach] = useState<AttachState>({ target: "", agent: form.backend, title: "" });
   const [schedule, setSchedule] = useState<ScheduleState>(initialScheduleState);
   // Keeps the state object when nothing changes, so a repeated report renders nothing.
@@ -222,14 +223,14 @@ function LaunchSurface({
     setBusy(true);
     setFailure(null);
     try {
-      await action();
+      await connected(action, { verb: mode === "new" ? "launch" : mode, targetId: activeTarget?.id });
     } catch (error) {
+      if (error instanceof ConnectCancelled) return;
       const outcome = classifyLaunchFailure(error, fallback);
       if (outcome.kind === "auth") handleAuthFailure();
       else if (outcome.kind === "cwd" && folder?.field) setCwdError(folder.cwd);
       else if (outcome.kind === "cwd") setFailure({ message: folder ? `Folder not found: ${folder.cwd}` : "Folder not found", retry: true });
-      else if (outcome.kind === "ssh" && activeTarget) setSshRetry(() => () => void run(action, fallback, folder));
-      else setFailure({ message: outcome.message, retry: true });
+      else setFailure({ message: errorSentence(outcome.message, fallback), retry: true });
     } finally {
       setBusy(false);
     }
@@ -426,17 +427,6 @@ function LaunchSurface({
         profiles={form.caps.accountProfiles}
         usageProviders={form.usageProviderOptions}
       />
-      {sshRetry && activeTarget ? (
-        <SshConnectDialog
-          targetName={activeTarget.name}
-          onConnect={async (password) => {
-            const outcome = await launchTargets.connect(activeTarget.id, password);
-            if (outcome.connected) queueMicrotask(sshRetry);
-            return outcome;
-          }}
-          onClose={() => setSshRetry(null)}
-        />
-      ) : null}
     </>
   );
 }

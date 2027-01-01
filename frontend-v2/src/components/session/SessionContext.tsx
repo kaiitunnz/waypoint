@@ -28,12 +28,12 @@ interface SessionContextValue {
   // The stream's `socketOpens`; absent where no socket feeds the content.
   socketOpens?: number;
   // Tells the transcript the person sent something that shows no message at once.
-  noteSend: () => void;
+  noteSend?: () => void;
 }
 
 // For cards outside a session screen, which has no explorer to open a path in.
 export function detachedContext(host: string, token: string, sessionId = "", cwd = "", agentName = ""): SessionContextValue {
-  return { host, token, sessionId, cwd, agentName, full: false, structured: true, exited: false, openFiles: null, openPath: null, openDiff: null, noteSend: () => {} };
+  return { host, token, sessionId, cwd, agentName, full: false, structured: true, exited: false, openFiles: null, openPath: null, openDiff: null };
 }
 
 const SessionContext = createContext<SessionContextValue | null>(null);

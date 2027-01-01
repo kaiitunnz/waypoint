@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import { arrivedUnder, FOLLOWING, leftEnd, lifted, moved, regained, resized, scrolled, sent, settled, toggled, uncovered, type CoveredView, type Extent, type Follow } from "@waypoint/web-core/session/follow";
+import { arrivedUnder, FOLLOWING, moved, regained, resized, scrolled, sent, settled, toggled, uncovered, type CoveredView, type Extent, type Follow } from "@waypoint/web-core/session/follow";
 import type { TranscriptTurn } from "@waypoint/web-core/session/turns";
 
 // How many turns in view are remembered, so one that is replaced or hidden leaves another to hold by.
@@ -243,9 +243,10 @@ export function useTranscriptScroll(turns: TranscriptTurn[], sendCount: number, 
   // Lets go for a move of the person's that no scroll event has reported yet, which a pin to the end would undo.
   const heed = useCallback(
     (el: Element) => {
-      const last = placed.current;
-      if (!last || !follow.current.following || !leftEnd(extentOf(el), last)) return;
-      setFollow(lifted(extentOf(el)));
+      if (!placed.current || !follow.current.following) return;
+      const next = scrolled(follow.current, extentOf(el), placed.current);
+      if (next.following) return;
+      setFollow(next);
       setAway(true);
     },
     [setFollow],

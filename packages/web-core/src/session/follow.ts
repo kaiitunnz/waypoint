@@ -12,8 +12,7 @@ export interface Follow {
   hold: { scrollTop: number } | null;
   // How far the view has moved back down since it last moved up.
   down?: number;
-  // What the person sends takes a view that let go back to the end: a fold held it there from a followed
-  // view, or their own scroll left it within FOLLOW_PX.
+  // What the person sends takes this view back to the end.
   resumeOnSend?: boolean;
 }
 
@@ -34,10 +33,10 @@ export function settled(state: Follow, closing: boolean, scrollTop: number, from
   return held(scrollTop, state.resumeOnSend);
 }
 
-// The view's offset, its content's height and its own.
 export interface Extent {
   top: number;
   height: number;
+  // The view's own height.
   view: number;
 }
 
@@ -46,22 +45,19 @@ const gapOf = ({ top, height, view }: Extent) => height - view - top;
 // Whether the person moved the view up, off the end, since it was `seen`. The layout moves it up too: under
 // content that got shorter or a view that changed height, and on the way back from a bounce past the end,
 // which stops on it.
-export function leftEnd(now: Extent, seen: Extent): boolean {
+function leftEnd(now: Extent, seen: Extent): boolean {
   return now.top < seen.top && now.height >= seen.height && now.view === seen.view && gapOf(seen) > -1 && gapOf(now) > 0.5;
 }
-
-// The view held where the person's move up left it.
-export const lifted = (now: Extent): Follow => away(gapOf(now) <= FOLLOW_PX);
 
 export function scrolled(state: Follow, now: Extent, seen: Extent): Follow {
   // A scroll that leaves the held view where it was put is not the person's.
   if (state.hold?.scrollTop === now.top) return state;
-  if (leftEnd(now, seen)) return lifted(now);
+  if (leftEnd(now, seen)) return away(gapOf(now) <= FOLLOW_PX);
   // Nothing but the person's move up lets go of the end.
   if (state.following) return state;
   // Content that lands above pushes the view down, and so does a view that changes height.
-  const moved = now.view === seen.view ? now.top - seen.top - Math.max(0, now.height - seen.height) : 0;
-  const down = now.top < seen.top ? 0 : (state.down ?? 0) + Math.max(0, moved);
+  const step = now.view === seen.view ? now.top - seen.top - Math.max(0, now.height - seen.height) : 0;
+  const down = now.top < seen.top ? 0 : (state.down ?? 0) + Math.max(0, step);
   const gap = gapOf(now);
   if (gap < FOLLOW_PX && (down >= REJOIN_PX || (now.top > seen.top && gap <= 1))) return FOLLOWING;
   // A scroll off a held view is the person's, and forgets what the hold remembered.

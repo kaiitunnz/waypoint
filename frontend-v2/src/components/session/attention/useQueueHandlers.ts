@@ -32,7 +32,7 @@ export function useQueueHandlers(scheduled: ScheduledMessages): QueueHandlers {
   const release = (target: Parameters<typeof releaseHeldMessages>[2], fallback: string) =>
     run(async () => {
       await releaseHeldMessages(host, token, target);
-      noteSend();
+      noteSend?.();
     }, fallback);
   const onAction = async (item: QueueItem, action: QueueAction) => {
     if (item.kind === "scheduled") {
@@ -40,7 +40,7 @@ export function useQueueHandlers(scheduled: ScheduledMessages): QueueHandlers {
       if (action === "sendNow") {
         await run(async () => {
           const held = await scheduled.sendNow(item.id);
-          if (!held) noteSend();
+          if (!held) noteSend?.();
           toast({ message: sendNowOutcome(held) });
         }, "Could not send the message");
       }

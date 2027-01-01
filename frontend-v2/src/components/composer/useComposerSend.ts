@@ -133,7 +133,7 @@ export function useComposerSend({
       setDraft(origin.rest);
       resetCompletions();
       // The server records a command as the human's message itself.
-      if (payload.shell) noteSend();
+      if (payload.shell) noteSend?.();
       else settle = onPending(payload.text, sent);
     }
     try {
@@ -176,7 +176,7 @@ export function useComposerSend({
         });
         delivered = true;
         // An idle session takes it at once.
-        if (payload.mode === "with_previous" && session?.status === "idle") noteSend();
+        if (payload.mode === "with_previous" && session?.status === "idle") noteSend?.();
         setDraft((current) => (current === origin.draft ? origin.rest : current));
         resetCompletions();
         attachments.release(payload.attachmentIds);

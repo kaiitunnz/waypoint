@@ -65,7 +65,7 @@ export function DecisionAsk({ ask, agent, now, openHref }: DecisionAskProps) {
     return (
       <AskCard ask={ask} agent={agent} now={now} linked={openHref === undefined}>
         {headline}
-        <div className={cx(styles.review, path && !command && !gist && styles.lone)}>
+        <div className={cx(styles.review, path && !gist && styles.lone)}>
           <div>
             {command}
             {path}

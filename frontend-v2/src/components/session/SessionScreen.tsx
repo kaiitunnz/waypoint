@@ -66,7 +66,7 @@ import { DensityToggle } from "./DensityToggle";
 import { useForkHandoff } from "./fork/forkHandoff";
 import { MessageForkProvider } from "./fork/MessageFork";
 import { useNewSession } from "./newSession/useNewSession";
-import { panelToggle, type PanelControl } from "./PanelButton";
+import { panelToggle } from "./PanelButton";
 import { screenMenus } from "./screenMenus";
 import { AskControllerProvider, SessionContextProvider } from "./SessionContext";
 import { SessionBar } from "./SessionBar";
@@ -160,13 +160,9 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
     },
     [onViewChange],
   );
-  // The side pane folds away while the Terminal view shows; its toggle opens it
-  // for this visit only.
-  const [paneBesideTerminal, setPaneBesideTerminal] = useState(false);
   const switchView = (next: SessionView) => {
     if (next === view || settingsBusy) return;
     setView(next);
-    setPaneBesideTerminal(false);
   };
   const goHome = useCallback(() => router.replace("/"), [router]);
   // The rail's menus act on any session; only a change to the open one affects this screen.
@@ -373,16 +369,7 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
   const terminalViewRef = useRef<HTMLElement>(null);
   const columns = panels.mode === "columns";
   const railColumn = panels.rail.inColumn;
-  const sidePane: PanelControl =
-    columns && terminalView
-      ? {
-          open: paneBesideTerminal,
-          inColumn: paneBesideTerminal,
-          toggle: () => setPaneBesideTerminal((open) => !open),
-          show: () => setPaneBesideTerminal(true),
-        }
-      : panels.pane;
-  const paneColumn = sidePane.inColumn;
+  const paneColumn = panels.pane.inColumn;
   const paneWide = isWidePaneTab(paneTab);
   const { railColumnOpen } = panels;
   // The rail folds by how much of the screen the open pane leaves the conversation, judged where the screen is measured.
@@ -412,14 +399,14 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
     setSettingsMounted(false);
     setPaneTab((tab) => (tab === "settings" ? "overview" : tab));
   };
-  // Closing the pane any way (its toggle, the drawer's scrim, the Terminal view) ends the settings draft.
+  // Closing the pane any way (its toggle, the drawer's scrim) ends the settings draft.
   if (!paneColumn && panels.drawer !== "pane" && settingsMounted) {
     setSettingsMounted(false);
     if (paneTab === "settings") setPaneTab("overview");
   }
   const openPaneSettings = () => {
     selectPaneTab("settings");
-    sidePane.show();
+    panels.pane.show();
   };
   // Brings the explorer up where this screen has room for it: the pane's tab, the pane as a drawer, or the phone's sheet.
   const showWorkspace = (tab: "files" | "changes") => {
@@ -428,7 +415,7 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
       return;
     }
     selectPaneTab(tab);
-    sidePane.show();
+    panels.pane.show();
   };
   // A changed file's diff: the Changes tab where the screen has a pane, the file view of the phone's sheet elsewhere.
   const openChange = (path: string) => {
@@ -530,7 +517,7 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
   const paneProps = {
     tab: paneTab,
     onTab: selectPaneTab,
-    control: sidePane,
+    control: panels.pane,
     tabsLocked: settingsBusy,
     settings: paneSettingsView,
     settingsStaged,
@@ -639,7 +626,7 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
                     agent={agent}
                     onSwitch={switcher.open}
                     rail={chrome.rail ? panels.rail : undefined}
-                    pane={sidePane}
+                    pane={panels.pane}
                     view={viewSwitch}
                     density={inlineDensity}
                     overflow={overflow}
@@ -655,7 +642,7 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
                     othersNeedYou={othersNeedYou}
                     onSwitch={switcher.open}
                     rail={columns && chrome.rail ? panels.rail : undefined}
-                    pane={columns ? sidePane : undefined}
+                    pane={columns ? panels.pane : undefined}
                     view={viewSwitch}
                     overflow={overflow}
                     heading={chrome.heading}

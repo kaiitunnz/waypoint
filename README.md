@@ -238,4 +238,4 @@ To keep the server's writes from waiting, a transaction starts no further item o
 
 `waypoint maintenance clean-history` frees the space older history takes, and conversations stay whole. It removes each Codex turn's superseded diff notes (one that holds changes the later ones lack stays) and moves the pictures that tool results hold in the database into attachment files. It is a dry run without `--yes`, and running it again finishes a stopped run. It runs beside the server, which must be on this version. A turn that may still run is left alone, and so is an event whose picture is too large, unreadable or not writable.
 
-The database file shrinks after `waypoint maintenance vacuum`, run with the server stopped. A vacuum needs free space both beside the database and in SQLite's temporary folder; `clean-history` says how much and where.
+The database file shrinks after `waypoint maintenance vacuum`, run with the server stopped. A vacuum needs free space both beside the database and in SQLite's temporary folder, up to twice the cleaned database's size in each; `clean-history` says how much and where.

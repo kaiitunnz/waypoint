@@ -13,7 +13,7 @@ from typer.testing import CliRunner
 from history_data import BROKEN, claude_result, old_history
 from item_stream_harness import seed_session
 from waypoint.api import create_app
-from waypoint.cli import app
+from waypoint.cli import _vacuum_advice, app
 from waypoint.settings import Settings, load_settings
 from waypoint.storage import Storage
 from waypoint.tool_pictures import KEEPS_TOOL_PICTURES_HEALTH_KEY
@@ -80,6 +80,16 @@ def test_a_dry_run_says_what_it_would_free_and_the_next_step(tmp_path: Path) -> 
     assert "Dry run: nothing was changed. Run with --yes to clean." in result.output
     assert "`waypoint maintenance vacuum`" in result.output
     assert "GB free" in result.output
+
+
+def test_the_vacuum_is_told_four_times_the_cleaned_size_on_one_disk(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SQLITE_TMPDIR", str(tmp_path))
+
+    advice = _vacuum_advice(tmp_path / "waypoint.db", 1_000_000_000)
+
+    assert "up to 4.0 GB free on the disk that holds" in advice
 
 
 def _has_index(tmp_path: Path, name: str) -> bool:

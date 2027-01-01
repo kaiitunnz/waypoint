@@ -7064,16 +7064,17 @@ def _vacuum_advice(database: Path, kept_bytes: int) -> str:
     """The next step after a clean-up, with the free space it needs and where."""
     temp = _sqlite_temp_dir()
     # VACUUM writes the new database to a temporary file and then, through the
-    # write-ahead log, back into place: each takes about its size.
-    need = kept_bytes * 1.1
+    # write-ahead log, back into place. A filesystem that reserves space ahead
+    # of a growing file holds up to twice its size for each.
+    need = 2 * kept_bytes
     if temp.stat().st_dev == database.parent.stat().st_dev:
         where = (
-            f"about {_gigabytes(2 * need)} GB free on the disk that holds "
+            f"up to {_gigabytes(2 * need)} GB free on the disk that holds "
             f"{database.parent} and {temp}"
         )
     else:
         where = (
-            f"about {_gigabytes(need)} GB free beside the database in "
+            f"up to {_gigabytes(need)} GB free beside the database in "
             f"{database.parent}, and as much in {temp} for a temporary file "
             "(SQLITE_TMPDIR chooses another folder)"
         )

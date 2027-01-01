@@ -101,12 +101,15 @@ export function PictureSlide({ ref, picture, active, read, onZoomed, onBytes }: 
     >
       {failed ? (
         <div className={styles.missing}>
-          <Icon name="file" size={28} />
-          <span>Picture unavailable</span>
+          <span className={styles.missingNote} data-keep="">
+            <Icon name="file" size={28} />
+            <span>Picture unavailable</span>
+          </span>
         </div>
       ) : (
         <div className={styles.canvas}>
-          <div className={cx(styles.box, !box && styles.unsized)} style={sized}>
+          {/* Until something is drawn in it, its room is beside the picture. */}
+          <div className={cx(styles.box, !box && styles.unsized)} style={sized} data-keep={preview || full ? "" : undefined}>
             {previewSrc && !previewFailed && !full ? (
               // A blob or token-query URL: next/image cannot optimise it.
               // eslint-disable-next-line @next/next/no-img-element

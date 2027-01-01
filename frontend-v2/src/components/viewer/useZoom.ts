@@ -3,10 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type PointerEvent } from "react";
 import { flushSync } from "react-dom";
 
-import { clampZoom, isDoubleTap, stepZoom, tapZoom, zoomScroll, type Point, type Size, type Tap } from "@waypoint/web-core/pictures";
-
-// Pixels a finger or pointer may wander and still be a press.
-const PRESS_SLOP = 10;
+import { clampZoom, hasWandered, isDoubleTap, stepZoom, tapZoom, zoomScroll, type Point, type Size, type Tap } from "@waypoint/web-core/pictures";
 
 interface ZoomOptions {
   // The picture's size and its box at the fit, once both are known.
@@ -119,7 +116,7 @@ export function useZoom({ natural, box, stage, active, onZoomed }: ZoomOptions) 
         zoomTo((pinch.zoom * now.distance) / Math.max(1, pinch.distance), now);
         return;
       }
-      if (press && Math.hypot(event.touches[0].clientX - press.x, event.touches[0].clientY - press.y) > PRESS_SLOP) press = null;
+      if (press && hasWandered(press, { x: event.touches[0].clientX, y: event.touches[0].clientY })) press = null;
     };
     const end = (event: TouchEvent) => {
       if (event.touches.length < 2) pinch = null;
@@ -181,7 +178,7 @@ export function useZoom({ natural, box, stage, active, onZoomed }: ZoomOptions) 
       const dx = event.clientX - state.from.x;
       const dy = event.clientY - state.from.y;
       // A pointer capture takes the click from the picture, so only a drag captures.
-      if (!state.dragged && Math.hypot(dx, dy) > PRESS_SLOP) {
+      if (!state.dragged && hasWandered(state.from, { x: event.clientX, y: event.clientY })) {
         state.dragged = true;
         event.currentTarget.setPointerCapture(event.pointerId);
       }

@@ -19,6 +19,8 @@ import {
   tapZoom,
   tileFit,
   zoomScroll,
+  hasWandered,
+  pressCloses,
 } from "./pictures";
 import type { PendingAttachment } from "./hooks/useAttachments";
 import type { AttachmentSpec } from "./types";
@@ -299,5 +301,32 @@ describe("markdownPictureName", () => {
     expect(markdownPictureName("./out/chart.png?v=2", "a chart")).toBe("chart.png");
     expect(markdownPictureName("http://h/api/sessions/s/attachments/abc123?token=t", "a chart")).toBe("a chart");
     expect(markdownPictureName("data:image/png;base64,AAAA", "")).toBe("picture");
+  });
+});
+
+describe("hasWandered", () => {
+  it("allows a press to drift by 10px", () => {
+    expect(hasWandered({ x: 100, y: 100 }, { x: 106, y: 108 })).toBe(false);
+    expect(hasWandered({ x: 100, y: 100 }, { x: 111, y: 100 })).toBe(true);
+  });
+});
+
+describe("pressCloses", () => {
+  const beside = (x = 100, y = 100) => ({ x, y, beside: true });
+  const kept = (x = 100, y = 100) => ({ x, y, beside: false });
+
+  it("closes for a press that begins and ends beside the picture", () => {
+    expect(pressCloses(beside(), beside(106, 104))).toBe(true);
+  });
+
+  it("stays for a press that begins or ends on the picture, a control or text", () => {
+    expect(pressCloses(kept(), beside())).toBe(false);
+    expect(pressCloses(beside(), kept())).toBe(false);
+  });
+
+  it("stays for a drag, and where either end is missing", () => {
+    expect(pressCloses(beside(), beside(100, 140))).toBe(false);
+    expect(pressCloses(null, beside())).toBe(false);
+    expect(pressCloses(beside(), null)).toBe(false);
   });
 });

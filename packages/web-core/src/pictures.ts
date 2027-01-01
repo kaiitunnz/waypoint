@@ -220,8 +220,26 @@ export interface Tap extends Point {
   at: number;
 }
 
-const DOUBLE_TAP_MS = 300;
+export const DOUBLE_TAP_MS = 300;
 const DOUBLE_TAP_SLOP = 30;
+
+const PRESS_SLOP = 10;
+
+// Whether a finger or pointer has gone too far from where it went down to be a press.
+export function hasWandered(from: Point, at: Point): boolean {
+  return Math.hypot(at.x - from.x, at.y - from.y) > PRESS_SLOP;
+}
+
+// Where a press began or ended, and whether that is beside everything: not the picture, a control
+// or text.
+export interface PressPoint extends Point {
+  beside: boolean;
+}
+
+// Whether a press and its release close the viewer: both beside, with no drag between them.
+export function pressCloses(down: PressPoint | null, up: PressPoint | null): boolean {
+  return down !== null && up !== null && down.beside && up.beside && !hasWandered(down, up);
+}
 
 export function isDoubleTap(previous: Tap | null, next: Tap): boolean {
   return (

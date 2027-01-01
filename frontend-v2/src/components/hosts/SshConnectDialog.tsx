@@ -74,7 +74,7 @@ export function SshConnectDialog({ targetName, onConnect, onClose, verb }: SshCo
         Cancel
       </Button>
       <Button variant="primary" busy={busy} disabled={!password} onClick={() => void submit()}>
-        {busy ? "Connecting" : verb ? `Connect and ${verb}` : "Connect"}
+        {busy ? "Connecting" : verb && verb !== "reconnect" ? `Connect and ${verb}` : "Connect"}
       </Button>
     </>
   );

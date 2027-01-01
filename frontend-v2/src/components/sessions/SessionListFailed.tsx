@@ -1,7 +1,5 @@
 "use client";
 
-import { errorSentence } from "@waypoint/web-core/errors";
-
 import { LoadFailed } from "@/components/ui/LoadFailed";
 import { useSessionsData } from "@/lib/shell-data";
 
@@ -13,8 +11,8 @@ export function SessionListFailed({ line, className }: { line?: boolean; classNa
     <LoadFailed
       line={line}
       className={className}
-      title={line ? "Couldn't load the sessions." : "Couldn't load the sessions"}
-      detail={errorSentence(loadError, "Something went wrong")}
+      title="Couldn't load the sessions"
+      error={loadError}
       onRetry={reload}
     />
   );

@@ -123,7 +123,7 @@ export function ForkDialog({ session, onClose }: { session: SessionRecord; onClo
             </SettingsSection>
           </div>
           {takesFocus ? <TextInput aria-label="What to cover" placeholder="What to cover" value={focus} onChange={(event) => setFocus(event.target.value)} /> : null}
-          {source.failed && !loaded ? <LoadFailed line title="Couldn't load where to fork" detail={failed} onRetry={source.retry} /> : null}
+          {source.failed && !loaded ? <LoadFailed line title="Couldn't load where to fork" error={failed} onRetry={source.retry} /> : null}
         </div>
       </Dialog>
       <ForkPicker

@@ -2,7 +2,6 @@
 
 import { useRef, type AnchorHTMLAttributes } from "react";
 
-import { errorSentence } from "@waypoint/web-core/errors";
 import { attachmentUrl } from "@waypoint/web-core/api";
 import { filesSummary, formatFileSize, typeTag } from "@waypoint/web-core/attachments";
 import { useSessionFiles } from "@waypoint/web-core/hooks/useSessionFiles";
@@ -107,7 +106,7 @@ export function SessionFilesDialog({
         flush
       >
         <div ref={content} tabIndex={-1} className={styles.content}>
-          {error ? <LoadFailed title="Couldn't load the files" detail={errorSentence(error, "Something went wrong")} onRetry={() => void reload()} /> : null}
+          {error ? <LoadFailed title="Couldn't load the files" error={error} onRetry={() => void reload()} /> : null}
           {items === null && !error ? <p className={styles.empty}>Loading files…</p> : null}
           {items !== null && items.length === 0 && !error ? (
             <p className={styles.empty}>No files uploaded to this session yet.</p>

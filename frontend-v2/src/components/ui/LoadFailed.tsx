@@ -1,3 +1,5 @@
+import { errorSentence } from "@waypoint/web-core/errors";
+
 import { cx } from "@/lib/cx";
 
 import { ActionChip } from "./ActionChip";
@@ -6,10 +8,10 @@ import { Icon } from "./Icon";
 import styles from "./LoadFailed.module.css";
 
 interface LoadFailedProps {
-  // What did not load.
+  // What did not load, without a full stop.
   title: string;
-  // Why, as one sentence.
-  detail?: string | null;
+  // Why: what was thrown, or a sentence.
+  error?: unknown;
   // The way on; left out where there is none.
   onRetry?: () => void;
   // Where the way on is not to load again.
@@ -19,18 +21,19 @@ interface LoadFailedProps {
   className?: string;
 }
 
-// The one way v2 says something did not load: the reason and a way on, in the middle of the place
-// the content would have taken.
-export function LoadFailed({ title, detail, onRetry, actionLabel = "Retry", line, className }: LoadFailedProps) {
+// Something did not load, with the reason and a way on: a block where the content would be, or a
+// `line`.
+export function LoadFailed({ title, error, onRetry, actionLabel = "Retry", line, className }: LoadFailedProps) {
+  const detail = error === undefined || error === null ? null : errorSentence(error, "Something went wrong");
   if (line) {
     return (
       <div className={cx(styles.line, className)} role="alert">
         <p>
-          {title}
+          {title}.
           {detail ? <span className={styles.why}> {detail}</span> : null}
         </p>
         {onRetry ? (
-          <ActionChip icon={actionLabel === "Retry" ? "refresh" : undefined} onClick={onRetry}>
+          <ActionChip icon="refresh" onClick={onRetry}>
             {actionLabel}
           </ActionChip>
         ) : null}

@@ -78,19 +78,21 @@ export function SessionSettings({ session, assistant, onApplied, onDone, stayOpe
   const fields = loading ? (
     <p className={styles.note}>Loading settings…</p>
   ) : loadError ? (
-    <LoadFailed title="Couldn't load the settings" detail={loadError} onRetry={() => void controller.reload()} />
+    <LoadFailed title="Couldn't load the settings" error={loadError} onRetry={() => void controller.reload()} />
   ) : (
     <SettingsFields controller={controller} catalog={catalog} session={session} assistant={assistant} />
   );
   const failure = useFormFailure(`settings:${session.id}`);
-  // A notice's Retry applies what is staged when it is pressed.
-  const retry = useLatestCallback(() => apply());
+  const retry = useLatestCallback(() => {
+    if (!controller.applyDisabled) apply();
+  });
   async function run() {
     failure.clear();
     const staysOpen = stayOpen && !controller.assistantReplacementStaged;
     const ok = await controller.apply({
       reload: staysOpen,
-      onFailure: (error, partial) => failure.say(error, { title: partial ? "Settings partly applied" : "Settings not applied", retry }),
+      // A partial failure offers no Retry: the reload has dropped what was staged.
+      onFailure: (error, partial) => failure.say(error, partial ? { title: "Settings partly applied" } : { title: "Settings not applied", retry }),
     });
     if (ok && !staysOpen) onDone();
   }

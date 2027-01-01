@@ -33,7 +33,7 @@ export function FileTree() {
   if (!root || (root.loading && root.entries.length === 0)) return <p className={styles.note}>Loading…</p>;
   if (root.error) {
     return (
-      <LoadFailed title="Couldn't read the folder" detail={errorSentence(root.error, "Something went wrong")} onRetry={() => void tree.reload("")} />
+      <LoadFailed title="Couldn't read the folder" error={root.error} onRetry={() => void tree.reload("")} />
     );
   }
   return (

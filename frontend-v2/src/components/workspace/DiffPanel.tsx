@@ -2,7 +2,6 @@
 
 import type { CSSProperties, ReactNode } from "react";
 
-import { errorSentence } from "@waypoint/web-core/errors";
 import type { EventDiffPreviewFile } from "@waypoint/web-core/events";
 import type { WorkspaceDiffState } from "@waypoint/web-core/hooks/useWorkspaceDiff";
 import { useDiffView } from "@waypoint/web-core/hooks/useDiffView";
@@ -42,7 +41,7 @@ export function DiffPanel({ state, path, lead, facts, layout, onLayout, onRetry 
     return (
       <>
         {lead ? <Toolbar>{lead}</Toolbar> : null}
-        <LoadFailed title="Couldn't load the diff" detail={errorSentence(state.error, "Something went wrong")} onRetry={onRetry} />
+        <LoadFailed title="Couldn't load the diff" error={state.error} onRetry={onRetry} />
       </>
     );
   }

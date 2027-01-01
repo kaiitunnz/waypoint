@@ -2,7 +2,6 @@
 
 import { useCallback, type ReactNode } from "react";
 
-import { errorSentence } from "@waypoint/web-core/errors";
 import { formatFileSize } from "@waypoint/web-core/attachments";
 import { useServerNow } from "@waypoint/web-core/hooks/useServerNow";
 import { editedAgo, markdownAssetPath, mtimeLabel } from "@waypoint/web-core/workspace/preview";
@@ -73,7 +72,7 @@ export function PreviewColumn({ header = true, onBack }: PreviewColumnProps) {
       ) : file.loading ? (
         <p className={styles.note}>Loading…</p>
       ) : file.error ? (
-        <LoadFailed title="Couldn't read the file" detail={errorSentence(file.error, "Something went wrong")} onRetry={() => void explorer.selectFile(openPath)} />
+        <LoadFailed title="Couldn't read the file" error={file.error} onRetry={() => void explorer.selectFile(openPath)} />
       ) : file.data && explorer.rawUrl ? (
         <FileContent key={file.data.path} file={file.data} rawUrl={explorer.rawUrl} facts={facts} lead={lead} assetSrc={assetSrc} />
       ) : (

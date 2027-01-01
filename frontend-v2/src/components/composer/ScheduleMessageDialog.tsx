@@ -65,7 +65,6 @@ export function ScheduleMessageDialog({
   // Why the timing as typed cannot be sent.
   const [error, setError] = useState("");
   const failure = useFormFailure(`schedule-message:${sessionId}`);
-  // A notice's Retry schedules the form as it stands when pressed.
   const retry = useLatestCallback(() => void schedule());
   const [saving, setSaving] = useState(false);
   const shown = useMountedRef();
@@ -75,7 +74,7 @@ export function ScheduleMessageDialog({
 
   async function schedule() {
     const message = text.trim();
-    if (!message || saving) return;
+    if (blocked || saving) return;
     setError("");
     failure.clear();
     const built = scheduleMessageOptions({

@@ -7,7 +7,7 @@ import { attachTmux, createSchedule, createSession } from "@waypoint/web-core/ap
 import type { LaunchContext } from "@waypoint/web-core/hooks/useLaunchContext";
 import { useLaunchForm } from "@waypoint/web-core/hooks/useLaunchForm";
 import { attachRequest, attachTargetError } from "@waypoint/web-core/launch/attach";
-import { ConnectCancelled, errorSentence } from "@waypoint/web-core/errors";
+import { ConnectCancelled } from "@waypoint/web-core/errors";
 import { classifyLaunchFailure } from "@waypoint/web-core/launch/failure";
 import { openingPreset, type PresetSelection } from "@waypoint/web-core/launch/presets";
 import { withScheduleTiming } from "@waypoint/web-core/launch/schedule";
@@ -90,7 +90,7 @@ export function LaunchDialog({ request, launch, onClose, over, returnFocus, fill
     return (
       <Dialog open title={TITLES[request.mode]} onClose={onClose} returnFocus={returnFocus} size={fill ? "xl" : undefined} tall={fill}>
         {failure !== null ? (
-          <LoadFailed title="Couldn't load the launch settings" detail={errorSentence(failure, "Something went wrong")} onRetry={() => void launch.refresh()} />
+          <LoadFailed title="Couldn't load the launch settings" error={failure} onRetry={() => void launch.refresh()} />
         ) : (
           <p className={styles.loading}>Loading…</p>
         )}
@@ -148,9 +148,7 @@ function LaunchSurface({
 
   const [busy, setBusy] = useState(false);
   const { say, clear } = useFormFailure("launch-form");
-  // A notice's Retry sends the form as it stands when pressed.
   const retry = useLatestCallback(() => submit());
-  // Why the schedule as typed cannot be sent.
   const [timingError, setTimingError] = useState<string | null>(null);
   const [rejectedCwd, setCwdError] = useState<string | null>(null);
   // The folder error belongs to the folder the server rejected.
@@ -322,7 +320,7 @@ function LaunchSurface({
     <div className={styles.footer}>
       {/* Nothing launches without the session's variables, so why they are missing stays in view. */}
       {chosen?.error != null ? (
-        <LoadFailed line title="Couldn't read this session's variables" detail={errorSentence(chosen.error, "Try again")} onRetry={chosen.retry ?? undefined} />
+        <LoadFailed line title="Couldn't read this session's variables" error={chosen.error} onRetry={chosen.retry ?? undefined} />
       ) : null}
       <div className={styles.actions}>
         {mode === "resume" && !pointer && resume.more > 0 ? (

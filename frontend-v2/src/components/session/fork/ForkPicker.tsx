@@ -136,7 +136,7 @@ function Choices<T>({ title, rows, group, selected, isSame, onPick, onOlder, loa
           </ActionChip>
         </div>
       ) : null}
-      {error ? <LoadFailed line title="Couldn't load the messages" detail={error} onRetry={onRetry} /> : null}
+      {error ? <LoadFailed line title="Couldn't load the messages" error={error} onRetry={onRetry} /> : null}
     </>
   );
 }

@@ -4,7 +4,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { batchDeleteInboxItems, deleteInboxItem, deleteResolvedInboxItems } from "@waypoint/web-core/api";
 import { humaniseBackend } from "@waypoint/web-core/backends";
-import { errorSentence } from "@waypoint/web-core/errors";
 import { useServerNow } from "@waypoint/web-core/hooks/useServerNow";
 import { useSelection } from "@waypoint/web-core/hooks/useSelection";
 import type { InboxStatusFilter } from "@waypoint/web-core/inbox";
@@ -214,9 +213,9 @@ export function QueuePane() {
       ) : null}
 
       <div ref={queueRef} tabIndex={-1} className={cx(styles.scroll, selection.selecting && styles.selecting)}>
-        {failed ? <LoadFailed line className={styles.failed} title="Couldn't load the inbox." detail={errorSentence(list.error, "Something went wrong")} onRetry={list.retry} /> : null}
+        {failed ? <LoadFailed line className={styles.failed} title="Couldn't load the inbox" error={list.error} onRetry={list.retry} /> : null}
         {boardFailed ? (
-          <LoadFailed line className={styles.failed} title="Couldn't load board gates." onRetry={retryGates} />
+          <LoadFailed line className={styles.failed} title="Couldn't load board gates" onRetry={retryGates} />
         ) : null}
         <ul ref={listRef} className={styles.list}>
           {entries.map(row)}

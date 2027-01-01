@@ -26,7 +26,7 @@ export function AccountsSection({ usage, accounts, now }: AccountsSectionProps) 
       <section>
         <SectionHeading title="Accounts" />
         <div className={styles.state}>
-          <LoadFailed title="Usage unavailable" detail="The usage request failed." onRetry={usage.retry} />
+          <LoadFailed title="Usage unavailable" error="The usage request failed." onRetry={usage.retry} />
         </div>
       </section>
     );

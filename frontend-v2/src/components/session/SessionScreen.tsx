@@ -3,7 +3,6 @@
 import { useRouter } from "next/navigation";
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 
-import { errorSentence } from "@waypoint/web-core/errors";
 import { postAction } from "@waypoint/web-core/api";
 import { assistantStrip, isAssistantAction, offersStarterPrompts } from "@waypoint/web-core/assistant";
 import { useTerminalPane } from "@waypoint/web-core/hooks/useTerminalPane";
@@ -358,7 +357,6 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
     showChat,
   });
 
-  // What a message refused while the session waits for the person offers.
   const showDecision = useCallback(() => {
     // After the dialog has handed the focus back.
     window.setTimeout(() => conversationNode?.querySelector<HTMLElement>("[data-decision]")?.focus(), 0);
@@ -602,7 +600,7 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
       {stream.errorStatus === 404 ? (
         <LoadFailed title="Session not found" actionLabel="All sessions" onRetry={() => router.push("/")} />
       ) : (
-        <LoadFailed title="Couldn't load the session" detail={errorSentence(stream.error, "Something went wrong")} onRetry={stream.retry} />
+        <LoadFailed title="Couldn't load the session" error={stream.error} onRetry={stream.retry} />
       )}
     </div>
   ) : terminalView ? (

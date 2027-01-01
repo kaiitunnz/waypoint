@@ -1,4 +1,4 @@
-import { ApiError } from "../api";
+import { ApiError, isAuthError } from "../api";
 import { errorSentence } from "../errors";
 import type { SessionSettingsController } from "../hooks/useSessionSettings";
 import { findModelOption } from "../launch/models";
@@ -133,8 +133,9 @@ export function shownApplyError(applyError: string | null, loadError: string | n
   return `${partialSuccess ? "Some changes were applied before this failed: " : ""}${applyError}`;
 }
 
-// The failure of an apply some of which went through, saying so. It stays refused or failed as it was.
+// The failure of an apply some of which went through. The reload has dropped what was staged, so it
+// reads as a refusal: nothing is left to try again.
 export function partlyApplied(error: unknown): Error {
-  const detail = `Some changes were applied. ${errorSentence(error, "The rest failed")}`;
-  return error instanceof ApiError ? new ApiError(detail, error.status) : new Error(detail);
+  if (isAuthError(error)) return error;
+  return new ApiError(`Some changes were applied. ${errorSentence(error, "The rest failed")}`, 400);
 }

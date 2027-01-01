@@ -2,7 +2,8 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { ApiError, fetchSession, setSessionModel } from "../api";
+import { ApiError, fetchSession, setSessionEffort, setSessionModel } from "../api";
+import { ConnectCancelled } from "../errors";
 import { claudeTtyCatalog, switchedSession } from "../test-helpers";
 import type { SessionRecord } from "../types";
 import { assistantSettingsControls, useSessionSettings, type SessionSettingsController } from "./useSessionSettings";
@@ -10,6 +11,7 @@ import { assistantSettingsControls, useSessionSettings, type SessionSettingsCont
 vi.mock("../api", async (original) => ({
   ...(await original<typeof import("../api")>()),
   fetchSession: vi.fn(),
+  setSessionEffort: vi.fn(),
   setSessionModel: vi.fn(),
 }));
 // The form counts a change only once it has loaded, by effects a static render does not run, so the
@@ -110,6 +112,27 @@ describe("a settings form's switch back", () => {
     expect(onApplied.mock.calls).toEqual([[{ ...switched, status: "running" }]]);
     expect(fetchSession).toHaveBeenCalledWith("h", "t", "s1");
     expect(confirmRestart).toHaveBeenCalledWith(expect.objectContaining({ detail: during }));
+  });
+});
+
+describe("a failed apply handed to its caller", () => {
+  it("says an earlier step went through", async () => {
+    staged.effort = true;
+    vi.mocked(setSessionModel).mockResolvedValueOnce(switched);
+    vi.mocked(setSessionEffort).mockRejectedValueOnce(new ApiError("down", 502));
+    const onFailure = vi.fn();
+    await expect(pickedBack(switched).controller.apply({ onFailure })).resolves.toBe(false);
+    expect(onFailure).toHaveBeenCalledWith(expect.any(ApiError), true);
+  });
+
+  it("says none did where the first step fails, and nothing where connecting was cancelled", async () => {
+    const onFailure = vi.fn();
+    vi.mocked(setSessionModel).mockRejectedValueOnce(new ApiError("no", 400));
+    await expect(pickedBack(switched).controller.apply({ onFailure })).resolves.toBe(false);
+    expect(onFailure.mock.calls).toEqual([[expect.any(ApiError), false]]);
+    vi.mocked(setSessionModel).mockRejectedValueOnce(new ConnectCancelled());
+    await expect(pickedBack(switched).controller.apply({ onFailure })).resolves.toBe(false);
+    expect(onFailure).toHaveBeenCalledTimes(1);
   });
 });
 

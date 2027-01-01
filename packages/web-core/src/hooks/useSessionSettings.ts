@@ -206,7 +206,7 @@ export interface SessionSettingsController {
   reload: () => void;
   // With `reload`, the session's values are read again before the apply settles, so `applying` covers the reload.
   // `onFailure` takes a failed apply in place of `applyFailure`; `partial` where an earlier step went
-  // through. The staged changes then stay unless something did.
+  // through. With none through, the staged changes stay.
   apply: (options?: { reload?: boolean; onFailure?: (error: unknown, partial: boolean) => void }) => Promise<boolean>;
 }
 

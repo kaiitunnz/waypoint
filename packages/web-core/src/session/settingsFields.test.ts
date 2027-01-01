@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { ApiError } from "../api";
+import { ApiError, AuthError } from "../api";
 import { refusalKind } from "../errors";
 import type { BackendCapabilities, BackendModelOption, SessionLaunchSettings, TransportSettingsOption, UsageProviderOption } from "../types";
 import { PLUGIN_SELECTION } from "../usageLimitSource";
@@ -252,12 +252,14 @@ describe("shownApplyError", () => {
 });
 
 describe("partlyApplied", () => {
-  it("says some went through, and keeps a refusal apart from a failure", () => {
+  it("says some went through, and leaves nothing to try again", () => {
     const refused = partlyApplied(new ApiError("the session is not running", 409));
     expect(refused.message).toBe("Some changes were applied. The session is not running.");
     expect(refusalKind(refused)).toBe("refused");
     const lost = partlyApplied(new TypeError("Failed to fetch"));
     expect(lost.message).toBe("Some changes were applied. Couldn't reach Waypoint.");
-    expect(refusalKind(lost)).toBeNull();
+    expect(refusalKind(lost)).toBe("refused");
+    const expired = new AuthError();
+    expect(partlyApplied(expired)).toBe(expired);
   });
 });

@@ -2,7 +2,6 @@
 
 import { useMemo, useState } from "react";
 
-import { errorSentence } from "@waypoint/web-core/errors";
 import { gateView, isGateAnswered, type BoardGate } from "@waypoint/web-core/board";
 import { useInboxItem } from "@waypoint/web-core/hooks/useInboxItem";
 import { useServerNow } from "@waypoint/web-core/hooks/useServerNow";
@@ -114,7 +113,7 @@ export function InboxDetail({ id }: { id: string }) {
   if (error) {
     return (
       <DetailFrame>
-        <LoadFailed title="Couldn't load the item" detail={errorSentence(error, "Something went wrong")} onRetry={retry} />
+        <LoadFailed title="Couldn't load the item" error={error} onRetry={retry} />
       </DetailFrame>
     );
   }

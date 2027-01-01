@@ -32,7 +32,7 @@ export function ChangesColumn({ className }: ChangesColumnProps) {
           />
         ) : (
           changesStatus(git, gitSettled) === "unreadable" ? (
-            <LoadFailed line className={styles.note} title={`${CHANGES_STATUS_LABEL.unreadable}.`} onRetry={explorer.refreshTree} />
+            <LoadFailed line className={styles.note} title={CHANGES_STATUS_LABEL.unreadable} onRetry={explorer.refreshTree} />
           ) : (
             <p className={styles.note}>{CHANGES_STATUS_LABEL[changesStatus(git, gitSettled)]}</p>
           )

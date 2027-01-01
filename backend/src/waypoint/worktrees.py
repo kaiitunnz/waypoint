@@ -61,13 +61,6 @@ def make_worktree(spec: WorktreeSpec, folder: Path | None) -> Worktree:
         raise WorktreeError(f"base {base!r} does not exist")
     parent = Path(root).parent if folder is None else folder.resolve()
     path = str(parent / f"{Path(root).name}-{branch.replace('/', '-')}")
-    if os.path.lexists(path):
-        raise WorktreeError(f"{path} already exists")
-    if path in _registered_worktrees(root):
-        raise WorktreeError(
-            f"{path} is still registered as a worktree of {root} although the "
-            "folder is gone; `git worktree prune` there clears it"
-        )
     if folder is not None:
         try:
             parent.mkdir(parents=True, exist_ok=True)
@@ -75,7 +68,28 @@ def make_worktree(spec: WorktreeSpec, folder: Path | None) -> Worktree:
             raise WorktreeError(
                 f"cannot make the worktree folder {folder}: {exc.strerror}"
             ) from exc
-    return _create(root, path, branch, base, commit)
+    try:
+        # Only one launch can make the folder, and git accepts an existing
+        # empty folder, so making it reserves it.
+        os.mkdir(path)
+    except FileExistsError as exc:
+        raise WorktreeError(f"{path} already exists") from exc
+    except OSError as exc:
+        raise WorktreeError(
+            f"cannot make the worktree folder {path}: {exc.strerror}"
+        ) from exc
+    try:
+        if path in _registered_worktrees(root):
+            raise WorktreeError(
+                f"{path} is still registered as a worktree of {root} although the "
+                "folder is gone; `git worktree prune` there clears it"
+            )
+        return _create(root, path, branch, base, commit)
+    except BaseException:
+        # From the mkdir on the empty folder is this launch's to remove.
+        with suppress(OSError):
+            os.rmdir(path)
+        raise
 
 
 def _create(root: str, path: str, branch: str, base: str, commit: str) -> Worktree:
@@ -84,7 +98,11 @@ def _create(root: str, path: str, branch: str, base: str, commit: str) -> Worktr
     created = _run(root, "branch", "--", branch, base)
     if created.returncode != 0:
         raise WorktreeError(f"git branch failed: {_reason(created)}")
-    made = Worktree(path, root, branch, _branch_commit(root, branch) or commit)
+    try:
+        tip = _branch_commit(root, branch) or commit
+    except WorktreeError:
+        tip = commit
+    made = Worktree(path, root, branch, tip)
     try:
         added = _add_worktree(root, path, branch)
     except OSError as exc:
@@ -97,18 +115,22 @@ def _create(root: str, path: str, branch: str, base: str, commit: str) -> Worktr
         # A failed hook leaves the worktree too.
         discard_worktree(made)
         raise WorktreeError(f"git worktree add failed: {_reason(added)}")
-    if not _is_ours(root, path):
-        # Another launch at the same folder took or removed it mid-checkout.
-        discard_worktree(made)
-        raise WorktreeError(
-            f"git worktree add failed: {path} was taken by another launch"
-        )
     return made
 
 
 def discard_worktree(worktree: Worktree) -> None:
-    """Undo a launch's worktree: remove it, and its branch while that is still
-    at the commit it was made at. Best effort: a failure is logged."""
+    """Undo a launch's worktree: remove it, its branch while that is still at
+    the commit it was made at, and the empty folder it reserved. Best effort: a
+    failure is logged."""
+    try:
+        _discard(worktree)
+    finally:
+        # Nothing but an empty folder goes this way.
+        with suppress(OSError):
+            os.rmdir(worktree.path)
+
+
+def _discard(worktree: Worktree) -> None:
     root, branch = worktree.repo_root, worktree.branch
     try:
         registered = _registered_worktrees(root)
@@ -116,21 +138,13 @@ def discard_worktree(worktree: Worktree) -> None:
         log.warning("could not list the worktrees of %s: %s", root, exc)
         registered = {}
     if registered.get(os.path.realpath(worktree.path)) == branch:
-        if _is_ours(root, worktree.path):
-            try:
-                removed = _run(root, "worktree", "remove", "--force", worktree.path)
-            except WorktreeError as exc:
-                log.warning("could not remove %s: %s", worktree.path, exc)
-            else:
-                if removed.returncode != 0:
-                    log.warning(
-                        "could not remove %s: %s", worktree.path, _reason(removed)
-                    )
+        try:
+            removed = _run(root, "worktree", "remove", "--force", worktree.path)
+        except WorktreeError as exc:
+            log.warning("could not remove %s: %s", worktree.path, exc)
         else:
-            # A launch of another repository holds the folder now; drop our
-            # registration of it and leave the folder be.
-            with suppress(WorktreeError):
-                _run(root, "worktree", "prune")
+            if removed.returncode != 0:
+                log.warning("could not remove %s: %s", worktree.path, _reason(removed))
     try:
         at = _branch_commit(root, branch)
     except WorktreeError as exc:
@@ -197,16 +211,6 @@ def _registered_worktrees(repo_root: str) -> dict[str, str | None]:
 
 def _common_dir(cwd: str) -> str | None:
     return _capture(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir")
-
-
-def _is_ours(repo_root: str, worktree_path: str) -> bool:
-    """Whether the worktree at ``worktree_path`` belongs to the repository at
-    ``repo_root``, not to another repository that made a worktree there."""
-    ours = _common_dir(repo_root)
-    theirs = _common_dir(worktree_path)
-    if ours is None or theirs is None:
-        return False
-    return os.path.realpath(ours) == os.path.realpath(theirs)
 
 
 def _branch_commit(repo_root: str, branch: str) -> str | None:

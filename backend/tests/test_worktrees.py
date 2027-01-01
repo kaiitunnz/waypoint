@@ -230,18 +230,45 @@ def test_a_branch_git_cannot_create_leaves_nothing(repo: Path) -> None:
     assert "git branch failed: cannot lock ref" in _refused(_spec(repo))
     assert _worktrees(repo) == [str(repo)]
     assert _branches(repo) == ["feat", "main"]
+    assert not (repo.parent / "repo-feat-new").exists()
 
 
-def test_a_failed_add_deletes_the_branch_it_left(repo: Path, tmp_path: Path) -> None:
-    # git creates the branch before it finds the folder unwritable.
+def test_a_failed_add_deletes_the_branch_it_left(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # git creates the branch before the worktree add fails.
+    real_run = worktrees._run
+
+    def fail_add(
+        cwd: str | None, *args: str, **kwargs: Any
+    ) -> subprocess.CompletedProcess[str]:
+        if args[:2] == ("worktree", "add"):
+            if (log_to := kwargs.get("log_to")) is not None:
+                log_to.write("fatal: no room\n")
+            return subprocess.CompletedProcess(["git", *args], 128)
+        return real_run(cwd, *args, **kwargs)
+
+    monkeypatch.setattr("waypoint.worktrees._run", fail_add)
+    assert _refused(_spec(repo)) == "git worktree add failed: no room"
+    assert _untouched(repo)
+    assert not (repo.parent / "repo-feat-new").exists()
+
+
+def test_a_folder_that_cannot_be_reserved_is_refused_with_its_reason(
+    repo: Path, tmp_path: Path
+) -> None:
     folder = tmp_path / "read-only"
     folder.mkdir()
     folder.chmod(0o555)
     try:
-        assert "git worktree add failed" in _refused(_spec(repo), folder)
+        message = _refused(_spec(repo), folder)
     finally:
         folder.chmod(0o755)
+    assert message.startswith(
+        f"cannot make the worktree folder {folder.resolve() / 'repo-feat-new'}: "
+    )
     assert _untouched(repo)
+    assert not (folder / "repo-feat-new").exists()
 
 
 # ── discarding ───────────────────────────────────────────────────────────────
@@ -493,17 +520,6 @@ async def test_launches_racing_for_one_branch_leave_one_winner(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, repo: Path
 ) -> None:
     server = _server(monkeypatch, tmp_path)
-    real_run = worktrees._run
-    both_at_branch = threading.Barrier(2, timeout=10)
-
-    def racing(
-        cwd: str | None, *args: str, **kwargs: Any
-    ) -> subprocess.CompletedProcess[str]:
-        if args[:2] == ("branch", "--"):
-            both_at_branch.wait()
-        return real_run(cwd, *args, **kwargs)
-
-    monkeypatch.setattr("waypoint.worktrees._run", racing)
     first, second = await asyncio.gather(
         server.post(**_asked(repo)), server.post(**_asked(repo))
     )
@@ -520,52 +536,62 @@ async def test_launches_racing_for_one_branch_leave_one_winner(
     assert _untouched(repo)
 
 
-async def test_launches_racing_for_one_folder_never_share_it(
+async def test_launches_racing_for_one_folder_leave_one_winner(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     repo_a = _repo(tmp_path / "one" / "app")
     repo_b = _repo(tmp_path / "two" / "app")
     server = _server(monkeypatch, tmp_path, worktree_dir=tmp_path / "trees")
-    real_run = worktrees._run
-    both_at_add = threading.Barrier(2, timeout=10)
-
-    def racing(
-        cwd: str | None, *args: str, **kwargs: Any
-    ) -> subprocess.CompletedProcess[str]:
-        if args[:2] == ("worktree", "add"):
-            both_at_add.wait()
-        return real_run(cwd, *args, **kwargs)
-
-    monkeypatch.setattr("waypoint.worktrees._run", racing)
     first, second = await asyncio.gather(
         server.post(**_asked(repo_a)), server.post(**_asked(repo_b))
     )
-    statuses = sorted([first.status_code, second.status_code])
-    assert statuses in ([200, 400], [400, 400]), [r.json() for r in (first, second)]
-    target = tmp_path / "trees" / "app-feat-new"
-    for response in (first, second):
-        if response.status_code == 400:
-            assert response.json()["detail"].startswith("git worktree add failed: ")
-    if 200 not in statuses:
-        # Git's own locking let neither launch through; neither repo is touched.
-        assert _untouched(repo_a)
-        assert _untouched(repo_b)
-        assert server.storage.list_sessions() == []
-        return
+    assert sorted([first.status_code, second.status_code]) == [200, 400]
     winner_index = 0 if first.status_code == 200 else 1
+    loser = (first, second)[1 - winner_index]
     session = (first, second)[winner_index].json()["session"]
     winner_repo, loser_repo = (repo_a, repo_b)[winner_index], (repo_a, repo_b)[
         1 - winner_index
     ]
+    target = tmp_path / "trees" / "app-feat-new"
+    assert loser.json()["detail"] == f"{target} already exists"
     assert session["worktree_path"] == str(target)
-    assert target.is_dir()
-    assert BRANCH in _branches(winner_repo)
+    assert (target / "README.md").is_file()
+    assert sorted(_branches(winner_repo)) == ["feat/new", "main"]
     assert str(target) in _worktrees(winner_repo)
     assert _untouched(loser_repo)
     (record,) = server.storage.list_sessions()
     assert record.id == session["id"]
     await server.runtime.delete(session["id"], force=True)
     assert _untouched(winner_repo)
+    assert not target.exists()
+
+
+async def test_launches_racing_for_two_branches_of_one_folder_pick_one(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    repo = _repo(tmp_path / "repo")
+    server = _server(monkeypatch, tmp_path)
+    branches = ["feat/new", "feat-new"]
+    first, second = await asyncio.gather(
+        *(
+            server.post(worktree={"repo": str(repo), "branch": branch})
+            for branch in branches
+        )
+    )
+    assert sorted([first.status_code, second.status_code]) == [200, 400]
+    winner_index = 0 if first.status_code == 200 else 1
+    winner, loser = (first, second)[winner_index], (first, second)[1 - winner_index]
+    session = winner.json()["session"]
+    target = repo.parent / "repo-feat-new"
+    assert loser.json()["detail"] == f"{target} already exists"
+    assert session["worktree_path"] == str(target)
+    assert (target / "README.md").is_file()
+    assert sorted(_branches(repo)) == sorted(["main", branches[winner_index]])
+    assert server.launch.requests[0].cwd == str(target)
+    (record,) = server.storage.list_sessions()
+    assert record.id == session["id"]
+    await server.runtime.delete(session["id"], force=True)
+    assert _untouched(repo)
     assert not target.exists()
 
 

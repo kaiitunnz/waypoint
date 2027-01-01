@@ -90,11 +90,7 @@ export function SessionSettings({ session, assistant, onApplied, onDone, stayOpe
     const staysOpen = stayOpen && !controller.assistantReplacementStaged;
     const ok = await controller.apply({
       reload: staysOpen,
-      onFailure: (error, partial) =>
-        failure.say(partial ? partlyApplied(error) : error, {
-          title: partial ? "Settings partly applied" : "Settings not applied",
-          retry,
-        }),
+      onFailure: (error, partial) => failure.say(error, { title: partial ? "Settings partly applied" : "Settings not applied", retry }),
     });
     if (ok && !staysOpen) onDone();
   }

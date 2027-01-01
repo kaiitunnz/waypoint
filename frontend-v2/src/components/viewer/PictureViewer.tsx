@@ -1,10 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
 import { createPortal } from "react-dom";
 
 import { canShareFiles, saveFile } from "@waypoint/web-core/download";
-import { clampIndex, loadedIndexes, type Picture } from "@waypoint/web-core/pictures";
+import { clampIndex, DOUBLE_TAP_MS, hasWandered, loadedIndexes, pressCloses, type Picture, type PressPoint } from "@waypoint/web-core/pictures";
 
 import { FileName } from "@/components/ui/FileName";
 import { Icon } from "@/components/ui/Icon";
@@ -50,6 +50,29 @@ const FADE_DISTANCE = 500;
 
 const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
+// Where a press is: beside, unless on a control, the picture or text (`data-keep`), or a scrollbar.
+// Read from the point, as a captured pointer, which every finger is, reports where it went down.
+function pressPoint({ clientX: x, clientY: y, currentTarget }: PointerEvent<HTMLElement>, track: Element | null): PressPoint {
+  const at = document.elementFromPoint(x, y);
+  // The track is hit only through a slide that is not the current one yet, which is inert.
+  let beside = at !== null && currentTarget.contains(at) && at !== track && !at.closest("button, a, [data-keep]");
+  if (beside && at?.hasAttribute("data-scroller")) {
+    const box = at.getBoundingClientRect();
+    beside = x - box.left < at.clientWidth && y - box.top < at.clientHeight;
+  }
+  return { x, y, beside };
+}
+
+// Takes the second tap of a double tap, which would land on what the viewer stood on.
+function coverBriefly() {
+  const cover = document.createElement("div");
+  cover.className = styles.cover;
+  // Its press would take the focus from where closing puts it.
+  cover.onmousedown = (event) => event.preventDefault();
+  document.body.appendChild(cover);
+  window.setTimeout(() => cover.remove(), DOUBLE_TAP_MS);
+}
+
 export function PictureViewer({ pictures, start, onClose }: PictureViewerProps) {
   const pointer = usePointerUI();
   const { toast } = useToast();
@@ -71,6 +94,42 @@ export function PictureViewer({ pictures, start, onClose }: PictureViewerProps) 
   const saving = useRef(new Set<string>());
   const current = pictures[index];
   useDialog(true, onClose, panel);
+
+  // A click or tap beside everything closes. It is decided on the click, the press's last event, so
+  // none of the press lands under the viewer.
+  const openedAt = useRef(0);
+  useLayoutEffect(() => {
+    openedAt.current = performance.now();
+  }, []);
+  const down = useRef<PressPoint | null>(null);
+  const up = useRef<PressPoint | null>(null);
+  const presses = {
+    onPointerDown: (event: PointerEvent<HTMLDivElement>) => {
+      up.current = null;
+      // A second finger makes it a pinch, and a press at once is the double tap that opened the viewer.
+      const press = event.isPrimary && event.button === 0 && event.timeStamp - openedAt.current > DOUBLE_TAP_MS;
+      down.current = press ? pressPoint(event, track.current) : null;
+    },
+    onPointerMove: (event: PointerEvent<HTMLDivElement>) => {
+      if (down.current && hasWandered(down.current, { x: event.clientX, y: event.clientY })) down.current = null;
+    },
+    onPointerUp: (event: PointerEvent<HTMLDivElement>) => {
+      if (event.isPrimary) up.current = pressPoint(event, track.current);
+    },
+    onPointerCancel: () => {
+      down.current = null;
+    },
+    onClick: (event: MouseEvent<HTMLDivElement>) => {
+      // Only a first click: `detail` is 0 from a keyboard and 2 for a double click's second, whose
+      // first may have moved what it was on. A touch screen can also give a near miss to a control.
+      const first = event.detail === 1 && !(event.target as Element).closest("button, a");
+      const close = first && pressCloses(down.current, up.current);
+      down.current = null;
+      if (!close) return;
+      coverBriefly();
+      onClose();
+    },
+  };
 
   const slide = () => track.current?.querySelector<HTMLElement>("[data-current] [data-scroller]") ?? null;
   const show = (at: number) => {
@@ -204,24 +263,29 @@ export function PictureViewer({ pictures, start, onClose }: PictureViewerProps) 
       className={styles.viewer}
       style={{ "--viewer-fade": `${Math.max(0.3, 1 - drag / FADE_DISTANCE)}` } as CSSProperties}
       onKeyDown={onKeyDown}
+      {...presses}
     >
       <div className={styles.bar}>
         <div className={styles.title}>
-          <Cut text={current.name} className={styles.name}>
-            <FileName name={current.name} />
-          </Cut>
+          <span className={styles.nameBox} data-keep="">
+            <Cut text={current.name} className={styles.name}>
+              <FileName name={current.name} />
+            </Cut>
+          </span>
           {many ? (
-            <span className={styles.place} aria-hidden="true">
+            <span className={styles.place} aria-hidden="true" data-keep="">
               {place}
             </span>
           ) : null}
         </div>
-        <IconButton label="Download" className={styles.control} onClick={() => void save()}>
-          <Icon name="download" size={20} />
-        </IconButton>
-        <IconButton label="Close" className={styles.control} onClick={onClose}>
-          <Icon name="close" size={20} />
-        </IconButton>
+        <div className={styles.actions} data-keep="">
+          <IconButton label="Download" className={styles.control} onClick={() => void save()}>
+            <Icon name="download" size={20} />
+          </IconButton>
+          <IconButton label="Close" className={styles.control} onClick={onClose}>
+            <Icon name="close" size={20} />
+          </IconButton>
+        </div>
       </div>
 
       <div ref={stage} className={styles.stage} style={drag ? { transform: `translateY(${drag}px)` } : undefined}>
@@ -263,13 +327,15 @@ export function PictureViewer({ pictures, start, onClose }: PictureViewerProps) 
       </div>
 
       {current.caption ? (
-        <p ref={caption} className={styles.caption} tabIndex={longCaption ? 0 : undefined}>
-          {current.caption}
+        <p ref={caption} className={styles.caption} tabIndex={longCaption ? 0 : undefined} data-scroller="">
+          <span className={styles.captionText} data-keep="">
+            {current.caption}
+          </span>
         </p>
       ) : null}
       {many ? (
         <div ref={strip} className={styles.strip}>
-          <div className={styles.stripRow}>
+          <div className={styles.stripRow} data-keep="">
             {pictures.map((picture, at) => (
               <button
                 key={picture.key}

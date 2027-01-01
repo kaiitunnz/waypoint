@@ -2,7 +2,7 @@
 
 import { useId, useMemo, useRef, useState } from "react";
 
-import { isAuthError } from "@waypoint/web-core/api";
+import { ApiError } from "@waypoint/web-core/api";
 import { errorSentence } from "@waypoint/web-core/errors";
 
 import type { BackendCatalog } from "@waypoint/web-core/backends";
@@ -23,6 +23,7 @@ import type {
   UsageProviderOption,
 } from "@waypoint/web-core/types";
 
+import { useFormFailure } from "@/components/errors/useFormFailure";
 import { Button } from "@/components/ui/Button";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { Dialog } from "@/components/ui/Dialog";
@@ -32,11 +33,9 @@ import { Icon } from "@/components/ui/Icon";
 import { MenuButton, type MenuButtonItem } from "@/components/ui/MenuButton";
 import { SettingsRow } from "@/components/ui/Settings";
 import { Toggle } from "@/components/ui/Toggle";
-import { useToast } from "@/components/ui/Toast";
-import { handleAuthFailure } from "@/lib/auth";
 import { cx } from "@/lib/cx";
 import { usePointerUI } from "@/lib/layout";
-import { useMountedRef } from "@/lib/useMountedRef";
+import { useLatestCallback } from "@/lib/useLatestCallback";
 
 import type { PresetControls, SourceControl } from "./usePresetControls";
 import styles from "./Presets.module.css";
@@ -385,20 +384,22 @@ function PresetSaveDialog({
   const [description, setDescription] = useState("");
   const [asDefault, setAsDefault] = useState(false);
   const chips = specSummaryChips(summarizeSpec(spec), profiles, usageProviders);
-  const [error, setError] = useState<string | null>(null);
-  const mounted = useMountedRef();
-  const { toast } = useToast();
+  // A name the server will not take, said at its field.
+  const [taken, setTaken] = useState<string | null>(null);
+  const failure = useFormFailure("preset-save");
+  // A notice's Retry saves the form as it stands when pressed.
+  const retry = useLatestCallback(() => void save());
 
   async function save() {
     if (!name.trim() || busy) return;
-    setError(null);
+    setTaken(null);
+    failure.clear();
     try {
       await onSave({ name: name.trim(), description: description.trim() || null, spec, is_default: asDefault });
-    } catch (failure) {
-      if (isAuthError(failure)) handleAuthFailure();
-      else if (mounted.current) setError(errorSentence(failure, "Couldn't save the preset"));
-      // The dialog was closed while it saved.
-      else toast({ message: errorSentence(failure, "Couldn't save the preset"), tone: "error" });
+    } catch (error) {
+      const sentence = errorSentence(error, "Couldn't save the preset");
+      if (error instanceof ApiError && /already exists/i.test(error.message)) setTaken(sentence);
+      else failure.say(error, { title: "Preset not saved", retry });
     }
   }
 
@@ -428,8 +429,16 @@ function PresetSaveDialog({
             mono
             data-autofocus=""
             value={name}
-            onChange={(event) => setName(event.target.value)}
+            onChange={(event) => {
+              setName(event.target.value);
+              setTaken(null);
+            }}
           />
+          {taken ? (
+            <p className={styles.fieldError} role="alert">
+              {taken}
+            </p>
+          ) : null}
         </Field>
         <Field label="Description" htmlFor={`${id}-description`}>
           <TextInput id={`${id}-description`} value={description} onChange={(event) => setDescription(event.target.value)} />
@@ -454,11 +463,6 @@ function PresetSaveDialog({
           <span>Make this the default preset</span>
           <Toggle label="Make this the default preset" checked={asDefault} onChange={setAsDefault} />
         </label>
-        {error ? (
-          <p className={styles.notSaved} role="alert">
-            {error}
-          </p>
-        ) : null}
       </div>
     </Dialog>
   );

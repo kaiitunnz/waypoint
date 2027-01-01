@@ -205,7 +205,9 @@ export interface SessionSettingsController {
 
   reload: () => void;
   // With `reload`, the session's values are read again before the apply settles, so `applying` covers the reload.
-  apply: (options?: { reload?: boolean }) => Promise<boolean>;
+  // `onFailure` takes a failed apply in place of `applyFailure`; `partial` where an earlier step went
+  // through. The staged changes then stay unless something did.
+  apply: (options?: { reload?: boolean; onFailure?: (error: unknown, partial: boolean) => void }) => Promise<boolean>;
 }
 
 // A TypeError reads as a lost connection, so one raised by this code would hide behind it.
@@ -715,7 +717,7 @@ export function useSessionSettings(
   const applyFailure = shownApplyError(applyError, loadError, partialSuccess);
 
   // ── apply ─────────────────────────────────────────────────────────────────
-  const apply = useCallback(async (options?: { reload?: boolean }): Promise<boolean> => {
+  const apply = useCallback(async (options?: { reload?: boolean; onFailure?: (error: unknown, partial: boolean) => void }): Promise<boolean> => {
     if (!session || !sessionId) return false;
     setApplying(true);
     setApplyError(null);
@@ -830,7 +832,7 @@ export function useSessionSettings(
       // Backed out of connecting: what was staged stays, with nothing said.
       if (error instanceof ConnectCancelled) return false;
       const message = failureMessage(error, "failed to apply settings");
-      setApplyError(message);
+      if (!options?.onFailure) setApplyError(message);
       // A later independent op failed after an earlier one succeeded: surface a
       // truthful partial-success state and refresh, never roll back. The refresh
       // must keep the error banner (load() otherwise clears it synchronously).
@@ -838,7 +840,8 @@ export function useSessionSettings(
       if (error instanceof Error && error.message.toLowerCase().includes("auth")) {
         onAuthFailure?.();
       }
-      if (applyToken === loadToken.current) void load({ keepMessages: true });
+      if (applyToken === loadToken.current && (anySucceeded || !options?.onFailure)) void load({ keepMessages: true });
+      options?.onFailure?.(error, anySucceeded);
       return false;
     } finally {
       setApplying(false);

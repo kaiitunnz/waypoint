@@ -5,15 +5,16 @@ import { useEffect, useRef, useState } from "react";
 import { isAuthError } from "@waypoint/web-core/api";
 import type { BackendCatalog } from "@waypoint/web-core/backends";
 import { humaniseBackend } from "@waypoint/web-core/backends";
+import { errorSentence, refusalKind } from "@waypoint/web-core/errors";
 import { envSummary } from "@waypoint/web-core/launch/env";
 import { modelChoices } from "@waypoint/web-core/launch/models";
-import { refusalKind } from "@waypoint/web-core/errors";
 import { deleteThreadDetail, formatThreadTime, keptThread, threadEmptyHint, threadFilterOptions, type AgentThread, type KeptThread } from "@waypoint/web-core/launch/threads";
 
 import { ActionChip } from "@/components/ui/ActionChip";
 import { ChoiceField } from "@/components/ui/Choice";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { SearchInput } from "@/components/ui/Field";
+import { LoadFailed } from "@/components/ui/LoadFailed";
 import { MenuButton } from "@/components/ui/MenuButton";
 import { SwitchRow } from "@/components/ui/Settings";
 import { useToast } from "@/components/ui/Toast";
@@ -152,7 +153,10 @@ export function ResumePane({ resume, catalog, targetLabel, busy, onOpenSession }
         }}
       />
       {resume.loading && resume.threads.length === 0 ? <p className={styles.note}>Loading threads…</p> : null}
-      {!resume.loading && resume.threads.length === 0 ? (
+      {resume.listError ? (
+        <LoadFailed line title="Couldn't load the threads" detail={errorSentence(resume.listError, "Something went wrong")} onRetry={resume.reload} />
+      ) : null}
+      {!resume.loading && !resume.listError && resume.threads.length === 0 ? (
         <p className={styles.note}>{resume.query.trim() ? "No threads match." : threadEmptyHint(resume.filter, catalog, targetLabel)}</p>
       ) : null}
       <ul className={styles.threads} role="radiogroup" aria-label="Threads">

@@ -2,8 +2,7 @@
 
 import { useId, useState } from "react";
 
-import { errorSentence } from "@waypoint/web-core/errors";
-import { createMessageSchedule, isAuthError } from "@waypoint/web-core/api";
+import { createMessageSchedule } from "@waypoint/web-core/api";
 import { defaultRecurrenceState, type RecurrenceState, type TimingMode } from "@waypoint/web-core/recurrence";
 import {
   DELAY_PRESETS,
@@ -15,6 +14,7 @@ import {
 } from "@waypoint/web-core/session/scheduleMessage";
 import { IDLE_SEND_MODES, type IdleBatchMode } from "@waypoint/web-core/session/sendModes";
 
+import { useFormFailure } from "@/components/errors/useFormFailure";
 import { RecurrenceFields } from "@/components/schedule/RecurrenceFields";
 import { Button } from "@/components/ui/Button";
 import { Chip } from "@/components/ui/Chip";
@@ -22,8 +22,8 @@ import { Dialog } from "@/components/ui/Dialog";
 import { Field, TextArea, TextInput } from "@/components/ui/Field";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { useToast } from "@/components/ui/Toast";
-import { handleAuthFailure } from "@/lib/auth";
 import { usePointerUI } from "@/lib/layout";
+import { useLatestCallback } from "@/lib/useLatestCallback";
 import { useMountedRef } from "@/lib/useMountedRef";
 
 import styles from "./ScheduleMessageDialog.module.css";
@@ -62,7 +62,11 @@ export function ScheduleMessageDialog({
   const [timingMode, setTimingMode] = useState<TimingMode>("once");
   const [recurrence, setRecurrence] = useState<RecurrenceState>(defaultRecurrenceState);
   const [recurrenceValid, setRecurrenceValid] = useState(false);
+  // Why the timing as typed cannot be sent.
   const [error, setError] = useState("");
+  const failure = useFormFailure(`schedule-message:${sessionId}`);
+  // A notice's Retry schedules the form as it stands when pressed.
+  const retry = useLatestCallback(() => void schedule());
   const [saving, setSaving] = useState(false);
   const shown = useMountedRef();
   const preview = schedulePreview(timing, delay, at);
@@ -73,6 +77,7 @@ export function ScheduleMessageDialog({
     const message = text.trim();
     if (!message || saving) return;
     setError("");
+    failure.clear();
     const built = scheduleMessageOptions({
       trigger,
       idleBatch,
@@ -101,13 +106,7 @@ export function ScheduleMessageDialog({
       });
       if (shown.current) onClose();
     } catch (err) {
-      if (isAuthError(err)) {
-        handleAuthFailure();
-        return;
-      }
-      const message = errorSentence(err, "Couldn't schedule the message");
-      if (shown.current) setError(message);
-      else toast({ message, tone: "error" });
+      failure.say(err, { title: "Message not scheduled", retry });
     } finally {
       setSaving(false);
     }
@@ -223,6 +222,11 @@ export function ScheduleMessageDialog({
             ) : null}
           </RecurrenceFields>
         )}
+        {error ? (
+          <p className={styles.error} role="alert">
+            {error}
+          </p>
+        ) : null}
         <div className={styles.row}>
           <span className={styles.label}>On delivery</span>
           <SegmentedControl
@@ -235,11 +239,6 @@ export function ScheduleMessageDialog({
             ]}
           />
         </div>
-        {error ? (
-          <p className={styles.error} role="alert">
-            {error}
-          </p>
-        ) : null}
       </div>
     </Dialog>
   );

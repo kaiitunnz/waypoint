@@ -288,9 +288,10 @@
   gap: 14px;
 }
 
-.notSaved {
+.fieldError {
   margin: 0;
-  color: var(--text-strong);
+  font-size: var(--f-meta);
+  color: var(--error);
 }
 
 .captures {

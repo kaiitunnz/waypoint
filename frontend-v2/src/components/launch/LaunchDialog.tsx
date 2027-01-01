@@ -16,17 +16,17 @@ import { pushRecentCwd, readRecentCwds } from "@waypoint/web-core/store";
 
 import { LoadFailed } from "@/components/ui/LoadFailed";
 import { useErrorDialogs } from "@/components/errors/ErrorDialogs";
+import { useFormFailure } from "@/components/errors/useFormFailure";
 import { ActionChip } from "@/components/ui/ActionChip";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
-import { Icon } from "@/components/ui/Icon";
-import { IconButton } from "@/components/ui/IconButton";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { useToast } from "@/components/ui/Toast";
 import { handleAuthFailure } from "@/lib/auth";
 import { cx } from "@/lib/cx";
 import { useMultiColumn, usePointerUI } from "@/lib/layout";
 import { useShellData } from "@/lib/shell-data";
+import { useLatestCallback } from "@/lib/useLatestCallback";
 import { useMountedRef } from "@/lib/useMountedRef";
 
 import { AttachPane, type AttachState } from "./AttachPane";
@@ -109,36 +109,6 @@ export function LaunchDialog({ request, launch, onClose, over, returnFocus, fill
   );
 }
 
-interface NoticeProps {
-  message: string;
-  retry: (() => void) | null;
-  retryDisabled?: boolean;
-  dismiss?: (() => void) | null;
-}
-
-function Notice({ message, retry, retryDisabled = false, dismiss = null }: NoticeProps) {
-  return (
-    <div className={styles.notice} role="alert">
-      <span className={styles.noticeGlyph}>
-        <Icon name="alert" size={16} />
-      </span>
-      <p className={styles.noticeText}>{message}</p>
-      {retry ? (
-        <ActionChip icon="refresh" disabled={retryDisabled} onClick={retry}>
-          Retry
-        </ActionChip>
-      ) : (
-        <span />
-      )}
-      {dismiss ? (
-        <IconButton label="Dismiss" size="sm" onClick={dismiss}>
-          <Icon name="close" size={16} />
-        </IconButton>
-      ) : null}
-    </div>
-  );
-}
-
 function LaunchSurface({
   request,
   launch,
@@ -177,23 +147,28 @@ function LaunchSurface({
   const recents = useMemo(() => readRecentCwds(host, targetId), [host, targetId]);
 
   const [busy, setBusy] = useState(false);
-  // What went wrong; a failed launch can be retried, a failed list only dismissed.
-  const [failure, setFailure] = useState<{ message: string; retry: boolean } | null>(null);
-  const reportError = useCallback((message: string) => setFailure({ message: errorSentence(message, "Something went wrong"), retry: false }), []);
+  const { say, clear } = useFormFailure("launch-form");
+  // A notice's Retry sends the form as it stands when pressed.
+  const retry = useLatestCallback(() => submit());
+  // Why the schedule as typed cannot be sent.
+  const [timingError, setTimingError] = useState<string | null>(null);
   const [rejectedCwd, setCwdError] = useState<string | null>(null);
   // The folder error belongs to the folder the server rejected.
   const cwdError = rejectedCwd !== null && form.cwd === rejectedCwd ? rejectedCwd : null;
-  const { connected } = useErrorDialogs();
+  const { connected, refuse } = useErrorDialogs();
   const [attach, setAttach] = useState<AttachState>({ target: "", agent: form.backend, title: "" });
   const [schedule, setSchedule] = useState<ScheduleState>(initialScheduleState);
   // Keeps the state object when nothing changes, so a repeated report renders nothing.
   const updateSchedule = useCallback(
-    (patch: Partial<ScheduleState>) =>
+    (patch: Partial<ScheduleState>) => {
+      // A report of what is typed, not a change to it, keeps the field's error.
+      if (!("recurrenceValid" in patch)) setTimingError(null);
       setSchedule((current) =>
         (Object.keys(patch) as (keyof ScheduleState)[]).every((key) => current[key] === patch[key])
           ? current
           : { ...current, ...patch },
-      ),
+      );
+    },
     [],
   );
   const resume = useResume({
@@ -207,30 +182,28 @@ function LaunchSurface({
     formAccountProfileId: form.accountProfileId,
     defaultLaunchEnvByBackend: defaults.defaultLaunchEnvByBackend,
     revision: launchTargets.targets,
-    onError: reportError,
   });
 
   const changeMode = (next: LaunchMode) => {
     setMode(next);
-    setFailure(null);
+    clear();
+    setTimingError(null);
     setCwdError(null);
   };
 
   // A password-auth target that is not connected asks for its password, then
   // replays the request. With `folder.field`, a rejected cwd marks the folder
-  // field instead of the notice.
-  async function run(action: () => Promise<void>, fallback: string, folder?: { cwd: string; field?: boolean }) {
+  // field and says nothing else.
+  async function run(action: () => Promise<void>, title: string, folder?: { cwd: string; field?: boolean }) {
     setBusy(true);
-    setFailure(null);
+    clear();
     try {
       await connected(action, { verb: mode === "new" ? "launch" : mode, targetId: activeTarget?.id });
     } catch (error) {
       if (error instanceof ConnectCancelled) return;
-      const outcome = classifyLaunchFailure(error, fallback);
-      if (outcome.kind === "auth") handleAuthFailure();
-      else if (outcome.kind === "cwd" && folder?.field) setCwdError(folder.cwd);
-      else if (outcome.kind === "cwd") setFailure({ message: folder ? `Folder not found: ${folder.cwd}` : "Folder not found", retry: true });
-      else setFailure({ message: errorSentence(outcome.message, fallback), retry: true });
+      if (classifyLaunchFailure(error, title).kind !== "cwd") say(error, { title, retry });
+      else if (folder?.field) setCwdError(folder.cwd);
+      else refuse({ title, detail: folder ? `Folder not found: ${folder.cwd}.` : "Folder not found." });
     } finally {
       setBusy(false);
     }
@@ -256,13 +229,13 @@ function LaunchSurface({
           pushRecentCwd(host, targetId, request.cwd);
           open(session.id);
         },
-        "failed to create session",
+        "Session not launched",
         { cwd: request.cwd, field: true },
       );
     } else if (mode === "schedule") {
       const built = withScheduleTiming(form.scheduleRequest(schedule.prompt, presets.selectedId), schedule);
       if ("error" in built) {
-        setFailure({ message: built.error, retry: false });
+        setTimingError(built.error);
         return;
       }
       const payload = built.payload;
@@ -273,7 +246,7 @@ function LaunchSurface({
           toast({ message: payload.cron ? "Recurring launch scheduled" : "Launch scheduled" });
           if (mounted.current) onClose();
         },
-        "failed to schedule",
+        "Launch not scheduled",
         { cwd: payload.cwd, field: true },
       );
     } else if (mode === "attach") {
@@ -282,7 +255,7 @@ function LaunchSurface({
       void run(async () => {
         const session = await attachTmux(host, token, payload);
         open(session.id);
-      }, "failed to attach");
+      }, "Session not attached");
     } else {
       const thread = resume.selected;
       void run(
@@ -290,7 +263,7 @@ function LaunchSurface({
           const session = await resume.resume();
           if (session) open(session.id);
         },
-        "failed to resume the thread",
+        "Session not resumed",
         thread ? { cwd: thread.cwd } : undefined,
       );
     }
@@ -341,24 +314,16 @@ function LaunchSurface({
       busy={busy}
       presetRow={column ? null : <PresetRow controls={presets} catalog={catalog} />}
     >
-      {mode === "schedule" ? <ScheduleWhen host={host} token={token} value={schedule} onChange={updateSchedule} /> : null}
+      {mode === "schedule" ? <ScheduleWhen host={host} token={token} value={schedule} onChange={updateSchedule} error={timingError} /> : null}
     </LaunchFields>
   );
 
-  // What went wrong with the session's variables outranks a failed launch: nothing launches without them.
-  const problem =
-    chosen?.error != null
-      ? { message: `Couldn't read this session's variables. ${errorSentence(chosen.error, "Try again")}`, retry: chosen.retry, retryDisabled: false, dismiss: null }
-      : failure
-        ? { message: failure.message, retry: failure.retry ? submit : null, retryDisabled: busy || blocked, dismiss: () => setFailure(null) }
-        : null;
-  const notice = problem ? (
-    <Notice message={problem.message} retry={problem.retry} retryDisabled={problem.retryDisabled} dismiss={problem.dismiss} />
-  ) : null;
-
   const footer = (
     <div className={styles.footer}>
-      {notice}
+      {/* Nothing launches without the session's variables, so why they are missing stays in view. */}
+      {chosen?.error != null ? (
+        <LoadFailed line title="Couldn't read this session's variables" detail={errorSentence(chosen.error, "Try again")} onRetry={chosen.retry ?? undefined} />
+      ) : null}
       <div className={styles.actions}>
         {mode === "resume" && !pointer && resume.more > 0 ? (
           <ActionChip icon="chevron-down" onClick={resume.showMore}>

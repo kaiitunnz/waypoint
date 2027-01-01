@@ -6,13 +6,16 @@ import { replacementQuestion, type AssistantQuestion } from "@waypoint/web-core/
 
 import { assistantSettingsControls, useSessionSettings } from "@waypoint/web-core/hooks/useSessionSettings";
 import { useSwitchBackConfirmation } from "@waypoint/web-core/hooks/useSwitchBackConfirmation";
+import { partlyApplied } from "@waypoint/web-core/session/settingsFields";
 import type { AssistantSettingsSource, SessionRecord } from "@waypoint/web-core/types";
 
 import { useErrorDialogs } from "@/components/errors/ErrorDialogs";
+import { useFormFailure } from "@/components/errors/useFormFailure";
 import { SwitchBackDialog } from "@/components/session/SwitchBackDialog";
-import { ActionChip } from "@/components/ui/ActionChip";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { LoadFailed } from "@/components/ui/LoadFailed";
 import { handleAuthFailure } from "@/lib/auth";
+import { useLatestCallback } from "@/lib/useLatestCallback";
 import { useShellData } from "@/lib/shell-data";
 
 import { SettingsFields } from "./SettingsFields";
@@ -75,25 +78,38 @@ export function SessionSettings({ session, assistant, onApplied, onDone, stayOpe
   const fields = loading ? (
     <p className={styles.note}>Loading settings…</p>
   ) : loadError ? (
-    <div className={styles.failure} role="alert">
-      <p>{loadError}</p>
-      <ActionChip icon="refresh" onClick={() => void controller.reload()}>
-        Retry
-      </ActionChip>
-    </div>
+    <LoadFailed title="Couldn't load the settings" detail={loadError} onRetry={() => void controller.reload()} />
   ) : (
     <SettingsFields controller={controller} catalog={catalog} session={session} assistant={assistant} />
   );
-  const run = async () => {
+  const failure = useFormFailure(`settings:${session.id}`);
+  // A notice's Retry applies what is staged when it is pressed.
+  const retry = useLatestCallback(() => apply());
+  async function run() {
+    failure.clear();
     const staysOpen = stayOpen && !controller.assistantReplacementStaged;
-    const ok = await controller.apply({ reload: staysOpen });
+    const ok = await controller.apply({
+      reload: staysOpen,
+      onFailure: (error, partial) =>
+        failure.say(partial ? partlyApplied(error) : error, {
+          title: partial ? "Settings partly applied" : "Settings not applied",
+          retry,
+        }),
+    });
     if (ok && !staysOpen) onDone();
-  };
+  }
   // A replacement ends the conversation on screen, so it asks first.
   const [question, setQuestion] = useState<AssistantQuestion | null>(null);
-  const apply = () => {
+  function apply() {
     if (controller.replacement) setQuestion(replacementQuestion(controller.replacement, { catalog, filesWaiting: Boolean(assistant?.filesWaiting?.()) }));
     else void run();
+  }
+  // The question answers its own failure.
+  const replace = async () => {
+    const failed: unknown[] = [];
+    const ok = await controller.apply({ reload: false, onFailure: (error, partial) => failed.push(partial ? partlyApplied(error) : error) });
+    if (failed.length) throw failed[0];
+    if (ok) onDone();
   };
   return (
     <>
@@ -104,7 +120,7 @@ export function SessionSettings({ session, assistant, onApplied, onDone, stayOpe
         submit: controller.applyDisabled ? undefined : apply,
       })}
       <SwitchBackDialog question={restartConfirm.question} onAnswer={restartConfirm.answer} opener={applyButton} busy={applying} />
-      {question ? <ConfirmDialog open {...question} onConfirm={run} onClose={() => setQuestion(null)} returnFocus={applyButton} /> : null}
+      {question ? <ConfirmDialog open {...question} onConfirm={replace} onClose={() => setQuestion(null)} returnFocus={applyButton} /> : null}
     </>
   );
 }

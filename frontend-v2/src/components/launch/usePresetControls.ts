@@ -12,6 +12,7 @@ import type { SessionPresetSummary, SessionPresetWriteRequest } from "@waypoint/
 
 import { useToast } from "@/components/ui/Toast";
 import { handleAuthFailure } from "@/lib/auth";
+import { useFormFailure } from "@/components/errors/useFormFailure";
 
 import type { SessionSourceInput } from "./useLaunchOver";
 
@@ -150,6 +151,7 @@ export function usePresetControls(
   }
 
   const run = (action: () => Promise<void>, fallback: string) => busyWhile(action).catch((error) => fail(error, fallback));
+  const saveFailure = useFormFailure("preset-update");
 
   const source: SourceControl | null = sourceInput
     ? {
@@ -195,11 +197,13 @@ export function usePresetControls(
       setSelection({ kind: "preset", id });
       if (id) void apply(id, request, launchTargetId);
     },
-    update: (preset) =>
-      void run(async () => {
+    update: (preset) => {
+      saveFailure.clear();
+      void busyWhile(async () => {
         await launch.savePreset({ spec: form.presetSpec() }, preset.id);
         toast({ message: `Updated ${preset.name}${inheritNote ? `. ${inheritNote}` : ""}` });
-      }, "failed to update preset"),
+      }).catch((error) => saveFailure.say(error, { title: "Preset not updated" }));
+    },
     setDefault: (preset) =>
       void run(async () => {
         await launch.setDefaultPreset(preset.id);

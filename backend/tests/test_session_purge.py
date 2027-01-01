@@ -397,7 +397,9 @@ async def test_deleting_a_session_leaves_the_loop_free(
         # A call made on the loop keeps the test from releasing it in time.
         released.append(gates[name].wait(5))
 
-    monkeypatch.setattr(runtime, "_remove_worktree", lambda *_, **__: held("worktree"))
+    monkeypatch.setattr(
+        "waypoint.runtime.remove_worktree", lambda *_, **__: held("worktree")
+    )
     monkeypatch.setattr(runtime.attachments, "discard", lambda _: held("uploads"))
     monkeypatch.setattr(runtime.storage, "purge_session_data", lambda *_: held("purge"))
 

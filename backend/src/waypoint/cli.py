@@ -38,6 +38,7 @@ from waypoint.client import (
     _UNSET,
     WaypointClient,
     WaypointError,
+    WorktreeRequest,
     base_url,
     is_event_envelope,
     session_status_from_envelope,
@@ -1740,54 +1741,30 @@ def sessions_wait(
         raise typer.Exit(code=1)
 
 
-def _create_worktree(branch: str, base: str | None, cwd: str) -> str:
-    """Create a git worktree for ``branch`` and return its path.
+def _worktree_request(branch: str, base: str | None, cwd: str) -> WorktreeRequest:
+    """The worktree to ask the server for, in the repository ``cwd`` names."""
+    if not branch:
+        raise typer.BadParameter("a branch name is required", param_hint="--worktree")
+    # The server would resolve a relative path against its own directory.
+    if not cwd.startswith(("/", "~")):
+        cwd = str(Path(cwd).resolve())
+    return {"repo": cwd, "branch": branch, "base": base}
 
-    The worktree is placed in a sibling directory of the repo root so it
-    never appears as an untracked file inside the working tree.
-    """
-    try:
-        repo_root = subprocess.run(
-            ["git", "rev-parse", "--show-toplevel"],
-            cwd=cwd,
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout.strip()
-    except subprocess.CalledProcessError as exc:
-        typer.echo(f"error: not a git repository: {exc.stderr.strip()}", err=True)
-        raise typer.Exit(code=1) from exc
 
-    if base is None:
-        try:
-            base = subprocess.run(
-                ["git", "rev-parse", "--abbrev-ref", "HEAD"],
-                cwd=repo_root,
-                capture_output=True,
-                text=True,
-                check=True,
-            ).stdout.strip()
-        except subprocess.CalledProcessError:
-            base = "main"
-
-    # Sanitize branch name for use as a directory component.
-    safe = branch.replace("/", "-").replace("\\", "-")
-    repo_dir = Path(repo_root)
-    worktree_path = str(repo_dir.parent / f"{repo_dir.name}-{safe}")
-
-    try:
-        subprocess.run(
-            ["git", "worktree", "add", worktree_path, "-b", branch, base],
-            cwd=repo_root,
-            capture_output=True,
-            text=True,
-            check=True,
+def _worktree_launch_error(exc: WaypointError) -> WaypointError:
+    """A refused worktree launch, as one sentence."""
+    # A server that predates worktrees ignores the field and asks for the
+    # ``cwd`` that a worktree request leaves out.
+    if exc.status_code in (400, 422) and all(
+        word in str(exc) for word in ("cwd", "Field required")
+    ):
+        message = (
+            "this server cannot make worktrees, so nothing was started: upgrade it, "
+            "or make the worktree yourself and pass it as --cwd without --worktree"
         )
-    except subprocess.CalledProcessError as exc:
-        typer.echo(f"error: git worktree add failed: {exc.stderr.strip()}", err=True)
-        raise typer.Exit(code=1) from exc
-
-    return worktree_path
+    else:
+        message = exc.detail or str(exc)
+    return WaypointError(message, status_code=exc.status_code)
 
 
 def _warn_unknown_model(
@@ -2044,15 +2021,13 @@ def sessions_start(
         usage_limit_source, usage_provider, usage_provider_account
     )
     use_default = preset is None and not no_preset
-    effective_cwd = cwd
-    worktree_path: str | None = None
+    worktree_request: WorktreeRequest | None = None
     if worktree is not None:
-        if cwd is None:
+        if not cwd:
             raise typer.BadParameter(
                 "--cwd is required with --worktree", param_hint="--cwd"
             )
-        worktree_path = _create_worktree(worktree, worktree_base, cwd)
-        effective_cwd = worktree_path
+        worktree_request = _worktree_request(worktree, worktree_base, cwd)
     tags = _parse_tags(tag)
     launch_env_map = _parse_launch_env(launch_env) if launch_env is not None else None
 
@@ -2069,28 +2044,33 @@ def sessions_start(
                 _validate_launch_permission_mode(c, eff_backend, eff_permission)
             if eff_model is not None:
                 _warn_unknown_model(c, eff_backend, eff_model, launch_target_id)
-        created = c.create_session(
-            backend=backend,
-            cwd=effective_cwd,
-            launch_target_id=launch_target_id,
-            launch_mode=launch_mode.value if launch_mode is not None else None,
-            transport=transport,
-            title=title,
-            model=model,
-            effort=effort,
-            permission_mode=permission_mode,
-            spawner_session_id=spawner_session_id,
-            worktree_path=worktree_path,
-            args=list(args or []),
-            tags=tags,
-            launch_env=launch_env_map,
-            account_profile_id=account_profile,
-            usage_limit_source=usage_source,
-            usage_provider_id=usage_provider_id,
-            usage_provider_account_key=usage_account_key,
-            preset_id=preset,
-            use_default_preset=use_default,
-        )
+        try:
+            created = c.create_session(
+                backend=backend,
+                cwd=cwd if worktree_request is None else None,
+                launch_target_id=launch_target_id,
+                launch_mode=launch_mode.value if launch_mode is not None else None,
+                transport=transport,
+                title=title,
+                model=model,
+                effort=effort,
+                permission_mode=permission_mode,
+                spawner_session_id=spawner_session_id,
+                worktree=worktree_request,
+                args=list(args or []),
+                tags=tags,
+                launch_env=launch_env_map,
+                account_profile_id=account_profile,
+                usage_limit_source=usage_source,
+                usage_provider_id=usage_provider_id,
+                usage_provider_account_key=usage_account_key,
+                preset_id=preset,
+                use_default_preset=use_default,
+            )
+        except WaypointError as exc:
+            if worktree_request is None:
+                raise
+            raise _worktree_launch_error(exc) from exc
         if not watch_context:
             return {"session": created}
         # The new session's working directory is known only now (a worktree is

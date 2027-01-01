@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+from git_helpers import git as _git
 from waypoint.schemas import SessionRecord, SessionSource, SessionStatus
 from waypoint.storage import Storage
 
@@ -109,28 +110,22 @@ def test_delete_removes_worktree(tmp_path: Path) -> None:
     storage.create_session(session)
 
     calls: list[list[str]] = []
+    common_dir = str(tmp_path / "myrepo" / ".git")
 
     def fake_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
         calls.append(list(cmd))
-        return subprocess.CompletedProcess(cmd, 0)
+        stdout = common_dir if cmd[-1] == "--git-common-dir" else ""
+        return subprocess.CompletedProcess(cmd, 0, stdout=stdout)
 
-    with patch("waypoint.runtime.subprocess.run", side_effect=fake_run):
+    with patch("waypoint.worktrees.subprocess.run", side_effect=fake_run):
         asyncio.run(runtime.delete("wt-del"))
 
     assert any(
-        c == ["git", "worktree", "remove", "--force", worktree] for c in calls
+        c
+        == ["git", f"--git-dir={common_dir}", "worktree", "remove", "--force", worktree]
+        for c in calls
     ), f"git worktree remove not called; got: {calls}"
     assert storage.get_session("wt-del") is None
-
-
-def _git(repo: Path, *args: str) -> str:
-    result = subprocess.run(
-        ["git", "-C", str(repo), *args],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    return result.stdout.strip()
 
 
 def _init_repo_with_worktree(tmp_path: Path, branch: str) -> tuple[Path, Path]:
@@ -238,7 +233,7 @@ def test_delete_skips_worktree_removal_when_none(tmp_path: Path) -> None:
         calls.append(list(cmd))
         return subprocess.CompletedProcess(cmd, 0)
 
-    with patch("waypoint.runtime.subprocess.run", side_effect=fake_run):
+    with patch("waypoint.worktrees.subprocess.run", side_effect=fake_run):
         asyncio.run(runtime.delete("plain-del"))
 
     assert not any("worktree" in c for c in calls), f"unexpected worktree call: {calls}"

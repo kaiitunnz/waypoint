@@ -306,8 +306,18 @@ def resolve_session_create_request(
     request: SessionLaunchRequest,
     inherited_env: Mapping[str, str] | None = None,
 ) -> tuple[SessionCreateRequest, SessionPresetRecord | None]:
+    """Apply the request's preset, keeping explicit fields, and validate the
+    result. A request asking for a worktree takes its repository as its folder
+    and names no ``cwd`` or ``worktree_path``."""
     preset = _select_preset(storage, request.preset_id, request.use_default_preset)
     merged = _merge(request, preset, inherited_env)
+    if request.worktree is not None:
+        if request.cwd is not None or request.worktree_path is not None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="a request with a worktree takes no cwd or worktree_path",
+            )
+        merged["cwd"] = request.worktree.repo
     try:
         resolved = SessionCreateRequest.model_validate(merged)
     except ValidationError as exc:

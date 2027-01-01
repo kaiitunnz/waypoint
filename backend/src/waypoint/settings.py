@@ -329,6 +329,10 @@ class Settings(BaseModel):
     default_backend: BackendId = Field(default_factory=_default_backend_id)
     default_cwd: str = "~/"
     data_dir: Path = Field(default_factory=default_data_dir)
+    # The folder a session's git worktree is made in, as
+    # ``<folder>/<repo>-<branch with dashes>``; unset makes it beside the repository.
+    # Override with ``WAYPOINT_WORKTREE_DIR``.
+    worktree_dir: Path | None = None
     sessions_dir_name: str = "sessions"
     attachments_dir_name: str = "attachments"
     # Hard ceiling on a single uploaded attachment. Defaults to 25 MiB;
@@ -478,6 +482,18 @@ class Settings(BaseModel):
                             "configured under usage_providers"
                         )
         return self
+
+    @field_validator("worktree_dir", mode="before")
+    @classmethod
+    def _expand_worktree_dir(cls, value: Any) -> Any:
+        if not value:
+            return None
+        folder = Path(value).expanduser()
+        # git and the server would resolve a relative path against different
+        # folders.
+        if not folder.is_absolute():
+            raise ValueError("worktree_dir must be an absolute path")
+        return folder
 
     @field_validator("plugin_configs", mode="before")
     @classmethod
@@ -629,6 +645,10 @@ def _env_overrides(payload: dict[str, Any]) -> dict[str, Any]:
         overrides["data_dir"] = Path(
             os.path.expandvars(os.environ["WAYPOINT_DATA_DIR"])
         ).expanduser()
+    if "WAYPOINT_WORKTREE_DIR" in os.environ:
+        overrides["worktree_dir"] = os.path.expandvars(
+            os.environ["WAYPOINT_WORKTREE_DIR"]
+        )
     if "WAYPOINT_MAX_UPLOAD_BYTES" in os.environ:
         overrides["max_upload_bytes"] = int(os.environ["WAYPOINT_MAX_UPLOAD_BYTES"])
     if "WAYPOINT_ATTACHMENT_PREVIEW_MAX_BYTES" in os.environ:

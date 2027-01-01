@@ -1084,6 +1084,14 @@ class Storage:
         ).fetchall()
         return [self._session_from_row(row) for row in rows]
 
+    @_synchronized
+    def sessions_recording_worktree(self, path: str) -> list[str]:
+        """Ids of sessions recording ``path`` as their worktree."""
+        rows = self.connection.execute(
+            "SELECT id FROM sessions WHERE worktree_path = ?", (path,)
+        ).fetchall()
+        return [row["id"] for row in rows]
+
     def iter_sessions(
         self,
         spawned_by: str | None = None,

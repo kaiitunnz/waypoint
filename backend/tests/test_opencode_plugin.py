@@ -168,6 +168,47 @@ def test_validate_permission_mode_accepts_known_actions() -> None:
 
 
 @pytest.mark.parametrize(
+    ("error", "refused", "detail"),
+    [
+        (FileNotFoundError("cli"), False, None),
+        (OpenCodeError("nope"), True, "nope"),
+    ],
+    ids=["other-error", "opencode-error"],
+)
+@pytest.mark.asyncio
+async def test_a_failed_start_marks_the_session_error(
+    tmp_path: Path, error: Exception, refused: bool, detail: str | None
+) -> None:
+    plugin = OpenCodePlugin()
+    adapter = MagicMock(start_session=AsyncMock(side_effect=error))
+    cast(Any, plugin)._get_or_create_adapter = AsyncMock(return_value=adapter)
+    runtime = _runtime()
+
+    with pytest.raises(Exception) as caught:
+        await plugin.create_session(
+            runtime,
+            SessionCreateRequest(backend="opencode", cwd="/repo"),
+            session_id="sess",
+            launch_target=None,
+            title="T",
+            raw_log=tmp_path / "raw.log",
+            structured_log=tmp_path / "events.jsonl",
+            git_meta=GitMeta(repo_name="repo", branch="main"),
+            permission_mode=None,
+            resolved_model=None,
+            resolved_effort=None,
+        )
+
+    assert runtime.storage.sessions["sess"].status is SessionStatus.ERROR
+    if refused:
+        assert isinstance(caught.value, HTTPException)
+        assert caught.value.status_code == 400
+        assert caught.value.detail == detail
+    else:
+        assert isinstance(caught.value, FileNotFoundError)
+
+
+@pytest.mark.parametrize(
     ("mode", "agent", "rules"), [("plan", "plan", PLAN), ("ask", None, ASK)]
 )
 @pytest.mark.asyncio

@@ -594,7 +594,8 @@ async def test_a_failed_fork_leaves_the_sources_worktree(
     storage.update_session(source, worktree_path=str(tmp_path / "worktree"))
     removed: list[str] = []
     monkeypatch.setattr(
-        runtime, "_remove_worktree", lambda path, **kwargs: removed.append(path)
+        "waypoint.runtime.remove_worktree",
+        lambda path, **kwargs: removed.append(path),
     )
 
     async def refuse(*args: Any, **kwargs: Any) -> None:

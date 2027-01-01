@@ -38,6 +38,7 @@ from waypoint.client import (
     _UNSET,
     WaypointClient,
     WaypointError,
+    WorktreeRequest,
     base_url,
     is_event_envelope,
     session_status_from_envelope,
@@ -1740,8 +1741,10 @@ def sessions_wait(
         raise typer.Exit(code=1)
 
 
-def _worktree_request(branch: str, base: str | None, cwd: str) -> dict[str, str | None]:
+def _worktree_request(branch: str, base: str | None, cwd: str) -> WorktreeRequest:
     """The worktree to ask the server for, in the repository ``cwd`` names."""
+    if not branch:
+        raise typer.BadParameter("a branch name is required", param_hint="--worktree")
     # The server would resolve a relative path against its own directory.
     if not cwd.startswith(("/", "~")):
         cwd = str(Path(cwd).resolve())
@@ -2018,9 +2021,9 @@ def sessions_start(
         usage_limit_source, usage_provider, usage_provider_account
     )
     use_default = preset is None and not no_preset
-    worktree_request: dict[str, str | None] | None = None
+    worktree_request: WorktreeRequest | None = None
     if worktree is not None:
-        if cwd is None:
+        if not cwd:
             raise typer.BadParameter(
                 "--cwd is required with --worktree", param_hint="--cwd"
             )

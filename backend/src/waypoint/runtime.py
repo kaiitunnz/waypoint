@@ -234,6 +234,7 @@ from waypoint.usage_providers.registry import build_providers
 from waypoint.workspace_preview import read_text_prefix
 from waypoint.worktrees import (
     Worktree,
+    WorktreeClaims,
     WorktreeError,
     discard_worktree,
     make_worktree,
@@ -722,6 +723,11 @@ class SessionRuntime:
         self.managers = ManagerRegistry(storage)
         self.scheduler = Scheduler(self)
         self._sends: RequestOnce[SessionRecord] = RequestOnce()
+        # Which session owns each worktree folder, so a delete whose record
+        # predates a launch at the same folder leaves the newer worktree alone.
+        self._worktree_claims = WorktreeClaims()
+        for owner_id, worktree_path in storage.sessions_with_worktree():
+            self._worktree_claims.claim(worktree_path, owner_id)
         self.held = HeldQueue(self)
         self.fork_summaries = ForkSummaries(self)
         # Forks being made, which outlive the requests for them.
@@ -1856,14 +1862,24 @@ class SessionRuntime:
             ) from exc
 
     async def _make_worktree(
-        self, spec: WorktreeSpec, launch_target: SshLaunchTargetConfig | None
+        self,
+        spec: WorktreeSpec,
+        launch_target: SshLaunchTargetConfig | None,
+        owner: str,
     ) -> Worktree:
-        """The worktree a launch asks for, made on this machine."""
+        """The worktree a launch asks for, made on this machine for the session
+        ``owner``."""
         try:
-            return await run_worktree(make_worktree, spec, self.settings.worktree_dir)
+            return await run_worktree(
+                make_worktree,
+                spec,
+                self.settings.worktree_dir,
+                claims=self._worktree_claims,
+                owner=owner,
+            )
         except WorktreeError as exc:
             detail = str(exc)
-            if launch_target is not None:
+            if launch_target is not None and exc.about_repository:
                 detail += (
                     " (worktrees are made on the server, not on launch target "
                     f"{launch_target.id!r})"
@@ -1873,47 +1889,66 @@ class SessionRuntime:
             ) from exc
 
     async def _require_target_sees(
-        self, launch_target: SshLaunchTargetConfig, path: str
+        self, launch_target: SshLaunchTargetConfig, worktree: Worktree
     ) -> None:
-        """Refuse a launch on a target that does not share the server's worktree.
+        """Refuse a launch on a target that does not share the server's worktree
+        or the repository it belongs to.
 
         A target that cannot be asked is left to the launch to report.
         """
         filesystem = RemoteTranscriptFilesystem(launch_target)
-        if await asyncio.to_thread(filesystem.probe_dir, path) is False:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=(
-                    f"launch target {launch_target.id!r} cannot see the worktree "
-                    f"{path}: a worktree for an SSH target needs a folder it shares "
-                    "with the server, so make one on the target and pass it as --cwd"
-                ),
-            )
+        seen = (
+            ("worktree", worktree.path),
+            ("repository", worktree.repo_root),
+        )
+        for what, path in seen:
+            if await asyncio.to_thread(filesystem.probe_dir, path) is False:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=(
+                        f"launch target {launch_target.id!r} cannot see the {what} "
+                        f"{path}: a worktree for an SSH target needs a folder it "
+                        "shares with the server, so make one on the target and "
+                        "pass it as --cwd"
+                    ),
+                )
 
     @asynccontextmanager
     async def _in_asked_worktree(
         self,
         request: SessionCreateRequest,
         launch_target: SshLaunchTargetConfig | None,
+        session_id: str,
     ) -> AsyncIterator[SessionCreateRequest]:
-        """``request`` placed in the worktree it asks for, which is discarded if
-        the launch inside fails. A request that asks for none is passed on."""
+        """``request`` placed in the worktree it asks for. The worktree is kept
+        and recorded on the session when its agent started, and discarded when
+        the launch fails before that. A request that asks for none is passed on."""
         if (spec := request.worktree) is None:
             yield request
             return
-        worktree = await self._make_worktree(spec, launch_target)
+        worktree = await self._make_worktree(spec, launch_target, session_id)
         try:
             if launch_target is not None:
-                await self._require_target_sees(launch_target, worktree.path)
+                await self._require_target_sees(launch_target, worktree)
             # Its folder was not there, so a session that records it lost that
             # worktree earlier, and its delete must not remove this one.
-            for other in self.storage.list_sessions():
-                if other.worktree_path == worktree.path:
-                    self.storage.update_session(other.id, worktree_path=None)
+            for other_id, _ in self.storage.sessions_with_worktree(worktree.path):
+                self.storage.update_session(other_id, worktree_path=None)
+                self._worktree_claims.release(worktree.path, other_id)
             placed = {"cwd": worktree.path, "worktree_path": worktree.path}
             yield request.model_copy(update={**placed, "worktree": None})
         except BaseException:
-            await run_worktree(discard_worktree, worktree)
+            record = self.storage.get_session(session_id)
+            if record is not None and record.status is not SessionStatus.ERROR:
+                # Its agent started, so the worktree belongs to the session.
+                self.storage.update_session(session_id, worktree_path=worktree.path)
+            else:
+                await run_worktree(
+                    discard_worktree,
+                    worktree,
+                    claims=self._worktree_claims,
+                    owner=session_id,
+                )
             raise
 
     async def create_session(
@@ -2114,7 +2149,9 @@ class SessionRuntime:
         if plugin.capabilities.has_terminal_pane:
             # Cancelling a pane launch midway would orphan its agent.
             launch_timeout = None
-        async with self._in_asked_worktree(request, launch_target) as request:
+        async with self._in_asked_worktree(
+            request, launch_target, session_id
+        ) as request:
             git_meta = await resolve_git_meta(request.cwd)
             title = (
                 request.title
@@ -2147,6 +2184,7 @@ class SessionRuntime:
             session = self.storage.update_session(
                 session.id, worktree_path=request.worktree_path
             )
+            self._worktree_claims.claim(request.worktree_path, session.id)
         # Stamp tags generically after the plugin builds the record, so every
         # backend picks them up without a per-plugin launch-site edit.
         if request.tags:
@@ -4934,6 +4972,8 @@ class SessionRuntime:
                 remove_worktree,
                 session.worktree_path,
                 prune_branches=prune_branches,
+                claims=self._worktree_claims,
+                owner=session_id,
             )
         await self.purge_deleted_session(session_id)
 

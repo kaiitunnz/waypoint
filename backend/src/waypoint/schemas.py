@@ -1532,7 +1532,7 @@ class WorktreeSpec(BaseModel):
     repo: str = Field(min_length=1)
     # The branch to make.
     branch: str = Field(min_length=1)
-    # What to make it from; ``None`` is the branch checked out in ``repo``,
+    # What to make it from; ``None`` is the commit checked out in ``repo``,
     # else ``main``.
     base: str | None = None
 

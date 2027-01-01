@@ -306,6 +306,9 @@ def resolve_session_create_request(
     request: SessionLaunchRequest,
     inherited_env: Mapping[str, str] | None = None,
 ) -> tuple[SessionCreateRequest, SessionPresetRecord | None]:
+    """Apply the request's preset, keeping explicit fields, and validate the
+    result. A request asking for a worktree takes its repository as its folder
+    and names no ``cwd`` or ``worktree_path``."""
     preset = _select_preset(storage, request.preset_id, request.use_default_preset)
     merged = _merge(request, preset, inherited_env)
     if request.worktree is not None:

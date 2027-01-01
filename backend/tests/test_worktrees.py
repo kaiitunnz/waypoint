@@ -1,7 +1,9 @@
 """Worktrees the server makes for a launch, with real git in temporary folders."""
 
+import asyncio
 import shutil
 import subprocess
+import threading
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -23,6 +25,8 @@ from waypoint.schemas import (
 )
 from waypoint.settings import Settings, load_settings
 from waypoint.worktrees import (
+    Worktree,
+    WorktreeClaims,
     WorktreeError,
     discard_worktree,
     make_worktree,
@@ -152,7 +156,7 @@ def test_an_invalid_branch_name_is_refused(repo: Path, branch: str) -> None:
     assert _worktrees(repo) == [str(repo)]
 
 
-@pytest.mark.parametrize("base", ["nope", "-x"])
+@pytest.mark.parametrize("base", ["nope", "-x", ""])
 def test_a_missing_base_is_refused(repo: Path, base: str) -> None:
     assert _refused(_spec(repo, base=base)) == f"base '{base}' does not exist"
     assert _untouched(repo)
@@ -259,6 +263,19 @@ def test_discard_keeps_a_branch_that_holds_commits(repo: Path) -> None:
     assert _git(repo, "rev-parse", BRANCH) == tip
 
 
+def test_a_delete_leaves_a_worktree_another_launch_claimed(repo: Path) -> None:
+    claims = WorktreeClaims()
+    made = make_worktree(_spec(repo), None, claims=claims, owner="first")
+    # A second launch for the same branch is refused and leaves the claim be.
+    with pytest.raises(WorktreeError, match="already exists"):
+        make_worktree(_spec(repo), None, claims=claims, owner="second")
+    remove_worktree(made.path, prune_branches=True, claims=claims, owner="old")
+    assert Path(made.path).is_dir()
+    assert sorted(_branches(repo)) == ["feat/new", "main"]
+    remove_worktree(made.path, prune_branches=True, claims=claims, owner="first")
+    assert _untouched(repo)
+
+
 # ── launches ─────────────────────────────────────────────────────────────────
 
 
@@ -269,6 +286,7 @@ class _Launch:
     def __init__(self) -> None:
         self.requests: list[SessionCreateRequest] = []
         self.error: Exception | None = None
+        self.after_start: Exception | None = None
 
     async def __call__(
         self,
@@ -305,6 +323,8 @@ class _Launch:
             runtime.storage.update_session(record.id, status=SessionStatus.ERROR)
             raise self.error
         runtime.storage.update_session(record.id, status=SessionStatus.IDLE)
+        if self.after_start is not None:
+            raise self.after_start
         return runtime.get_session(record.id)
 
 
@@ -393,7 +413,7 @@ async def test_a_launch_refused_before_the_agent_starts_leaves_nothing(
 ) -> None:
     server = _server(monkeypatch, tmp_path)
 
-    def forbidden(*_: Any) -> None:
+    def forbidden(*_: Any, **__: Any) -> None:
         raise AssertionError("a worktree was made for a refused request")
 
     monkeypatch.setattr("waypoint.runtime.make_worktree", forbidden)
@@ -415,6 +435,100 @@ async def test_a_running_session_keeps_its_worktree(
     (record,) = server.storage.list_sessions()
     assert record.worktree_path is not None
     assert Path(record.worktree_path).is_dir()
+
+
+async def test_a_failure_after_the_agent_starts_keeps_its_worktree(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, repo: Path
+) -> None:
+    server = _server(monkeypatch, tmp_path)
+    server.launch.after_start = OSError("disk full")
+    with pytest.raises(OSError, match="disk full"):
+        await server.post(**_asked(repo))
+    path = str(repo.parent / "repo-feat-new")
+    (record,) = server.storage.list_sessions()
+    assert record.status is SessionStatus.IDLE
+    assert record.worktree_path == path
+    assert Path(path).is_dir()
+    assert BRANCH in _branches(repo)
+    await server.runtime.delete(record.id, force=True)
+    assert _untouched(repo)
+
+
+async def test_a_cancelled_launch_leaves_nothing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, repo: Path
+) -> None:
+    server = _server(monkeypatch, tmp_path)
+    plugin = server.runtime.registry.resolve("codex", "codex_app_server")
+    entered = asyncio.Event()
+
+    async def wait(*_: Any, **__: Any) -> SessionRecord:
+        entered.set()
+        await asyncio.Event().wait()
+        raise AssertionError("unreachable")
+
+    monkeypatch.setattr(plugin, "create_session", wait)
+    post = asyncio.create_task(server.post(**_asked(repo)))
+    await asyncio.wait_for(entered.wait(), 5)
+    post.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await post
+    assert _untouched(repo)
+    assert not (repo.parent / "repo-feat-new").exists()
+
+
+async def test_a_delete_racing_a_new_worktree_leaves_the_new_one(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, repo: Path
+) -> None:
+    server = _server(monkeypatch, tmp_path)
+    old = (await server.post(**_asked(repo))).json()["session"]
+    # The old worktree and its branch went outside Waypoint; a new launch can
+    # take the same folder, while the old session's delete has yet to clean up.
+    _git(repo, "worktree", "remove", "--force", old["cwd"])
+    _git(repo, "branch", "-D", BRANCH)
+    real_broadcast = server.runtime.broadcast_session_list
+    launched: list[dict[str, Any]] = []
+
+    async def broadcast() -> None:
+        if not launched:
+            response = await server.post(**_asked(repo))
+            assert response.status_code == 200, response.text
+            launched.append(response.json()["session"])
+        await real_broadcast()
+
+    monkeypatch.setattr(server.runtime, "broadcast_session_list", broadcast)
+    await server.runtime.delete(old["id"], force=True)
+    (new,) = launched
+    assert Path(new["worktree_path"]).is_dir()
+    assert BRANCH in _branches(repo)
+
+
+async def test_making_a_worktree_leaves_the_loop_free(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, repo: Path
+) -> None:
+    server = _server(monkeypatch, tmp_path)
+    gate = threading.Event()
+    threads: list[str] = []
+    released: list[bool] = []
+
+    def held(spec: WorktreeSpec, folder: Path | None, **_: Any) -> Worktree:
+        threads.append(threading.current_thread().name)
+        # A call made on the loop keeps the test from releasing it in time.
+        released.append(gate.wait(5))
+        return make_worktree(spec, folder)
+
+    monkeypatch.setattr("waypoint.runtime.make_worktree", held)
+    post = asyncio.create_task(server.post(**_asked(repo)))
+    for _ in range(500):
+        if threads:
+            break
+        await asyncio.sleep(0.01)
+    else:
+        pytest.fail("no worktree was made")
+    gate.set()
+    response = await asyncio.wait_for(post, 5)
+    assert released == [True]
+    assert threads[0].startswith("waypoint-worktree")
+    assert response.status_code == 200, response.text
 
 
 async def test_a_refused_worktree_is_a_400_with_its_reason(
@@ -522,6 +636,7 @@ async def test_a_launch_target_has_to_see_the_worktree(
 ) -> None:
     server = _server(monkeypatch, tmp_path, ssh_targets=_devbox())
     asked: list[str] = []
+    worktree_path = str(repo.parent / "repo-feat-new")
 
     def probe_dir(_: RemoteTranscriptFilesystem, path: str) -> bool | None:
         asked.append(path)
@@ -529,15 +644,47 @@ async def test_a_launch_target_has_to_see_the_worktree(
 
     monkeypatch.setattr(RemoteTranscriptFilesystem, "probe_dir", probe_dir)
     response = await server.post(**_asked(repo, launch_target_id="devbox"))
-    assert asked == [str(repo.parent / "repo-feat-new")]
     if sees is False:
         assert response.status_code == 400
         assert "cannot see the worktree" in response.json()["detail"]
+        assert asked == [worktree_path]
         assert server.launch.requests == []
         assert _untouched(repo)
     else:
         # A target that cannot be asked is left to the launch.
         assert response.status_code == 200, response.text
+        assert asked == [worktree_path, str(repo)]
+
+
+async def test_a_launch_target_has_to_see_the_repository(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, repo: Path
+) -> None:
+    server = _server(monkeypatch, tmp_path, ssh_targets=_devbox())
+    asked: list[str] = []
+
+    def probe_dir(_: RemoteTranscriptFilesystem, path: str) -> bool:
+        asked.append(path)
+        return path != str(repo)
+
+    monkeypatch.setattr(RemoteTranscriptFilesystem, "probe_dir", probe_dir)
+    response = await server.post(**_asked(repo, launch_target_id="devbox"))
+    assert asked == [str(repo.parent / "repo-feat-new"), str(repo)]
+    assert response.status_code == 400
+    assert response.json()["detail"].startswith(
+        f"launch target 'devbox' cannot see the repository {repo}:"
+    )
+    assert server.launch.requests == []
+    assert _untouched(repo)
+
+
+async def test_a_launch_target_is_not_blamed_for_another_refusal(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, repo: Path
+) -> None:
+    server = _server(monkeypatch, tmp_path, ssh_targets=_devbox())
+    _git(repo, "branch", BRANCH)
+    response = await server.post(**_asked(repo, launch_target_id="devbox"))
+    assert response.status_code == 400
+    assert response.json()["detail"] == f"branch '{BRANCH}' already exists"
 
 
 async def test_a_repository_only_the_target_has_is_named_as_unsupported(

@@ -12,7 +12,7 @@ from collections.abc import AsyncIterator, Mapping
 from contextlib import ExitStack
 from email.message import Message
 from pathlib import Path
-from typing import Any, Self
+from typing import Any, Self, TypedDict
 from urllib.parse import quote
 
 import httpx
@@ -47,6 +47,14 @@ _POST_FILES_TIMEOUT_SECONDS = 300.0
 # The server checks a worktree out before it launches in it, which a slow disk
 # stretches to minutes, and a launch reported as failed would run unheeded.
 _WORKTREE_LAUNCH_TIMEOUT_SECONDS = 600.0
+
+
+class WorktreeRequest(TypedDict):
+    """The worktree a launch asks the server to make."""
+
+    repo: str
+    branch: str
+    base: str | None
 
 
 class WaypointError(RuntimeError):
@@ -462,7 +470,7 @@ class WaypointClient:
         effort: str | None = None,
         permission_mode: str | None = None,
         spawner_session_id: str | None = None,
-        worktree: dict[str, str | None] | None = None,
+        worktree: WorktreeRequest | None = None,
         args: list[str] | None = None,
         config_overrides: list[str] | None = None,
         tags: dict[str, str] | None = None,

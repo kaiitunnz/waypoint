@@ -43,11 +43,11 @@ waypoint sessions start --backend <agent-id> --cwd <repo> --worktree <branch> --
 
 The server makes a git worktree of `--cwd`'s repository on the new branch
 `<branch>` and runs the session in it; the session's `cwd` and `worktree_path`
-say where. The base defaults to the branch checked out in `--cwd`, else `main`.
+say where. The base defaults to the commit checked out in `--cwd`, else `main`.
 The folder is `<repo>-<branch with dashes>`, beside the repository or in the
-server's `worktree_dir`. A launch that fails removes both the worktree and the
-branch. Deleting the session removes the worktree and, once merged, the branch
-(`--prune-branches` removes an unmerged one too).
+server's `worktree_dir`. A launch that fails before the agent starts removes
+both the worktree and the branch. Deleting the session removes the worktree
+and, once merged, the branch (`--prune-branches` removes an unmerged one too).
 
 ## Presets
 

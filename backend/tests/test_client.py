@@ -12,6 +12,7 @@ from waypoint.cli_token import cli_token_path
 from waypoint.client import (
     WaypointClient,
     WaypointError,
+    WorktreeRequest,
     is_event_envelope,
     session_status_from_envelope,
     websocket_url,
@@ -841,12 +842,41 @@ def test_create_session_asks_for_a_worktree_without_a_cwd(
 ) -> None:
     monkeypatch.setenv("WAYPOINT_TOKEN", VALID_TOKEN)
     state: dict = {}
-    worktree = {"repo": "/repos/myrepo", "branch": "feat", "base": None}
+    worktree: WorktreeRequest = {
+        "repo": "/repos/myrepo",
+        "branch": "feat",
+        "base": None,
+    }
     with _client(_settings(tmp_path), state) as client:
         session = client.create_session(backend="claude_code", worktree=worktree)
     assert session["worktree"] == worktree
     # An older server ignores ``worktree`` and refuses the missing folder.
     assert "cwd" not in session
+
+
+def test_a_worktree_launch_waits_longer_for_the_server(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("WAYPOINT_TOKEN", VALID_TOKEN)
+    waits: list[float] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        waits.append(request.extensions["timeout"]["read"])
+        return httpx.Response(200, json={"session": {}})
+
+    http = httpx.Client(
+        transport=httpx.MockTransport(handler), base_url="http://t", timeout=30.0
+    )
+    worktree: WorktreeRequest = {
+        "repo": "/repos/myrepo",
+        "branch": "feat",
+        "base": None,
+    }
+    with WaypointClient(_settings(tmp_path), token=VALID_TOKEN, client=http) as c:
+        c.create_session(backend="claude_code", cwd="/tmp")
+        c.create_session(backend="claude_code", worktree=worktree)
+
+    assert waits == [30.0, 600.0]
 
 
 def test_list_board_channels(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

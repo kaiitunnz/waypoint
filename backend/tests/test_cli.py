@@ -1,7 +1,7 @@
 import asyncio
 import json
 import sqlite3
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
@@ -1725,6 +1725,9 @@ def _start_in_worktree(
     monkeypatch: pytest.MonkeyPatch,
     cwd: str,
     respond: Callable[[dict[str, Any]], httpx.Response],
+    *,
+    branch: str = "feat/foo",
+    extra: Sequence[str] = (),
 ) -> tuple[Any, dict[str, Any]]:
     """Run ``sessions start --worktree`` against a stand-in server; return the
     result and the request body it was sent."""
@@ -1753,7 +1756,8 @@ def _start_in_worktree(
             "--cwd",
             cwd,
             "--worktree",
-            "feat/foo",
+            branch,
+            *extra,
         ],
     )
     return result, sent
@@ -1791,6 +1795,43 @@ def test_sessions_start_worktree_resolves_a_relative_cwd(
     )
     assert result.exit_code == 0, result.output
     assert body["worktree"]["repo"] == str((tmp_path / "repo").resolve())
+
+
+def test_sessions_start_worktree_sends_its_base(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result, body = _start_in_worktree(
+        tmp_path,
+        monkeypatch,
+        "/repos/myrepo",
+        lambda _: httpx.Response(200, json={"session": {"id": "new"}}),
+        extra=("--worktree-base", "origin/main"),
+    )
+    assert result.exit_code == 0, result.output
+    assert body["worktree"]["base"] == "origin/main"
+
+
+@pytest.mark.parametrize(
+    ("cwd", "branch", "parameter"),
+    [("/repos/myrepo", "", "--worktree"), ("", "feat/foo", "--cwd")],
+)
+def test_sessions_start_worktree_needs_a_cwd_and_a_branch(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    cwd: str,
+    branch: str,
+    parameter: str,
+) -> None:
+    result, body = _start_in_worktree(
+        tmp_path,
+        monkeypatch,
+        cwd,
+        lambda _: httpx.Response(200, json={"session": {"id": "new"}}),
+        branch=branch,
+    )
+    assert result.exit_code == 2
+    assert parameter in result.stderr
+    assert body == {}
 
 
 def test_sessions_start_launch_env_sends_request_body(

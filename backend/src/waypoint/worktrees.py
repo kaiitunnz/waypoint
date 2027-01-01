@@ -177,12 +177,12 @@ def remove_worktree(worktree_path: str, *, prune_branches: bool) -> None:
         return
     if common_dir is None:
         return
-    with suppress(Exception):
+    with suppress(WorktreeError):
         _run_in(common_dir, "worktree", "remove", "--force", worktree_path)
     if branch is None or branch == "HEAD":
         return
     flag = "-D" if prune_branches else "-d"
-    with suppress(Exception):
+    with suppress(WorktreeError):
         _run_in(common_dir, "branch", flag, branch)
 
 

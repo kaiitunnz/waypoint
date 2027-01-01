@@ -6,8 +6,9 @@ default_cwd: ~/
 data_dir: ~/.waypoint/backend-data
 # worktree_dir: ~/worktrees  # absolute folder for the git worktrees of
 #                            #   `sessions start --worktree`, as
-#                            #   <folder>/<repo>-<branch>. Unset puts each beside
-#                            #   its repository. Env: WAYPOINT_WORKTREE_DIR
+#                            #   <folder>/<repo>-<branch with dashes>. Unset puts
+#                            #   each beside its repository.
+#                            #   Env: WAYPOINT_WORKTREE_DIR
 cors_origins: []
 # cors_allow_origin_regex: defaults to localhost, Tailscale IPs, and MagicDNS names.
 # chat_page_messages: 20  # latest N *logical* chat messages per page.

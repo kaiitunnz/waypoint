@@ -330,7 +330,7 @@ class Settings(BaseModel):
     default_cwd: str = "~/"
     data_dir: Path = Field(default_factory=default_data_dir)
     # The folder a session's git worktree is made in, as
-    # ``<folder>/<repo>-<branch>``; unset makes it beside the repository.
+    # ``<folder>/<repo>-<branch with dashes>``; unset makes it beside the repository.
     # Override with ``WAYPOINT_WORKTREE_DIR``.
     worktree_dir: Path | None = None
     sessions_dir_name: str = "sessions"

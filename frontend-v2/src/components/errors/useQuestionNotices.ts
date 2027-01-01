@@ -13,26 +13,35 @@ interface QuestionNoticeOptions {
   openTerminal?: (() => void) | null;
   // Names a question's notice; other surfaces of the same ask share it.
   keyOf?: (toolUseId: string) => string;
+  // Follows each reply the form sends, a notice's Retry included.
+  track?: (request: Promise<boolean>) => void;
 }
 
 // What a question form's failed replies say: `onFailure` for the controller, and `wrap` so a
 // notice goes once the answer changes, goes again or the screen is left.
-export function useQuestionNotices({ sessionId, openTerminal, keyOf = (toolUseId) => toolUseId }: QuestionNoticeOptions) {
+export function useQuestionNotices({ sessionId, openTerminal, keyOf = (toolUseId) => toolUseId, track }: QuestionNoticeOptions) {
   const { report, dismiss } = useReplyFailure();
   const mounted = useMountedRef();
   const raised = useRef(new Set<string>());
   const name = useRef(keyOf);
+  const follow = useRef(track);
   useEffect(() => {
     name.current = keyOf;
+    follow.current = track;
   });
   useEffect(() => () => raised.current.forEach(dismiss), [dismiss]);
 
   const onFailure = useCallback(
-    (error: unknown, toolUseId: string, sendAgain: () => void) => {
+    (error: unknown, toolUseId: string, sendAgain: () => Promise<boolean>, again: boolean) => {
       const key = name.current(toolUseId);
-      const retry = mounted.current ? sendAgain : undefined;
+      const retry = mounted.current
+        ? () => {
+            const request = sendAgain();
+            follow.current?.(request);
+          }
+        : undefined;
       if (retry) raised.current.add(key);
-      report(error, key, { sessionId, openTerminal, retry });
+      report(error, key, { sessionId, openTerminal, retry, again });
     },
     [report, sessionId, openTerminal, mounted],
   );
@@ -46,11 +55,15 @@ export function useQuestionNotices({ sessionId, openTerminal, keyOf = (toolUseId
       },
       answer: (toolUseId, text, answers) => {
         dismiss(name.current(toolUseId));
-        return controller.answer(toolUseId, text, answers);
+        const request = controller.answer(toolUseId, text, answers);
+        follow.current?.(request);
+        return request;
       },
       cancel: (toolUseId) => {
         dismiss(name.current(toolUseId));
-        return controller.cancel(toolUseId);
+        const request = controller.cancel(toolUseId);
+        follow.current?.(request);
+        return request;
       },
     }),
     [dismiss],

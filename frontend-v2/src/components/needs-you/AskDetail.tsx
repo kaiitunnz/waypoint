@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
+import { useCallback, useMemo } from "react";
 
 import { humaniseBackend } from "@waypoint/web-core/backends";
 import { useApprovalRequest } from "@waypoint/web-core/hooks/useApprovalRequest";
@@ -45,7 +45,16 @@ function QuestionDetail({ ask }: { ask: PendingQuestionAsk }) {
   const locks = useAskLocks();
   // The phase of a reply the row sent: the form has a reply of its own.
   const { phase: held, dismiss } = useAskResponder(ask.id, ask.session_id);
-  const { onFailure, wrap } = useQuestionNotices({ sessionId: ask.session_id, keyOf: () => ask.id });
+  // Reports the form's reply to AskLocks, so the ask's row waits while the form sends.
+  const track = useCallback(
+    async (request: Promise<boolean>) => {
+      locks?.setPhase(ask.id, { state: "sending", retrying: false });
+      const sent = await request;
+      locks?.setPhase(ask.id, sent ? { state: "sent" } : { state: "idle" });
+    },
+    [locks, ask.id],
+  );
+  const { onFailure, wrap } = useQuestionNotices({ sessionId: ask.session_id, keyOf: () => ask.id, track });
   const controller = useAskQuestionState({
     host,
     token,
@@ -56,16 +65,8 @@ function QuestionDetail({ ask }: { ask: PendingQuestionAsk }) {
     reattach: noop,
     onRequestError: handleAuthFailure,
     onFailure,
-    retry: true,
   });
-  // Reports the form's reply to AskLocks, so the ask's row waits while the form sends.
   const shared = useMemo<AskQuestionController>(() => {
-    const report = async (request: Promise<boolean>) => {
-      locks?.setPhase(ask.id, { state: "sending", retrying: false });
-      const sent = await request;
-      locks?.setPhase(ask.id, sent ? { state: "sent" } : { state: "idle" });
-      return sent;
-    };
     const noticed = wrap(controller);
     return {
       ...noticed,
@@ -74,10 +75,8 @@ function QuestionDetail({ ask }: { ask: PendingQuestionAsk }) {
         dismiss();
         noticed.updateDraft(toolUseId, update);
       },
-      answer: (toolUseId, text, answers) => report(noticed.answer(toolUseId, text, answers)),
-      cancel: (toolUseId) => report(noticed.cancel(toolUseId)),
     };
-  }, [controller, dismiss, locks, wrap, ask.id]);
+  }, [controller, dismiss, wrap]);
   const questions = useMemo(() => askUserQuestions(ask), [ask]);
   const toolUseId = ask.question.tool_use_id;
   const { entry } = askFormView(questions, controller.draft(toolUseId));

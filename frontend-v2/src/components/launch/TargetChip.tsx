@@ -7,6 +7,7 @@ import { readRecentHosts } from "@waypoint/web-core/recentHosts";
 import type { LaunchTargetSummary } from "@waypoint/web-core/types";
 
 import { SshConnectDialog } from "@/components/hosts/SshConnectDialog";
+import { MENU_MAX } from "@/components/ui/Choice";
 import { Flyout } from "@/components/ui/Flyout";
 import { Icon } from "@/components/ui/Icon";
 import { StatusLamp, type LampState } from "@/components/ui/StatusLamp";
@@ -74,7 +75,7 @@ export function TargetChip({ activeId, onSelect, disabled }: TargetChipProps) {
           <Icon name="chevron-down" size={15} strokeWidth={2} />
         </button>
       </span>
-      <Flyout open={open} onClose={() => setOpen(false)} triggerRef={trigger} title="Launch on" width={300} flush menu={rows.length <= 7 ? rows.length : undefined}>
+      <Flyout open={open} onClose={() => setOpen(false)} triggerRef={trigger} title="Launch on" width={300} flush menu={rows.length <= MENU_MAX ? rows.length : undefined}>
         <ul className={styles.list} role="listbox" aria-label="Launch on">
           {rows.map((row) => {
             const selected = row.key === activeId;

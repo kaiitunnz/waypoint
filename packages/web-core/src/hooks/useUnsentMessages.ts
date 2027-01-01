@@ -1,12 +1,22 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 
 import { fetchEvents } from "../api";
-import { arrivedIds, unsentStore, type UnsentMessage } from "../session/unsentStore";
+import { arrivedIds, unsentKey, unsentStore, type UnsentMessage } from "../session/unsentStore";
 import type { EventRecord } from "../types";
 
 const NONE: readonly UnsentMessage[] = [];
+
+// Drops the messages the transcript holds, however far back: one whose answer was lost may have
+// arrived before the loaded events.
+export async function reconcileUnsent(host: string, token: string, sessionId: string, signal?: AbortSignal): Promise<void> {
+  const messages = unsentStore.list(host, sessionId);
+  if (messages.length === 0) return;
+  const after = Math.min(...messages.map((message) => message.after ?? 0));
+  const page = await fetchEvents(host, token, sessionId, { afterId: after, signal });
+  unsentStore.confirm(host, sessionId, arrivedIds(page.events));
+}
 
 interface Options {
   host: string;
@@ -32,14 +42,17 @@ export function useUnsentMessages({ host, token, sessionId, events, loaded, sock
     unsentStore.confirm(host, sessionId, arrivedIds(events));
   }, [host, sessionId, events, messages]);
 
-  // A message whose answer was lost may have arrived further back than the loaded events.
+  // Asked once; what comes after that the stream brings.
+  const asked = useRef("");
   const waiting = loaded && messages.length > 0;
   useEffect(() => {
-    if (!waiting) return;
-    const after = Math.min(...unsentStore.list(host, sessionId).map((message) => message.after ?? 0));
+    const key = unsentKey(host, sessionId);
+    if (!waiting || asked.current === key) return;
     const abort = new AbortController();
-    fetchEvents(host, token, sessionId, { afterId: after, signal: abort.signal })
-      .then((page) => unsentStore.confirm(host, sessionId, arrivedIds(page.events)))
+    reconcileUnsent(host, token, sessionId, abort.signal)
+      .then(() => {
+        asked.current = key;
+      })
       .catch(() => {});
     return () => abort.abort();
   }, [host, token, sessionId, socketOpens, waiting]);

@@ -1,32 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { ApiError, AuthError } from "../api";
-import { askFailure, sendAskRequest, type AskRequestPolicy } from "./useAskQuestionState";
-
-describe("askFailure", () => {
-  it("marks a not-ready 409 as retryable", () => {
-    const error = new ApiError("the session is waiting on a dialog", 409);
-    expect(askFailure(error, "send", "failed")).toEqual({
-      operation: "send",
-      notReady: true,
-      message: "the session is waiting on a dialog",
-    });
-  });
-
-  it("keeps the server's detail for other failures", () => {
-    expect(askFailure(new ApiError("session is not running", 409), "cancel", "failed")).toEqual({
-      operation: "cancel",
-      notReady: false,
-      message: "session is not running",
-    });
-    expect(askFailure("boom", "send", "failed to send answer").message).toBe("failed to send answer");
-  });
-});
+import { sendAskRequest, type AskRequestPolicy } from "./useAskQuestionState";
 
 describe("sendAskRequest", () => {
   const notReady = () => new ApiError("the session is waiting on a dialog", 409);
   const policy = (overrides: Partial<AskRequestPolicy> = {}): AskRequestPolicy => ({
-    operation: "send",
     fallback: "failed to send answer",
     retry: true,
     onStart: vi.fn(),
@@ -55,12 +34,12 @@ describe("sendAskRequest", () => {
     expect(inFlight.size).toBe(0);
   });
 
-  it("keeps a failure on the question once retries run out", async () => {
+  it("leaves a failure to the caller once retries run out", async () => {
     const onRequestError = vi.fn();
     const result = await sendAskRequest(new Set(), "t", () => Promise.reject(notReady()), policy({ onRequestError }));
     expect(result).toEqual({
       status: "failed",
-      failure: { operation: "send", notReady: true, message: "the session is waiting on a dialog" },
+      reported: false,
       error: notReady(),
     });
     expect(onRequestError).not.toHaveBeenCalled();
@@ -71,7 +50,8 @@ describe("sendAskRequest", () => {
     const auth = new AuthError();
     expect(await sendAskRequest(new Set(), "t", () => Promise.reject(auth), policy({ onRequestError }))).toEqual({
       status: "failed",
-      failure: null,
+      reported: true,
+      error: auth,
     });
     expect(onRequestError).toHaveBeenLastCalledWith(auth, "failed to send answer");
 

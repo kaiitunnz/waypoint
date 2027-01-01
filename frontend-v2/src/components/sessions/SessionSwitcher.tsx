@@ -160,7 +160,7 @@ export function SessionSwitcher({ onClose }: { onClose: () => void }) {
     ) : null;
 
   return (
-    <Dialog open onClose={onClose} title="Switch session" size="lg" flush>
+    <Dialog open onClose={onClose} title="Switch session" size="lg" flush pageEntry={false}>
       <div className={styles.search}>
         <SessionSearchField
           data-autofocus={pointer ? "" : undefined}

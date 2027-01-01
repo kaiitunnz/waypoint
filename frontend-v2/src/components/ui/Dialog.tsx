@@ -44,7 +44,8 @@ interface DialogProps {
   onSubmit?: () => void;
   // Takes the focus on close when the opener has gone (see `useDialog`).
   returnFocus?: RefObject<HTMLElement | null>;
-  // False for a dialog that already has a history entry of its own.
+  // False for a dialog that already has a history entry of its own, or that navigates: giving the
+  // entry up would cancel the navigation.
   pageEntry?: boolean;
 }
 

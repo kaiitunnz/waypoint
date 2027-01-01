@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useId, useRef } from "react";
 
-import { refusalKind } from "@waypoint/web-core/errors";
 import type { RetryOptions } from "@waypoint/web-core/pendingAskActions";
 
 import { useErrorDialogs } from "@/components/errors/ErrorDialogs";
@@ -21,7 +20,7 @@ export type AskPhase =
 
 type Reply = (host: string, token: string, retry: RetryOptions) => Promise<void>;
 
-// Runs one response to an ask. A failure leaves the card as it was and is said beside it.
+// Runs one response to an ask. A failure leaves the card as it was, under a notice or a dialog.
 // With a `lockId` under an AskLocksProvider, every surface of the ask shares the phase.
 export function useAskResponder(lockId: string | undefined, sessionId: string, openTerminal?: (() => void) | null) {
   const { host, token } = useShellData();
@@ -58,15 +57,13 @@ export function useAskResponder(lockId: string | undefined, sessionId: string, o
         return true;
       } catch (error) {
         setPhase({ state: "idle" });
-        // A retry the server calls closed arrived the first time, and the card is on its way out.
-        if (again && refusalKind(error) === "request-closed") return false;
         const retry = mounted.current
           ? () => {
               if (latest.current.state === "idle") void attempt(run, action, true);
             }
           : undefined;
         noticed.current = retry !== undefined;
-        report(error, key, { sessionId, retry, openTerminal });
+        report(error, key, { sessionId, retry, openTerminal, again });
         return false;
       }
     },

@@ -308,9 +308,6 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
   const canOpenFiles = composing && session !== null && supportsAttachments(session.backend, catalog);
   const openFiles = useMemo(() => (canOpenFiles ? () => setFilesOpen(true) : null), [canOpenFiles]);
   const openTerminal = useMemo(() => (hasPane ? () => setView("terminal") : null), [hasPane, setView]);
-  useEffect(() => {
-    terminalReplies.current = openTerminal;
-  }, [openTerminal]);
   const context = useMemo(
     () => ({ host, token, sessionId: id, cwd, agentName, full, structured, exited, openFiles, openPath, openDiff, socketOpens: stream.socketOpens, noteSend: optimistic.noteSend, openTerminal }),
     [host, token, id, cwd, agentName, full, structured, exited, openFiles, openPath, openDiff, stream.socketOpens, optimistic.noteSend, openTerminal],
@@ -318,9 +315,7 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
 
   const dormant = composerAvailability(session, catalog).dormant;
   const reconnectable = session !== null && canReconnect(session, dormant, assistant);
-  const terminalReplies = useRef<(() => void) | null>(null);
-  const openReplyTerminal = useCallback(() => terminalReplies.current?.(), []);
-  const { onFailure: onReplyFailure, wrap: withReplyNotices } = useQuestionNotices({ sessionId: id, openTerminal: hasPane ? openReplyTerminal : null });
+  const { onFailure: onReplyFailure, wrap: withReplyNotices } = useQuestionNotices({ sessionId: id, openTerminal });
   const questionController = useAskQuestionState({
     host,
     token,
@@ -331,7 +326,6 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
     reattach: reconnectByHand,
     onRequestError: reportFailure,
     onFailure: onReplyFailure,
-    retry: true,
   });
   const askController = useMemo(() => withReplyNotices(questionController), [withReplyNotices, questionController]);
 

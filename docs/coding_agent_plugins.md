@@ -616,6 +616,21 @@ gets a 409. Provider-originated endings must carry the request id (OpenCode's
 Without the protocol the tracker closes the session's open questions and
 rejects cancels.
 
+A refusal that a person can act on is raised as
+[`RefusalError`](../backend/src/waypoint/refusals.py), an `HTTPException` whose
+response carries a `code` beside `detail`, and `session_id` or
+`launch_target_id` where there is one to go to:
+
+| `code` | The client |
+| --- | --- |
+| `request-closed` | says the request is gone; the question or approval no longer waits |
+| `request-in-terminal` | offers the terminal |
+| `waiting-on-dialog` | offers the request the session waits on |
+| `ssh-master-required` | asks for the target's password, connects and sends again |
+
+Word `detail` as a sentence: clients show it for `request-in-terminal` and
+`waiting-on-dialog`.
+
 A question whose input carries `optionsOnly: true` is answered by one of its
 labels alone: clients offer no free-text answer, and the plugin refuses one. Text
 an answer makes the agent hand back unsent goes to
@@ -968,6 +983,11 @@ stream will not, or may not, show it raises `ShellOutputUnavailable`: the call
 succeeds, and the runtime notes it. An exited session is reattached as `/input`
 does.
 
+`/input` and `/shell` take an optional `client_id`, an id the sender makes up.
+The runtime records it on the `user_input` event, which is how a client that
+lost the answer knows the text arrived, and sends a repeat of one in flight or
+delivered only once while the backend runs (`request_once.py`).
+
 A request with `sender_session_id` (the CLI stamps the caller's session id) is
 delivered through the held queue as an agent's message is, with a held record
 that has `shell` set and the command as its `text`: Focus, a dialog or a restore
@@ -994,7 +1014,8 @@ pair, built with `user_shell_call` and `user_shell_result` from
   stream, a replay and a history import give the same pair.
 
 The runtime also records the command as a `user_input` `!command` message with
-`metadata.user_shell` before it calls the transport, so the clients show it at
+`metadata.user_shell` (and the request's `client_id`, where it sent one) before
+it calls the transport, so the clients show it at
 once, waiting for the agent. When the transport refuses or fails, a system note
 `Command not run: <detail>` follows with `metadata.user_shell_refused` set to
 the message's sequence. After `ShellOutputUnavailable` the note is
@@ -1911,7 +1932,7 @@ password — they already splice `*target.ssh_args`, which carry the shared
   [`ssh_askpass.py`](../backend/src/waypoint/ssh_askpass.py) helper and is never
   stored, logged, or persisted to a session record.
 - Flow: the frontend prompts when a `password` target is selected (or on a `409
-  ssh-master-required` from a launch), `POST /api/launch-targets/{id}/connect`
+  ssh-master-required` from a request that needs the host), `POST /api/launch-targets/{id}/connect`
   seeds the master via [`SshMasterManager`](../backend/src/waypoint/ssh_master.py),
   and the launch retries. `GET .../status` reports liveness; `POST .../disconnect`
   closes the socket.

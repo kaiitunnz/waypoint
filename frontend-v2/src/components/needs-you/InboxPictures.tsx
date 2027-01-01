@@ -4,7 +4,7 @@ import { useEffect, useId, useRef } from "react";
 import { flushSync } from "react-dom";
 
 import { useElementFileDrop } from "@waypoint/web-core/hooks/useElementFileDrop";
-import { useInboxBlock, type InboxBlockController } from "@waypoint/web-core/hooks/useInboxBlock";
+import type { InboxBlockController } from "@waypoint/web-core/hooks/useInboxBlock";
 import { blockEditLabel } from "@waypoint/web-core/inbox";
 import { attachmentPictures, refSpec } from "@waypoint/web-core/pictures";
 import { revealRegionProps } from "@waypoint/web-core/revealField";
@@ -20,6 +20,7 @@ import { useShellData } from "@/lib/shell-data";
 import { ReplyEcho, ReplyEditor, replyKeyDown } from "./InboxBlock";
 import { PictureTileLink } from "./InboxFiles";
 import styles from "./InboxPictures.module.css";
+import { useBlockReply } from "./useBlockReply";
 
 const ROW_SIDE = 40;
 
@@ -38,7 +39,7 @@ interface PictureBlockProps {
 // picture its reply or the editor for one.
 function PictureBlock({ item, block, grid, column, phone, onView, onShown }: PictureBlockProps) {
   const { host, token } = useShellData();
-  const controller = useInboxBlock({ host, token, item, block });
+  const controller = useBlockReply(item, block);
   const { dragActive, dropProps } = useElementFileDrop(controller.editing, controller.attachments.addFiles);
   const spec = refSpec(block.ref);
   const session = block.ref.session_id;

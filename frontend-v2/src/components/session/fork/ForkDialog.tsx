@@ -100,6 +100,7 @@ export function ForkDialog({ session, onClose }: { session: SessionRecord; onClo
         open
         onClose={onClose}
         title="Fork session"
+        pageEntry={false}
         onSubmit={ready ? () => void submit() : undefined}
         footer={
           <div className={styles.foot}>

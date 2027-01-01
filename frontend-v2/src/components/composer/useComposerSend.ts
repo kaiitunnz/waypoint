@@ -7,6 +7,7 @@ import type { BackendCatalog } from "@waypoint/web-core/backends";
 import { ConnectCancelled, errorSentence } from "@waypoint/web-core/errors";
 import type { useAttachments } from "@waypoint/web-core/hooks/useAttachments";
 import type { OptimisticSends } from "@waypoint/web-core/hooks/useOptimisticSends";
+import { reconcileUnsent } from "@waypoint/web-core/hooks/useUnsentMessages";
 import { serverNow } from "@waypoint/web-core/serverClock";
 import { composerAvailability, draftAfterFailedSend } from "@waypoint/web-core/session/send";
 import type { SendMode } from "@waypoint/web-core/session/sendModes";
@@ -175,7 +176,7 @@ export function useComposerSend({
   }
 
   // True where the message stays in the chat, marked; else its text is the box's again.
-  function fail(error: unknown, payload: Payload, origin: Origin, message: UnsentMessage | null): boolean {
+  function fail(error: unknown, payload: Payload, origin: Origin, message: UnsentMessage | null, id: string): boolean {
     if (isAuthError(error)) {
       if (message) unsentStore.drop(host, sessionId, message.id);
       handleAuthFailure();
@@ -221,7 +222,7 @@ export function useComposerSend({
         action: { label: "Open session", onSelect: () => onOpenSession(opened) },
       });
     } else if (!(error instanceof ConnectCancelled)) {
-      const retry = () => runRef.current(payload, { draft: after.draft, rest: after.rest }, message?.id);
+      const retry = () => runRef.current(payload, { draft: after.draft, rest: after.rest }, id);
       notices.failed(error, { title, after: doubt, retry });
     }
     return false;
@@ -238,9 +239,11 @@ export function useComposerSend({
     const sent = attachments.items.flatMap((item) =>
       item.spec && payload.attachmentIds.includes(item.spec.id) ? [item.spec] : [],
     );
+    // Kept over a Retry, so the server takes the request once.
+    const id = retried ?? newMessageId();
     const message: UnsentMessage | null = isTracked(payload)
       ? {
-          id: retried ?? newMessageId(),
+          id,
           text: payload.text,
           shell: Boolean(payload.shell),
           at: serverNow(),
@@ -262,7 +265,7 @@ export function useComposerSend({
     }
     try {
       if (immediate) {
-        const { openSessionId } = await deliver(payload, message?.id);
+        const { openSessionId } = await deliver(payload, id);
         gone = true;
         if (message) unsentStore.drop(host, sessionId, message.id);
         attachments.release(payload.attachmentIds);
@@ -299,7 +302,7 @@ export function useComposerSend({
       }
     } catch (error) {
       settle?.(false);
-      gone = fail(error, payload, origin, message);
+      gone = fail(error, payload, origin, message, id);
       if (!gone) letGo();
     } finally {
       inFlight.current = false;
@@ -327,15 +330,22 @@ export function useComposerSend({
     if (inFlight.current || held) return;
     const files = message.attachments ?? [];
     // Files are not kept across a reload, so the person attaches them again.
-    if (message.files > files.length) return edit(message);
-    if (!unsentStore.resend(host, sessionId, message.id)) return;
+    if (message.files > files.length) {
+      const { draft: current, shell: shelled } = latest.current;
+      if (current === "" || shelled === message.shell) return edit(message);
+      toast({ key: `unsent-files:${sessionId}`, message: "Empty the message box first." });
+      return;
+    }
     inFlight.current = true;
     setSending(true);
     notices.clear();
     let settle: ((echoes: boolean) => void) | null = null;
-    if (message.shell) noteSend?.();
-    else settle = onPending(message.text, files);
     try {
+      // One that arrived, though its answer did not, leaves here and is not sent again.
+      await reconcileUnsent(host, token, sessionId);
+      if (!unsentStore.resend(host, sessionId, message.id)) return;
+      if (message.shell) noteSend?.();
+      else settle = onPending(message.text, files);
       const attachmentIds = files.map((file) => file.id);
       await deliver({ text: message.text, shell: message.shell, attachmentIds }, message.id);
       unsentStore.drop(host, sessionId, message.id);
@@ -344,6 +354,7 @@ export function useComposerSend({
       settle?.(false);
       unsentStore.keep(host, sessionId, message.id);
       if (isAuthError(error)) handleAuthFailure();
+      else if (!mounted.current) reportAway(error);
       else if (!(error instanceof ConnectCancelled)) {
         const what = message.shell ? "Command not run" : "Message not sent";
         notices.failed(error, { title: what, after: `${what}.`, retry: () => void resendRef.current(message) });

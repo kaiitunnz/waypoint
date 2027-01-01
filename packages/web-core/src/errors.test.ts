@@ -26,6 +26,8 @@ describe("errorSentence", () => {
   it("words a refusal by its code", () => {
     const refused = new ApiError("no pending approval request", 400, "s1", { code: "request-closed" });
     expect(errorSentence(refused, FALLBACK)).toBe("The agent no longer waits for this request.");
+    const told = new ApiError("resolve the pending approval before answering", 409, null, { code: "waiting-on-dialog" });
+    expect(errorSentence(told, FALLBACK)).toBe("Resolve the pending approval before answering.");
   });
 
   it("words a token detail from a server that names no code", () => {
@@ -64,6 +66,7 @@ describe("refusalKind", () => {
   it("is refused where the server answered no", () => {
     expect(refusalKind(new ApiError("question is no longer open", 400))).toBe("refused");
     expect(refusalKind(new ApiError("session is not running", 409))).toBe("refused");
+    expect(refusalKind(new ApiError("question operation already in progress", 409))).toBeNull();
   });
 
   it("is null where another try may go through", () => {

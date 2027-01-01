@@ -34,6 +34,7 @@ import { Button } from "@/components/ui/Button";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { Dialog } from "@/components/ui/Dialog";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { useErrorDialogs } from "@/components/errors/ErrorDialogs";
 import { useToast } from "@/components/ui/Toast";
 import { cx } from "@/lib/cx";
 import { useShellData } from "@/lib/shell-data";
@@ -160,6 +161,7 @@ function Row({ row, onClose }: { row: RowView; onClose: () => void }) {
   const router = useRouter();
   const { toast } = useToast();
   const fail = useFailureToast();
+  const { connected } = useErrorDialogs();
   const [sending, setSending] = useState(false);
   // `resolved` as it stood when a cancel or dismiss went through. The list changes with
   // the broadcast that follows, and a second cancel before then would dismiss the record.
@@ -179,7 +181,7 @@ function Row({ row, onClose }: { row: RowView; onClose: () => void }) {
     setSending(true);
     try {
       if (action === "sendNow") {
-        const { held } = await sendMessageScheduleNow(host, token, row.id);
+        const { held } = await connected(() => sendMessageScheduleNow(host, token, row.id), { verb: "send" });
         toast({ message: sendNowOutcome(held) });
       } else {
         if (row.kind === "launch") await cancelSchedule(host, token, row.id);

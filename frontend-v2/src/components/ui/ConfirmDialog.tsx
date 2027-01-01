@@ -107,7 +107,8 @@ export function ConfirmDialog({
     if (open && refused) main.current?.focus({ preventScroll: true });
   }, [open, refused]);
 
-  const submit = refused ? (refusal?.action?.onSelect ?? (failed?.again ? () => void confirm() : onClose)) : () => void confirm();
+  const retries = refusal ? false : (failed?.again ?? true);
+  const submit = refusal?.action?.onSelect ?? (retries ? () => void confirm() : onClose);
 
   return (
     <Modal

@@ -19,6 +19,8 @@ export interface ReplyFailureOptions {
   retry?: () => void;
   // Shows the session's terminal, on the session's own screen.
   openTerminal?: (() => void) | null;
+  // The reply was sent again from a notice.
+  again?: boolean;
 }
 
 // How a reply that did not go through is said: a dialog with the way out where it was refused, a
@@ -28,11 +30,13 @@ export function useReplyFailure() {
   const { refuse } = useErrorDialogs();
   const router = useRouter();
   const report = useCallback(
-    (error: unknown, ask: string, { sessionId, retry, openTerminal }: ReplyFailureOptions) => {
+    (error: unknown, ask: string, { sessionId, retry, openTerminal, again }: ReplyFailureOptions) => {
       if (error instanceof ConnectCancelled) return;
       if (isAuthError(error)) return handleAuthFailure();
       const detail = errorSentence(error, "Couldn't send the reply");
       const kind = refusalKind(error);
+      // A retry the server calls closed arrived the first time, and the card is on its way out.
+      if (again && kind === "request-closed") return;
       if (!kind) {
         toast({ key: toastKey(ask), tone: "error", message: `${detail} Reply not sent.`, action: retry && { label: "Retry", onSelect: retry } });
         return;

@@ -32,9 +32,11 @@ import { Icon } from "@/components/ui/Icon";
 import { MenuButton, type MenuButtonItem } from "@/components/ui/MenuButton";
 import { SettingsRow } from "@/components/ui/Settings";
 import { Toggle } from "@/components/ui/Toggle";
+import { useToast } from "@/components/ui/Toast";
 import { handleAuthFailure } from "@/lib/auth";
 import { cx } from "@/lib/cx";
 import { usePointerUI } from "@/lib/layout";
+import { useMountedRef } from "@/lib/useMountedRef";
 
 import type { PresetControls, SourceControl } from "./usePresetControls";
 import styles from "./Presets.module.css";
@@ -384,6 +386,8 @@ function PresetSaveDialog({
   const [asDefault, setAsDefault] = useState(false);
   const chips = specSummaryChips(summarizeSpec(spec), profiles, usageProviders);
   const [error, setError] = useState<string | null>(null);
+  const mounted = useMountedRef();
+  const { toast } = useToast();
 
   async function save() {
     if (!name.trim() || busy) return;
@@ -392,7 +396,9 @@ function PresetSaveDialog({
       await onSave({ name: name.trim(), description: description.trim() || null, spec, is_default: asDefault });
     } catch (failure) {
       if (isAuthError(failure)) handleAuthFailure();
-      else setError(errorSentence(failure, "Couldn't save the preset"));
+      else if (mounted.current) setError(errorSentence(failure, "Couldn't save the preset"));
+      // The dialog was closed while it saved.
+      else toast({ message: errorSentence(failure, "Couldn't save the preset"), tone: "error" });
     }
   }
 

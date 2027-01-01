@@ -25,7 +25,7 @@ export interface ChoiceOption {
 }
 
 // The longest list that opens as a menu inside a sheet; a longer one takes the sheet's place.
-const MENU_MAX = 7;
+export const MENU_MAX = 7;
 
 // Whether a touch picker is a menu at its row: a short list, opened from a sheet, with labels alone.
 function useMenuPicker(options: ChoiceOption[]): boolean {

@@ -29,6 +29,9 @@ const CODE_SENTENCES: Record<RefusalCode, string> = {
   "waiting-on-dialog": "The session is waiting for your answer.",
 };
 
+// The codes whose detail says what to do, so the server's own words are kept.
+const TELLING: ReadonlySet<RefusalCode> = new Set(["request-in-terminal", "waiting-on-dialog"]);
+
 // Details that are tokens rather than words.
 const DETAIL_SENTENCES: Record<string, string> = {
   [SSH_MASTER_REQUIRED_DETAIL]: CODE_SENTENCES["ssh-master-required"],
@@ -51,7 +54,11 @@ function sentence(text: string): string {
 // was being done, for an error with no words of its own.
 export function errorSentence(error: unknown, fallback: string): string {
   if (error instanceof TypeError) return OFFLINE_MESSAGE;
-  if (error instanceof ApiError && error.code) return CODE_SENTENCES[error.code] ?? sentence(error.message);
+  if (error instanceof ApiError && error.code) {
+    const detail = error.message.trim();
+    if (TELLING.has(error.code) && detail && !TOKEN.test(detail)) return sentence(detail);
+    return CODE_SENTENCES[error.code] ?? sentence(detail);
+  }
   const text = typeof error === "string" ? error.trim() : error instanceof Error ? error.message.trim() : "";
   if (CONNECTION_TEXT.test(text)) return OFFLINE_MESSAGE;
   if (DETAIL_SENTENCES[text]) return DETAIL_SENTENCES[text];
@@ -69,6 +76,8 @@ export function refusalKind(error: unknown): RefusalKind | null {
   if (error.code) return error.code;
   if (error.message === SSH_MASTER_REQUIRED_DETAIL) return "ssh-master-required";
   if (isAgentNotReady(error)) return null;
+  // What was in the way is on its way out.
+  if (error.status === 409 && /in progress/i.test(error.message)) return null;
   if (error.status >= 500 || error.status === 408 || error.status === 429) return null;
   return "refused";
 }

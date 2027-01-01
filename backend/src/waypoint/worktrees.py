@@ -38,6 +38,7 @@ class WorktreeClaims:
     def __init__(self) -> None:
         self._guard = threading.Lock()
         self._locks: dict[str, threading.RLock] = {}
+        self._users: dict[str, int] = {}
         self._owners: dict[str, str] = {}
 
     def claim(self, path: str, owner: str) -> None:
@@ -60,9 +61,21 @@ class WorktreeClaims:
     def locked(self, path: str) -> Iterator[None]:
         key = os.path.realpath(path)
         with self._guard:
-            lock = self._locks.setdefault(key, threading.RLock())
-        with lock:
-            yield
+            lock = self._locks.get(key)
+            if lock is None:
+                lock = self._locks[key] = threading.RLock()
+            self._users[key] = self._users.get(key, 0) + 1
+        try:
+            with lock:
+                yield
+        finally:
+            with self._guard:
+                users = self._users[key] - 1
+                if users:
+                    self._users[key] = users
+                else:
+                    del self._users[key]
+                    del self._locks[key]
 
 
 class Worktree(NamedTuple):
@@ -172,9 +185,16 @@ def discard_worktree(
     owner: str | None = None,
 ) -> None:
     """Undo a launch's worktree: remove it, and its branch while that is still
-    at the commit it was made at. Best effort: a failure is logged."""
+    at the commit it was made at. Best effort: a failure is logged, and a folder
+    ``claims`` gives another owner is left alone."""
     try:
         with claims.locked(worktree.path) if claims is not None else nullcontext():
+            if (
+                claims is not None
+                and owner is not None
+                and claims.held_by_other(worktree.path, owner)
+            ):
+                return
             _discard(worktree)
     finally:
         if claims is not None and owner is not None:

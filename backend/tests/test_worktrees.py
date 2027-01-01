@@ -276,6 +276,21 @@ def test_a_delete_leaves_a_worktree_another_launch_claimed(repo: Path) -> None:
     assert _untouched(repo)
 
 
+def test_a_discard_leaves_a_worktree_another_launch_claimed(repo: Path) -> None:
+    claims = WorktreeClaims()
+    first = make_worktree(_spec(repo), None, claims=claims, owner="first")
+    # The first worktree and branch went outside Waypoint, and a second launch
+    # takes the same folder and branch at the same commit.
+    _git(repo, "worktree", "remove", "--force", first.path)
+    _git(repo, "branch", "-D", BRANCH)
+    second = make_worktree(_spec(repo), None, claims=claims, owner="second")
+    discard_worktree(first, claims=claims, owner="first")
+    assert Path(second.path).is_dir()
+    assert BRANCH in _branches(repo)
+    discard_worktree(second, claims=claims, owner="second")
+    assert _untouched(repo)
+
+
 # ── launches ─────────────────────────────────────────────────────────────────
 
 

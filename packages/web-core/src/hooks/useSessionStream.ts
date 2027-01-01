@@ -1,6 +1,6 @@
 "use client";
 
-import { startTransition, useCallback, useEffect, useLayoutEffect, useReducer, useRef } from "react";
+import { startTransition, useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
 
 import { ApiError, connectSessionSocket, fetchEvents, fetchSession, isAuthError } from "../api";
 import type { BackendCatalog } from "../backends";
@@ -19,6 +19,8 @@ const HIDDEN_FLUSH_MS = 1000;
 export interface SessionStream extends StreamState {
   // True until the tail page has loaded or the load has failed.
   loading: boolean;
+  // Loads the session from the start again, after a load that failed.
+  retry: () => void;
   loadOlder: () => void;
   // The view says whether it follows the transcript's end.
   setFollowing: (following: boolean) => void;
@@ -42,6 +44,8 @@ export function useSessionStream(
   catalog: BackendCatalog,
 ): SessionStream {
   const [state, dispatch] = useReducer(streamReducer, INITIAL_STREAM_STATE);
+  const [loads, setLoads] = useState(0);
+  const retry = useCallback(() => setLoads((count) => count + 1), []);
 
   useEffect(() => {
     if (!host || !token || !sessionId) return;
@@ -242,7 +246,7 @@ export function useSessionStream(
       pending = [];
       socket?.close();
     };
-  }, [host, token, sessionId, onAuthFailure]);
+  }, [host, token, sessionId, onAuthFailure, loads]);
 
   useEffect(() => watchHiddenLong((hiddenLong) => dispatch({ type: "hiddenLong", hiddenLong })), []);
   useEffect(() => dispatch({ type: "trimLimit", limit: trimLimit }), [trimLimit]);
@@ -278,5 +282,5 @@ export function useSessionStream(
   const setSession = useCallback((session: SessionRecord) => dispatch({ type: "session", session }), []);
   const setFollowing = useCallback((following: boolean) => dispatch({ type: "following", following }), []);
 
-  return { ...state, loading: !state.loaded && state.error === null, loadOlder, setSession, setFollowing };
+  return { ...state, loading: !state.loaded && state.error === null, retry, loadOlder, setSession, setFollowing };
 }

@@ -1,26 +1,27 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { seedRecentCwdsFromHistory } from "@waypoint/web-core/launch/folders";
 import { sessionUnreadable, type SessionReadFailure } from "@waypoint/web-core/launch/sessionSource";
 import type { SessionRecord } from "@waypoint/web-core/types";
 
-import { useToast } from "@/components/ui/Toast";
+import { RefusalDialog } from "@/components/ui/RefusalDialog";
 import { useSessionsData, useShellData } from "@/lib/shell-data";
 
 // A page opened before a redeploy can no longer fetch the chunk: it closes the form and says why.
 function LauncherUnavailable({ onClose }: { onClose: () => void }) {
-  const { toast } = useToast();
-  const reported = useRef(false);
-  useEffect(() => {
-    if (reported.current) return;
-    reported.current = true;
-    toast({ message: "Couldn't load the new session form. Reload the page.", tone: "error" });
-    onClose();
-  }, [toast, onClose]);
-  return null;
+  return (
+    <RefusalDialog
+      refusal={{
+        title: "Couldn't open the form",
+        detail: "Reload the page to load it.",
+        action: { label: "Reload", onSelect: () => window.location.reload() },
+      }}
+      onClose={onClose}
+    />
+  );
 }
 
 // The form's code and its reads (`/api/me`, the session's variables) load on first use.

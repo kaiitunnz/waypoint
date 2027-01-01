@@ -9,6 +9,7 @@ import { useElementWidth } from "@waypoint/web-core/hooks/useElementWidth";
 import { chooseLayout, diffEmptyReason, diffRoom, EXPAND_STEP, buildSplitDisplay, type DiffLayout, type DiffRoom, type DisplayItem, type FoldItem, type FoldStep } from "@waypoint/web-core/workspace/diffView";
 import type { DiffLine } from "@waypoint/web-core/highlight";
 
+import { LoadFailed } from "@/components/ui/LoadFailed";
 import highlight from "@/components/session/cards/Highlight.module.css";
 import { DiffStat } from "@/components/session/cards/DiffStat";
 import { Tokens } from "@/components/session/cards/Tokens";
@@ -21,6 +22,8 @@ import styles from "./DiffPanel.module.css";
 import { Toolbar } from "./Toolbar";
 
 interface DiffPanelProps {
+  // Reads a diff again that did not load.
+  onRetry: () => void;
   state: WorkspaceDiffState;
   path: string;
   // The Content | Diff toggle of a changed file, or whatever else leads the toolbar.
@@ -31,19 +34,26 @@ interface DiffPanelProps {
   onLayout: (layout: DiffLayout) => void;
 }
 
-export function DiffPanel({ state, path, lead, facts, layout, onLayout }: DiffPanelProps) {
+export function DiffPanel({ state, path, lead, facts, layout, onLayout, onRetry }: DiffPanelProps) {
   const file = state.data?.files[0];
   if (state.loading) return <Placeholder lead={lead}>Loading…</Placeholder>;
-  if (state.error) return <Placeholder lead={lead} error>{state.error}</Placeholder>;
+  if (state.error) {
+    return (
+      <>
+        {lead ? <Toolbar>{lead}</Toolbar> : null}
+        <LoadFailed title="Couldn't load the diff" error={state.error} onRetry={onRetry} />
+      </>
+    );
+  }
   if (!file) return <Placeholder lead={lead}>No changes against HEAD</Placeholder>;
   return <DiffContent key={path} file={file} path={path} lead={lead} facts={facts} layout={layout} onLayout={onLayout} />;
 }
 
-function Placeholder({ lead, error, children }: { lead: ReactNode; error?: boolean; children: ReactNode }) {
+function Placeholder({ lead, children }: { lead: ReactNode; children: ReactNode }) {
   return (
     <>
       {lead ? <Toolbar>{lead}</Toolbar> : null}
-      <p className={cx(styles.note, error && styles.error)}>{children}</p>
+      <p className={styles.note}>{children}</p>
     </>
   );
 }

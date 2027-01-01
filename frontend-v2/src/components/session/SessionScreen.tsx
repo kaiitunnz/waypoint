@@ -18,6 +18,8 @@ import { useElementWidth } from "@waypoint/web-core/hooks/useElementWidth";
 import { useOptimisticSends } from "@waypoint/web-core/hooks/useOptimisticSends";
 import { useSessionScheduledMessages } from "@waypoint/web-core/hooks/useSessionScheduledMessages";
 import { useSessionStream } from "@waypoint/web-core/hooks/useSessionStream";
+import { useUnsentMessages } from "@waypoint/web-core/hooks/useUnsentMessages";
+import { unsentStore } from "@waypoint/web-core/session/unsentStore";
 import { useStableTurnKeys } from "@waypoint/web-core/hooks/useStableTurnKeys";
 import { useTurnStart } from "@waypoint/web-core/hooks/useTurnStart";
 import { COMPACT_HEADER_WIDTH, NAV_RAIL_WIDTH, railFolds } from "@waypoint/web-core/layoutRules";
@@ -34,14 +36,16 @@ import { workingStep } from "@waypoint/web-core/session/workingRow";
 import { agentLabel, agentModelLabel, sessionStanding } from "@waypoint/web-core/sessionPresentation";
 import type { SessionRecord } from "@waypoint/web-core/types";
 
+import { useQuestionNotices } from "@/components/errors/useQuestionNotices";
 import { Composer } from "@/components/composer/Composer";
 import { FocusPill } from "@/components/composer/FocusPill";
 import { TerminalCompose } from "@/components/composer/TerminalCompose";
+import type { UnsentRunner } from "@/components/composer/useComposerSend";
 import { useSessionFocus } from "@/components/composer/useSessionFocus";
 import { ActionMenu, SessionMenu } from "@/components/sessions/SessionMenu";
 import { useSessionMenuActions } from "@/components/sessions/useSessionMenuActions";
 import { useSwitcher } from "@/components/sessions/SwitcherProvider";
-import { EmptyState } from "@/components/ui/EmptyState";
+import { LoadFailed } from "@/components/ui/LoadFailed";
 import { Icon } from "@/components/ui/Icon";
 import { IconButton } from "@/components/ui/IconButton";
 import { useToast } from "@/components/ui/Toast";
@@ -81,6 +85,7 @@ import { isWidePaneTab, SidePane, type PaneTab } from "./SidePane";
 import { TerminalKeys } from "./terminal/TerminalKeys";
 import { TerminalView } from "./terminal/TerminalView";
 import { Transcript } from "./Transcript";
+import type { TranscriptUnsent } from "./UnsentTurn";
 import { useAssistantConfirm } from "./useAssistantConfirm";
 import { useQuestionReveal } from "./useQuestionReveal";
 import { useSessionPanels } from "./useSessionPanels";
@@ -221,7 +226,9 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
   // A session the backend does not know keeps no unsent text.
   const notFound = stream.errorStatus === 404;
   useEffect(() => {
-    if (notFound) draftStore.forget(host, id);
+    if (!notFound) return;
+    draftStore.forget(host, id);
+    unsentStore.forget(host, id);
   }, [notFound, host, id]);
 
   const agent = session ? agentModelLabel(session, catalog) : "";
@@ -295,14 +302,16 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
   });
   const canOpenFiles = composing && session !== null && supportsAttachments(session.backend, catalog);
   const openFiles = useMemo(() => (canOpenFiles ? () => setFilesOpen(true) : null), [canOpenFiles]);
+  const openTerminal = useMemo(() => (hasPane ? () => setView("terminal") : null), [hasPane, setView]);
   const context = useMemo(
-    () => ({ host, token, sessionId: id, cwd, agentName, full, structured, exited, openFiles, openPath, openDiff, socketOpens: stream.socketOpens, noteSend: optimistic.noteSend }),
-    [host, token, id, cwd, agentName, full, structured, exited, openFiles, openPath, openDiff, stream.socketOpens, optimistic.noteSend],
+    () => ({ host, token, sessionId: id, cwd, agentName, full, structured, exited, openFiles, openPath, openDiff, socketOpens: stream.socketOpens, noteSend: optimistic.noteSend, openTerminal }),
+    [host, token, id, cwd, agentName, full, structured, exited, openFiles, openPath, openDiff, stream.socketOpens, optimistic.noteSend, openTerminal],
   );
 
   const dormant = composerAvailability(session, catalog).dormant;
   const reconnectable = session !== null && canReconnect(session, dormant, assistant);
-  const askController = useAskQuestionState({
+  const { onFailure: onReplyFailure, wrap: withReplyNotices } = useQuestionNotices({ sessionId: id, openTerminal });
+  const questionController = useAskQuestionState({
     host,
     token,
     sessionId: id,
@@ -311,8 +320,30 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
     canReattach: reconnectable,
     reattach: reconnectByHand,
     onRequestError: reportFailure,
-    retry: true,
+    onFailure: onReplyFailure,
   });
+  const askController = useMemo(() => withReplyNotices(questionController), [withReplyNotices, questionController]);
+
+  // Messages that did not go out. The composer sends them again; the transcript shows them.
+  const unsentRunner = useRef<UnsentRunner>(null);
+  const unsentMessages = useUnsentMessages({
+    host,
+    token,
+    sessionId: id,
+    events: rendered,
+    loaded: stream.loaded,
+    socketOpens: stream.socketOpens,
+  });
+  const unsent = useMemo<TranscriptUnsent>(
+    () => ({
+      messages: unsentMessages,
+      retry: chatComposer ? (message) => unsentRunner.current?.retry(message) : undefined,
+      edit: chatComposer ? (message) => unsentRunner.current?.edit(message) : undefined,
+      canEdit: (message) => unsentRunner.current?.canEdit(message) ?? false,
+      remove: (message) => unsentStore.drop(host, id, message.id),
+    }),
+    [unsentMessages, chatComposer, host, id],
+  );
 
   const showChat = useCallback(() => setView("chat"), [setView]);
   const { reveal, onRevealed, revealQuestion } = useQuestionReveal({
@@ -325,6 +356,17 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
     setDensity,
     showChat,
   });
+
+  const showDecision = useCallback(() => {
+    // After the dialog has handed the focus back.
+    window.setTimeout(() => conversationNode?.querySelector<HTMLElement>("[data-decision]")?.focus(), 0);
+  }, [conversationNode]);
+  const blockedWayOut = useCallback(() => {
+    if (approvals.length > 0 || dockedPlan) return { label: "Show request", onSelect: showDecision };
+    const question = pendingQuestions?.questions[0];
+    if (question) return { label: "Show question", onSelect: () => revealQuestion(question.tool_use_id) };
+    return openTerminal ? { label: "Open terminal", onSelect: openTerminal } : undefined;
+  }, [approvals.length, dockedPlan, pendingQuestions, openTerminal, revealQuestion, showDecision]);
 
   const asking = feed.askSessionIds.has(id);
   const standing = session ? sessionStanding(session, asking || (pendingQuestions?.questions.length ?? 0) > 0, connection) : null;
@@ -554,10 +596,13 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
   ) : null;
 
   const body = loadFailed ? (
-    <EmptyState
-      title={stream.errorStatus === 404 ? "Session not found" : "Couldn't load the session"}
-      detail={stream.error ?? undefined}
-    />
+    <div className={styles.failed}>
+      {stream.errorStatus === 404 ? (
+        <LoadFailed title="Session not found" actionLabel="All sessions" onRetry={() => router.push("/")} />
+      ) : (
+        <LoadFailed title="Couldn't load the session" error={stream.error} onRetry={stream.retry} />
+      )}
+    </div>
   ) : terminalView ? (
     <TerminalView
       ref={terminalViewRef}
@@ -586,6 +631,7 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
         jumps={shown.jumps}
         onFollow={stream.setFollowing}
         pending={optimistic.pending}
+        unsent={unsent}
         sends={optimistic.sends}
         runningTurn={busy ? { ...(summarizing ? { word: "Summarizing", step: null } : { step }), startedAt: turnStartedAt } : null}
         reveal={reveal}
@@ -706,6 +752,8 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
                         onScheduleOpenChange={setScheduleOpen}
                         onPending={optimistic.add}
                         onScheduled={scheduled.refresh}
+                        unsentRunner={unsentRunner}
+                        blockedWayOut={blockedWayOut}
                       />
                     ) : null
                   }

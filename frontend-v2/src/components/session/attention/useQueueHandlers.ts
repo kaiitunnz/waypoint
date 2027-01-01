@@ -4,6 +4,7 @@ import { cancelHeldMessages, releaseHeldMessages } from "@waypoint/web-core/api"
 import { sendNowOutcome, type QueueAction, type QueueItem } from "@waypoint/web-core/session/messageQueue";
 import type { MessageSchedule } from "@waypoint/web-core/types";
 
+import { useErrorDialogs } from "@/components/errors/ErrorDialogs";
 import { useToast } from "@/components/ui/Toast";
 import { useFailureToast } from "@/lib/useFailureToast";
 
@@ -20,6 +21,7 @@ export interface ScheduledMessages {
 export function useQueueHandlers(scheduled: ScheduledMessages): QueueHandlers {
   const { host, token, sessionId, noteSend } = useSessionContext();
   const report = useFailureToast();
+  const { connected } = useErrorDialogs();
   const { toast } = useToast();
 
   const run = async (request: () => Promise<void>, fallback: string) => {
@@ -39,7 +41,7 @@ export function useQueueHandlers(scheduled: ScheduledMessages): QueueHandlers {
       if (action === "cancel") await run(() => scheduled.cancel(item.id), "Could not cancel the message");
       if (action === "sendNow") {
         await run(async () => {
-          const held = await scheduled.sendNow(item.id);
+          const held = await connected(() => scheduled.sendNow(item.id), { verb: "send" });
           if (!held) noteSend?.();
           toast({ message: sendNowOutcome(held) });
         }, "Could not send the message");

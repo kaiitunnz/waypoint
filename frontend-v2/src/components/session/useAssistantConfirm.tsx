@@ -7,7 +7,6 @@ import { assistantOffers } from "@waypoint/web-core/session/inspectorActions";
 import type { SessionRecord } from "@waypoint/web-core/types";
 
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
-import { useToast } from "@/components/ui/Toast";
 
 import type { AssistantSide } from "./assistantSide";
 
@@ -17,16 +16,11 @@ export function useAssistantConfirm(
   session: Pick<SessionRecord, "status"> | null,
   reconnect: () => Promise<unknown>,
 ): { ask: (action: AssistantAction) => void; dialog: ReactNode } {
-  const { toast } = useToast();
   const [asking, setAsking] = useState<AssistantAction | null>(null);
   const run = async (action: AssistantAction) => {
     if (!assistant) return;
     const calls = { clear: assistant.reset, terminate: assistant.terminate, reconnect };
-    try {
-      await calls[action]();
-    } catch (error) {
-      toast({ message: error instanceof Error ? error.message : "failed to update the assistant", tone: "error" });
-    }
+    await calls[action]();
   };
   // The session can change under an open question, from another window or device.
   const offered = Boolean(asking && assistant && session && assistantOffers(asking, session, assistant));

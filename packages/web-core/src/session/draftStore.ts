@@ -16,7 +16,7 @@ export const DRAFT_MAX_TEXT = 200_000;
 const PRUNE_INTERVAL_MS = 10 * 60 * 1000;
 const IDLE_FALLBACK_MS = 2_000;
 
-type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem" | "key" | "length">;
+export type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem" | "key" | "length">;
 
 export interface DraftStoreOptions {
   storage?: () => StorageLike | null;
@@ -25,7 +25,7 @@ export interface DraftStoreOptions {
   idle?: (run: () => void) => void;
 }
 
-function whenIdle(run: () => void): void {
+export function whenIdle(run: () => void): void {
   if (typeof window === "undefined") return;
   // Safari has no requestIdleCallback.
   if (typeof window.requestIdleCallback === "function") window.requestIdleCallback(run, { timeout: 10_000 });
@@ -49,6 +49,28 @@ export function draftKey(host: string, sessionId: string): string {
   return `${PREFIX}${encodeURIComponent(host)}/${encodeURIComponent(sessionId)}`;
 }
 
+// Keeps what is under `prefix` within the drafts' bounds: drops what is too old or unreadable
+// (`writtenAt` null), then all but the newest within the count and size. Other keys stay.
+export function pruneStored(store: StorageLike, prefix: string, now: number, writtenAt: (raw: string | null) => number | null): void {
+  const kept: { key: string; t: number; size: number }[] = [];
+  const doomed: string[] = [];
+  for (let index = 0; index < store.length; index += 1) {
+    const key = store.key(index);
+    if (key === null || !key.startsWith(prefix)) continue;
+    const raw = store.getItem(key);
+    const t = writtenAt(raw);
+    if (t === null || now - t > DRAFT_MAX_AGE_MS) doomed.push(key);
+    else kept.push({ key, t, size: key.length + (raw?.length ?? 0) });
+  }
+  kept.sort((a, b) => b.t - a.t);
+  let total = 0;
+  kept.forEach((entry, rank) => {
+    total += entry.size;
+    if (rank >= DRAFT_MAX_COUNT || total > DRAFT_MAX_SIZE) doomed.push(entry.key);
+  });
+  for (const key of doomed) store.removeItem(key);
+}
+
 export function createDraftStore({ storage = browserStorage, now = Date.now, idle = whenIdle }: DraftStoreOptions = {}) {
   let lastPrune = Number.NEGATIVE_INFINITY;
   // Sessions that no longer exist: a field still open on one must not write its text back as it unmounts.
@@ -67,28 +89,8 @@ export function createDraftStore({ storage = browserStorage, now = Date.now, idl
     guarded(undefined, (store) => store.removeItem(draftKey(host, sessionId)));
   }
 
-  // Drops what is too old, then keeps the newest within the count and size bounds. Unreadable
-  // entries under the prefix go too; keys outside it stay.
   function prune(): void {
-    guarded(undefined, (store) => {
-      const kept: { key: string; t: number; size: number }[] = [];
-      const doomed: string[] = [];
-      for (let index = 0; index < store.length; index += 1) {
-        const key = store.key(index);
-        if (key === null || !key.startsWith(PREFIX)) continue;
-        const raw = store.getItem(key);
-        const entry = parse(raw);
-        if (!entry || now() - entry.t > DRAFT_MAX_AGE_MS) doomed.push(key);
-        else kept.push({ key, t: entry.t, size: key.length + (raw?.length ?? 0) });
-      }
-      kept.sort((a, b) => b.t - a.t);
-      let total = 0;
-      kept.forEach((entry, rank) => {
-        total += entry.size;
-        if (rank >= DRAFT_MAX_COUNT || total > DRAFT_MAX_SIZE) doomed.push(entry.key);
-      });
-      for (const key of doomed) store.removeItem(key);
-    });
+    guarded(undefined, (store) => pruneStored(store, PREFIX, now(), (raw) => parse(raw)?.t ?? null));
   }
 
   // A write schedules at most one pruning per interval, so the scan never runs per keystroke.

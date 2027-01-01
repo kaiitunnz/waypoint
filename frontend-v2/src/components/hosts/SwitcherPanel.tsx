@@ -20,6 +20,7 @@ import type { LaunchTargetSummary } from "@waypoint/web-core/types";
 import { Button } from "@/components/ui/Button";
 import { ThemeRow } from "@/components/settings/DeviceSections";
 import { LinkRow, SettingsSection } from "@/components/ui/Settings";
+import { useToast } from "@/components/ui/Toast";
 import { switchHost } from "@/lib/auth";
 import { usePointerUI } from "@/lib/layout";
 import { PROBE_LABEL } from "@/lib/probe";
@@ -43,7 +44,7 @@ export function SwitcherPanel({ recents, onDone, onConnectRequest }: SwitcherPan
   const { snapshot } = useTailnetSnapshot({ kind: "backend", host, token });
   const [query, setQuery] = useState("");
   const [selection, setSelection] = useState<Selection | null>(null);
-  const [sshError, setSshError] = useState("");
+  const { toast } = useToast();
 
   const activeId = launchTargets.activeTargetId;
   // The snapshot is the signed-in backend's view: its `is_self` peer is This device
@@ -85,7 +86,6 @@ export function SwitcherPanel({ recents, onDone, onConnectRequest }: SwitcherPan
   );
 
   const select = (row: HostRow) => {
-    setSshError("");
     setSelection(
       row.kind === "ssh" && row.targetId
         ? { kind: "ssh", targetId: row.targetId, name: row.name }
@@ -138,13 +138,12 @@ export function SwitcherPanel({ recents, onDone, onConnectRequest }: SwitcherPan
           <SshTargetStatus
             target={target}
             onConnect={() => onConnectRequest(target.id)}
-            onDisconnect={() => void launchTargets.disconnect(target.id).then((failure) => setSshError(failure ?? ""))}
+            onDisconnect={() =>
+              void launchTargets.disconnect(target.id).then((failure) => {
+                if (failure) toast({ message: failure, tone: "error", key: "disconnect" });
+              })
+            }
           />
-        ) : null}
-        {sshError ? (
-          <p className={styles.error} role="alert">
-            {sshError}
-          </p>
         ) : null}
         {pointer ? null : <DeviceRows onDone={onDone} />}
         <Button variant="primary" block disabled={!dirty} onClick={apply}>

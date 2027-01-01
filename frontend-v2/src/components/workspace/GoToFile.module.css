@@ -102,10 +102,6 @@
   color: var(--faint);
 }
 
-.error {
-  color: var(--error);
-}
-
 @media (hover: hover) and (pointer: fine) {
   .result:hover:not(.active) {
     background: var(--fill-quiet);

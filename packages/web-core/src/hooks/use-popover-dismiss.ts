@@ -20,7 +20,16 @@ export function usePopoverDismiss(
   // `keepOutsideFocus`, for a popover that did not take the focus: Escape leaves it where
   // it is unless it has since moved into the panel. `claimEscape`, for one opened from
   // inside a field: Escape closes it ahead of the field and the dialog around it.
-  { keepOutsideFocus = false, claimEscape = false }: { keepOutsideFocus?: boolean; claimEscape?: boolean } = {},
+  {
+    keepOutsideFocus = false,
+    claimEscape = false,
+    within,
+  }: {
+    keepOutsideFocus?: boolean;
+    claimEscape?: boolean;
+    // Counts as inside, such as a cover that closes the popover on its own click.
+    within?: RefObject<HTMLElement | null>;
+  } = {},
 ): void {
   const layer = useRef(0);
   // Its own effect, so re-renders keep the order popovers opened in.
@@ -38,7 +47,7 @@ export function usePopoverDismiss(
     function onDocClick(event: MouseEvent) {
       const target = event.target as Node | null;
       if (!target) return;
-      if (wrapRef.current?.contains(target)) return;
+      if (wrapRef.current?.contains(target) || within?.current?.contains(target)) return;
       const inner = openPanels.slice(openPanels.indexOf(panelRef));
       if (inner.some((panel) => panel.current?.contains(target))) return;
       // Focus returns to the trigger only from inside the panel, so a click
@@ -67,5 +76,5 @@ export function usePopoverDismiss(
       document.removeEventListener("mousedown", onDocClick);
       document.removeEventListener("keydown", onKey, claimEscape);
     };
-  }, [open, setOpen, wrapRef, panelRef, triggerRef, keepOutsideFocus, claimEscape]);
+  }, [open, setOpen, wrapRef, panelRef, triggerRef, keepOutsideFocus, claimEscape, within]);
 }

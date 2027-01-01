@@ -9,6 +9,7 @@ import { attachmentPictures } from "@waypoint/web-core/pictures";
 import type { SessionAttachment } from "@waypoint/web-core/types";
 import { formatRelativeTime } from "@waypoint/web-core/usage";
 
+import { LoadFailed } from "@/components/ui/LoadFailed";
 import { useTextFileLink } from "@/components/files/TextFileProvider";
 import { Button } from "@/components/ui/Button";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
@@ -49,7 +50,7 @@ export function SessionFilesDialog({
   onDeleted,
   locked,
 }: SessionFilesDialogProps) {
-  const { items, error, confirmingClear, setConfirmingClear, busy, remove, clearAll } = useSessionFiles(
+  const { items, error, confirmingClear, setConfirmingClear, busy, remove, clearAll, reload } = useSessionFiles(
     host,
     token,
     sessionId,
@@ -74,7 +75,7 @@ export function SessionFilesDialog({
   }
   async function removeAll() {
     const ids = (items ?? []).map((file) => file.id);
-    if (await clearAll()) {
+    if (await clearAll({ throws: true })) {
       keepFocus(null);
       onDeleted(ids);
     }
@@ -105,7 +106,7 @@ export function SessionFilesDialog({
         flush
       >
         <div ref={content} tabIndex={-1} className={styles.content}>
-          {error ? <p className={styles.empty}>{error}</p> : null}
+          {error ? <LoadFailed title="Couldn't load the files" error={error} onRetry={() => void reload()} /> : null}
           {items === null && !error ? <p className={styles.empty}>Loading files…</p> : null}
           {items !== null && items.length === 0 && !error ? (
             <p className={styles.empty}>No files uploaded to this session yet.</p>
@@ -183,6 +184,7 @@ export function SessionFilesDialog({
         title="Delete all files"
         detail="Every file uploaded to this session is deleted. This cannot be undone."
         confirmLabel="Delete all"
+        failureTitle="Couldn't delete the files"
         onConfirm={removeAll}
         onClose={() => setConfirmingClear(false)}
       />

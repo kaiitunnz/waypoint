@@ -6,6 +6,7 @@ import {
   INITIAL_STREAM_STATE,
   streamReducer,
   maxEventId,
+  maxSequence,
   takeNewer,
   type StreamAction,
   type StreamState,
@@ -23,6 +24,13 @@ const snapshot = (asOf: number, revision: number) =>
   ({ as_of_sequence: asOf, revision, questions: [] }) as unknown as PendingQuestionsSnapshot;
 
 const run = (...actions: StreamAction[]): StreamState => actions.reduce(streamReducer, INITIAL_STREAM_STATE);
+
+describe("maxSequence", () => {
+  it("takes the highest sequence, whatever the order, and null of none", () => {
+    expect(maxSequence([ev(4, "user_input"), ev(9, "agent_output"), ev(7, "user_input")])).toBe(9);
+    expect(maxSequence([])).toBeNull();
+  });
+});
 
 describe("maxEventId", () => {
   it("takes the highest id, ignoring events without one", () => {

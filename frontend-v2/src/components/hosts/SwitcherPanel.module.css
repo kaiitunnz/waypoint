@@ -36,8 +36,3 @@
 .status[data-state="unreachable"] {
   color: var(--error);
 }
-
-.error {
-  font-size: var(--f-meta);
-  color: var(--error);
-}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useRef, useState } from "react";
+import { useId, useRef, useState, type RefObject } from "react";
 
 import { cx } from "@/lib/cx";
 import { usePointerUI } from "@/lib/layout";
@@ -12,6 +12,7 @@ import { Icon } from "./Icon";
 import { Menu, MenuItem } from "./Popover";
 import { Select } from "./Select";
 import { SettingsRow } from "./Settings";
+import { useInSheet } from "./useStackedSheet";
 import styles from "./Choice.module.css";
 
 export interface ChoiceOption {
@@ -21,6 +22,14 @@ export interface ChoiceOption {
   // shown under it in the touch picker. Never a description of the option.
   identity?: string;
   disabled?: boolean;
+}
+
+// The longest list that opens as a menu inside a sheet; a longer one takes the sheet's place.
+export const MENU_MAX = 7;
+
+// Whether a touch picker is a menu at its row: a short list, opened from a sheet, with labels alone.
+function useMenuPicker(options: ChoiceOption[]): boolean {
+  return useInSheet() && options.length <= MENU_MAX && !options.some((option) => option.identity);
 }
 
 interface ChoiceFieldProps {
@@ -37,7 +46,15 @@ export function ChoiceField({ label, value, options, onChange, disabled }: Choic
   const pointer = usePointerUI();
   const id = useId();
   const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const menu = useMenuPicker(options);
   const current = options.find((option) => option.value === value);
+  const choose = (next: string) => {
+    // A menu takes the focused option with it.
+    trigger.current?.focus({ preventScroll: true });
+    setOpen(false);
+    onChange(next);
+  };
 
   if (pointer) {
     return (
@@ -54,18 +71,8 @@ export function ChoiceField({ label, value, options, onChange, disabled }: Choic
   }
   return (
     <>
-      <SettingsRow label={label} detail={current?.label ?? value} disabled={disabled} onPress={() => setOpen(true)} />
-      <ChoiceSheet
-        open={open}
-        title={label}
-        value={value}
-        options={options}
-        onClose={() => setOpen(false)}
-        onChange={(next) => {
-          setOpen(false);
-          onChange(next);
-        }}
-      />
+      <SettingsRow label={label} detail={current?.label ?? value} disabled={disabled} menu={menu} buttonRef={trigger} onPress={() => setOpen((shown) => !shown)} />
+      <TouchPicker menu={menu} open={open} trigger={trigger} title={label} value={value} options={options} onClose={() => setOpen(false)} onChange={choose} />
     </>
   );
 }
@@ -87,8 +94,11 @@ export function ChoiceRow({ label, value, options, onChange, disabled, staged, o
   const pointer = usePointerUI();
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
+  const menu = useMenuPicker(options);
   const current = options.find((option) => option.value === value);
   const choose = (next: string) => {
+    // A menu takes the focused option with it.
+    trigger.current?.focus({ preventScroll: true });
     setOpen(false);
     onChange(next);
   };
@@ -99,6 +109,7 @@ export function ChoiceRow({ label, value, options, onChange, disabled, staged, o
         detail={current?.label ?? value}
         disabled={disabled}
         staged={staged}
+        menu={pointer || menu}
         buttonRef={trigger}
         onPress={() => {
           if (!open) onOpen?.();
@@ -116,13 +127,16 @@ export function ChoiceRow({ label, value, options, onChange, disabled, staged, o
           </Menu>
         </Flyout>
       ) : (
-        <ChoiceSheet open={open} title={label} value={value} options={options} onClose={() => setOpen(false)} onChange={choose} />
+        <TouchPicker menu={menu} open={open} trigger={trigger} title={label} value={value} options={options} onClose={() => setOpen(false)} onChange={choose} />
       )}
     </>
   );
 }
 
-interface ChoiceSheetProps {
+interface TouchPickerProps {
+  // A menu at the row, else a sheet.
+  menu: boolean;
+  trigger: RefObject<HTMLButtonElement | null>;
   open: boolean;
   title: string;
   value: string;
@@ -132,7 +146,21 @@ interface ChoiceSheetProps {
 }
 
 // The touch picker: the current option takes a fill and a check.
-function ChoiceSheet({ open, title, value, options, onClose, onChange }: ChoiceSheetProps) {
+function TouchPicker({ menu, trigger, open, title, value, options, onClose, onChange }: TouchPickerProps) {
+  if (menu) {
+    return (
+      <Flyout open={open} onClose={onClose} triggerRef={trigger} title={title} width={250} align="right" flush menu={options.length}>
+        <Menu label={title}>
+          {options.map((option) => (
+            <MenuItem key={option.value} selected={option.value === value} disabled={option.disabled} onSelect={() => onChange(option.value)}>
+              <span className={styles.menuCheck}>{option.value === value ? <Icon name="check" size={18} /> : null}</span>
+              {option.label}
+            </MenuItem>
+          ))}
+        </Menu>
+      </Flyout>
+    );
+  }
   return (
     <Sheet open={open} onClose={onClose} title={title} flush>
       <ul className={styles.list} role="listbox" aria-label={title}>

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { answerAskQuestion, cancelAskQuestion, isAuthError } from "../api";
-import { isAgentNotReady, retryWhileNotReady, type RetryOptions } from "../pendingAskActions";
+import { retryWhileNotReady, type RetryOptions } from "../pendingAskActions";
 import {
   EMPTY_ASK_DRAFT,
   indexAskQuestionEvidence,
@@ -18,14 +18,6 @@ import type { EventRecord, PendingQuestionsSnapshot } from "../types";
 
 export type AskOperation = "send" | "cancel";
 
-// Why the last request for a question failed. `notReady`: the agent had not
-// opened its dialog yet, so trying again shortly can succeed.
-export interface AskFailure {
-  operation: AskOperation;
-  notReady: boolean;
-  message: string;
-}
-
 // Session-scoped question state shared by every surface that answers a
 // question (transcript card, dock), so all show one draft and one request per
 // question.
@@ -39,7 +31,6 @@ export interface AskQuestionController {
   operation: (toolUseId: string) => AskOperation | null;
   // True while a request waits for the agent to be ready.
   retrying: (toolUseId: string) => boolean;
-  failure: (toolUseId: string) => AskFailure | null;
   answer: (toolUseId: string, text: string, answers: AskAnswerEntry[]) => Promise<boolean>;
   cancel: (toolUseId: string) => Promise<boolean>;
   resolution: (toolUseId: string) => AskQuestionResolution;
@@ -55,30 +46,21 @@ interface AskQuestionStateOptions {
   events: EventRecord[];
   canReattach: boolean;
   reattach: () => void;
-  // Gets every failure without `retry`; with it, only auth failures.
+  // Gets every failure without `onFailure`; with it, only auth failures.
   onRequestError: (error: unknown, fallback: string) => void;
-  // Retry while the agent is not ready, and keep other failures on the
-  // question rather than reporting them.
-  retry?: boolean;
-}
-
-export function askFailure(error: unknown, operation: AskOperation, fallback: string): AskFailure {
-  return {
-    operation,
-    notReady: isAgentNotReady(error),
-    message: error instanceof Error ? error.message : fallback,
-  };
+  // Takes each failure, after retrying while the agent is not ready. `again`:
+  // the request was sent from `sendAgain`.
+  onFailure?: (error: unknown, toolUseId: string, sendAgain: () => Promise<boolean>, again: boolean) => void;
 }
 
 export type AskRequestResult =
   // A request for this question was already in flight.
   | { status: "busy" }
   | { status: "sent" }
-  // `failure` is null when the error went to onRequestError.
-  | { status: "failed"; failure: AskFailure | null };
+  // `reported`: the error went to onRequestError.
+  | { status: "failed"; reported: boolean; error: unknown };
 
 export interface AskRequestPolicy {
-  operation: AskOperation;
   fallback: string;
   retry: boolean;
   onStart: () => void;
@@ -88,12 +70,12 @@ export interface AskRequestPolicy {
 
 // Sends one request for a question, holding `inFlight` across every retry. With
 // `retry`, a not-ready agent is retried and every failure but an auth error is
-// returned to keep on the question; without it, every failure is reported.
+// left to the caller; without it, every failure is reported.
 export async function sendAskRequest(
   inFlight: Set<string>,
   toolUseId: string,
   request: () => Promise<void>,
-  { operation, fallback, retry, onStart, onRequestError, retryOptions }: AskRequestPolicy,
+  { fallback, retry, onStart, onRequestError, retryOptions }: AskRequestPolicy,
 ): Promise<AskRequestResult> {
   if (inFlight.has(toolUseId)) return { status: "busy" };
   inFlight.add(toolUseId);
@@ -102,9 +84,9 @@ export async function sendAskRequest(
     await (retry ? retryWhileNotReady(request, retryOptions) : request());
     return { status: "sent" };
   } catch (error) {
-    if (retry && !isAuthError(error)) return { status: "failed", failure: askFailure(error, operation, fallback) };
+    if (retry && !isAuthError(error)) return { status: "failed", reported: false, error };
     onRequestError(error, fallback);
-    return { status: "failed", failure: null };
+    return { status: "failed", reported: true, error };
   } finally {
     inFlight.delete(toolUseId);
   }
@@ -125,39 +107,34 @@ export function useAskQuestionState({
   canReattach,
   reattach,
   onRequestError,
-  retry = false,
+  onFailure,
 }: AskQuestionStateOptions): AskQuestionController {
   const [drafts, setDrafts] = useState<Record<string, AskDraft>>({});
   const [operations, setOperations] = useState<Record<string, AskOperation>>({});
   const [retrying, setRetrying] = useState<Record<string, boolean>>({});
-  const [failures, setFailures] = useState<Record<string, AskFailure>>({});
   const inFlight = useRef<Set<string>>(new Set());
   useEffect(() => {
     setDrafts({});
     setOperations({});
     setRetrying({});
-    setFailures({});
     inFlight.current.clear();
   }, [sessionId]);
 
   const evidence = useMemo(() => indexAskQuestionEvidence(events), [events]);
 
   const run = useCallback(
-    async (
+    async function attempt(
       toolUseId: string,
       operation: AskOperation,
       request: () => Promise<void>,
       fallback: string,
-    ): Promise<boolean> => {
+      again = false,
+    ): Promise<boolean> {
       const result = await sendAskRequest(inFlight.current, toolUseId, request, {
-        operation,
         fallback,
-        retry,
+        retry: onFailure !== undefined,
         onRequestError,
-        onStart: () => {
-          setOperations((current) => ({ ...current, [toolUseId]: operation }));
-          setFailures((current) => withoutKey(current, toolUseId));
-        },
+        onStart: () => setOperations((current) => ({ ...current, [toolUseId]: operation })),
         retryOptions: { onRetry: () => setRetrying((current) => ({ ...current, [toolUseId]: true })) },
       });
       if (result.status === "busy") return false;
@@ -167,11 +144,10 @@ export function useAskQuestionState({
         setDrafts((current) => withoutKey(current, toolUseId));
         return true;
       }
-      const { failure } = result;
-      if (failure) setFailures((current) => ({ ...current, [toolUseId]: failure }));
+      if (!result.reported) onFailure?.(result.error, toolUseId, () => attempt(toolUseId, operation, request, fallback, true), again);
       return false;
     },
-    [onRequestError, retry],
+    [onRequestError, onFailure],
   );
 
   return useMemo<AskQuestionController>(
@@ -186,7 +162,6 @@ export function useAskQuestionState({
         })),
       operation: (toolUseId) => operations[toolUseId] ?? null,
       retrying: (toolUseId) => retrying[toolUseId] ?? false,
-      failure: (toolUseId) => failures[toolUseId] ?? null,
       answer: (toolUseId, text, answers) =>
         run(
           toolUseId,
@@ -206,6 +181,6 @@ export function useAskQuestionState({
       canReattach,
       reattach,
     }),
-    [canReattach, drafts, evidence, failures, host, operations, reattach, retrying, run, sessionId, snapshot, token],
+    [canReattach, drafts, evidence, host, operations, reattach, retrying, run, sessionId, snapshot, token],
   );
 }

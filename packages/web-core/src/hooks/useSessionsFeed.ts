@@ -27,6 +27,9 @@ export interface SessionsFeed {
   // Live and pinned sessions; null until the first list arrives. Exited history
   // is paged separately (sessionHistory).
   sessions: SessionRecord[] | null;
+  // Why the first list did not arrive; null once one has, and while it is read again.
+  loadError: unknown;
+  reload: () => void;
   historyRevision: string;
   pendingAsks: PendingAsksSnapshot | null;
   schedules: ScheduledSession[];
@@ -56,6 +59,8 @@ export function useSessionsFeed(
   onAuthFailure?: () => void,
 ): SessionsFeed {
   const [sessions, setSessions] = useState<SessionRecord[] | null>(null);
+  const [loadError, setLoadError] = useState<unknown>(null);
+  const readList = useRef<() => void>(() => {});
   const [historyRevision, setHistoryRevision] = useState("");
   const [pendingAsks, setPendingAsks] = useState<PendingAsksSnapshot | null>(null);
   const [schedules, setSchedules] = useState(NO_SCHEDULES);
@@ -95,13 +100,21 @@ export function useSessionsFeed(
       fetchPendingAsks(host, token, controller.signal).then(applyAsks).catch(ignoreAuth);
     };
 
-    fetchLiveSessions(host, token)
-      .then((live) => {
-        if (!active || listFrameSeen) return;
-        setSessions(live.sessions);
-        setHistoryRevision(live.historyRevision);
-      })
-      .catch(ignoreAuth);
+    const seedList = () => {
+      setLoadError(null);
+      fetchLiveSessions(host, token)
+        .then((live) => {
+          if (!active || listFrameSeen) return;
+          setSessions(live.sessions);
+          setHistoryRevision(live.historyRevision);
+        })
+        .catch((error: unknown) => {
+          if (isAuthError(error)) failAuth();
+          else if (active && !listFrameSeen) setLoadError(error);
+        });
+    };
+    readList.current = seedList;
+    seedList();
     const seedSchedules = (replaceFrames: boolean) =>
       Promise.all([fetchSchedules(host, token), fetchMessageSchedules(host, token)])
         .then(([launches, messages]) => {
@@ -190,6 +203,7 @@ export function useSessionsFeed(
       if (reconnectTimer !== null) clearTimeout(reconnectTimer);
       socket?.close();
       setSessions(null);
+      setLoadError(null);
       setHistoryRevision("");
       setPendingAsks(null);
       setSchedules(NO_SCHEDULES);
@@ -205,6 +219,8 @@ export function useSessionsFeed(
       listeners.delete(listener);
     };
   }, []);
+
+  const reload = useCallback(() => readList.current(), []);
 
   const upsertSession = useCallback((session: SessionRecord) => {
     setSessions((current) => (current === null ? current : upsertLiveSession(current, session)));
@@ -223,6 +239,9 @@ export function useSessionsFeed(
   return useMemo(
     () => ({
       sessions,
+      // A list that has arrived outranks an earlier failed read.
+      loadError: sessions === null ? loadError : null,
+      reload,
       historyRevision,
       pendingAsks,
       schedules,
@@ -237,6 +256,8 @@ export function useSessionsFeed(
     }),
     [
       sessions,
+      loadError,
+      reload,
       historyRevision,
       pendingAsks,
       schedules,

@@ -1,0 +1,55 @@
+"use client";
+
+import { useCallback, useMemo } from "react";
+import { useRouter } from "next/navigation";
+
+import { sessionHref, sessionTerminalHref } from "@waypoint/web-core/shellNav";
+
+import { useToast } from "@/components/ui/Toast";
+
+import { useSayFailure } from "./useSayFailure";
+
+const toastKey = (ask: string) => `reply:${ask}`;
+
+export interface ReplyFailureOptions {
+  sessionId: string;
+  // Sends the reply again; left out where nothing is left to send it from.
+  retry?: () => void;
+  // Shows the session's terminal, on the session's own screen.
+  openTerminal?: (() => void) | null;
+  // The reply was sent again from a notice.
+  again?: boolean;
+}
+
+// How a reply that did not go through is said: a dialog with the way out where it was refused, a
+// notice with Retry where it failed.
+export function useReplyFailure() {
+  const { dismiss } = useToast();
+  const sayFailure = useSayFailure();
+  const router = useRouter();
+  const report = useCallback(
+    (error: unknown, ask: string, { sessionId, retry, openTerminal, again }: ReplyFailureOptions) => {
+      sayFailure(error, {
+        fallback: "Couldn't send the reply",
+        refused: (kind) => {
+          // A retry the server calls closed arrived the first time, and the card is on its way out.
+          if (again && kind === "request-closed") return null;
+          const terminal = kind === "request-in-terminal";
+          const action = openTerminal
+            ? terminal || kind === "waiting-on-dialog"
+              ? { label: "Open terminal", onSelect: openTerminal }
+              : undefined
+            : openTerminal === null
+              ? undefined
+              : { label: "Open session", onSelect: () => router.push(terminal ? sessionTerminalHref(sessionId) : sessionHref(sessionId)) };
+          return { title: terminal ? "Answer it in the terminal" : "Reply not sent", action };
+        },
+        key: toastKey(ask),
+        message: (detail) => `${detail} Reply not sent.`,
+        retry,
+      });
+    },
+    [sayFailure, router],
+  );
+  return useMemo(() => ({ report, dismiss: (ask: string) => dismiss(toastKey(ask)) }), [report, dismiss]);
+}

@@ -6,14 +6,9 @@
   background: var(--plane);
 }
 
-.note,
-.error {
+.note {
   margin: 0;
   padding: 16px;
   font-size: var(--f-meta);
   color: var(--faint);
-}
-
-.error {
-  color: var(--error);
 }

@@ -12,26 +12,18 @@
   gap: 4px;
 }
 
-.warn,
-.error {
+.warn {
   display: flex;
   align-items: flex-start;
   gap: 8px;
   font-size: var(--f-meta);
   line-height: 20px;
-}
-
-.warn {
   color: var(--warn);
 }
 
 .warn svg {
   flex: none;
   margin-top: 2px;
-}
-
-.error {
-  color: var(--error);
 }
 
 .actions {

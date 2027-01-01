@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { connectInboxSocket, deleteInboxItem, fetchInboxItem, isAuthError, markInboxRead } from "../api";
+import type { ActionOptions } from "../errors";
 import { fresherInboxItem, parseInboxUpdate } from "../inbox";
 import type { InboxItem, SessionEnvelope } from "../types";
 
@@ -12,8 +13,6 @@ interface InboxItemOptions {
   itemId: string;
   // Must be stable: a new one re-reads the item and restarts its socket.
   onAuthFailure: () => void;
-  // Takes a failed delete, so the item stays on screen.
-  onRemoveError?: (reason: unknown) => void;
 }
 
 export interface InboxItemState {
@@ -21,10 +20,12 @@ export interface InboxItemState {
   item: InboxItem | null;
   gone: boolean;
   error: string | null;
+  // Reads an item again that did not load.
+  retry: () => void;
   // How many times the item's socket has opened: what failed to load is tried again after a new one.
   socketOpens: number;
-  // Resolves true once deleted; a failure goes to `onRemoveError`, else `error`.
-  remove: () => Promise<boolean>;
+  // Resolves true once deleted. A failure goes to `error`, or rejects where `throws` is set.
+  remove: (options?: ActionOptions) => Promise<boolean>;
 }
 
 // One inbox item: read, marked read, and kept current over its own socket.
@@ -33,12 +34,13 @@ export function useInboxItem({
   token,
   itemId,
   onAuthFailure,
-  onRemoveError,
 }: InboxItemOptions): InboxItemState {
   const [item, setItem] = useState<InboxItem | null>(null);
   const [gone, setGone] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [socketOpens, setSocketOpens] = useState(0);
+  const [reads, setReads] = useState(0);
+  const retry = useCallback(() => setReads((count) => count + 1), []);
 
   useEffect(() => {
     let active = true;
@@ -61,7 +63,7 @@ export function useInboxItem({
     return () => {
       active = false;
     };
-  }, [host, token, itemId, onAuthFailure]);
+  }, [host, token, itemId, onAuthFailure, reads]);
 
   useEffect(() => {
     let active = true;
@@ -111,17 +113,17 @@ export function useInboxItem({
   }, [host, token, itemId, onAuthFailure]);
 
   const remove = useCallback(
-    () =>
+    (options?: ActionOptions) =>
       deleteInboxItem(host, token, itemId)
         .then(() => true)
         .catch((reason) => {
           if (isAuthError(reason)) onAuthFailure();
-          else if (onRemoveError) onRemoveError(reason);
+          else if (options?.throws) throw reason;
           else setError(reason instanceof Error ? reason.message : "failed to delete");
           return false;
         }),
-    [host, token, itemId, onAuthFailure, onRemoveError],
+    [host, token, itemId, onAuthFailure],
   );
 
-  return { item, gone, error, socketOpens, remove };
+  return { item, gone, error, retry, socketOpens, remove };
 }

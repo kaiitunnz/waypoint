@@ -4,7 +4,7 @@ import { useRef, type KeyboardEvent } from "react";
 
 import { attachFromPaste } from "@waypoint/web-core/fileDrop";
 import { useElementFileDrop } from "@waypoint/web-core/hooks/useElementFileDrop";
-import { useInboxBlock, type InboxBlockController } from "@waypoint/web-core/hooks/useInboxBlock";
+import type { InboxBlockController } from "@waypoint/web-core/hooks/useInboxBlock";
 import { blockAnswerEcho, blockEditLabel, isDecisionBlock, type InboxDecisionBlock } from "@waypoint/web-core/inbox";
 import { isComposingKeyEvent, isModifiedEnterShortcut } from "@waypoint/web-core/keyboard";
 import { stripRecommendedSuffix } from "@waypoint/web-core/pendingAskActions";
@@ -20,11 +20,11 @@ import { Icon } from "@/components/ui/Icon";
 import { IconButton } from "@/components/ui/IconButton";
 import { StatusLamp } from "@/components/ui/StatusLamp";
 import { cx } from "@/lib/cx";
-import { useShellData } from "@/lib/shell-data";
 
 import { FileTile, ReplyFiles } from "./InboxFiles";
 import { OptionRows } from "./OptionRows";
 import styles from "./InboxBlock.module.css";
+import { useBlockReply } from "./useBlockReply";
 
 function QuestionOptions({ block, controller }: { block: InboxQuestionBlock; controller: InboxBlockController }) {
   return (
@@ -123,11 +123,6 @@ export function ReplyEditor({ block, controller }: { block: InboxBlock; controll
           {submitting ? "Saving…" : isDecisionBlock(block) ? "Save answer" : "Save reply"}
         </Button>
       </div>
-      {controller.error ? (
-        <p className={styles.error} role="alert">
-          {controller.error}
-        </p>
-      ) : null}
     </>
   );
 }
@@ -209,8 +204,7 @@ function Head({ block, controller }: { block: InboxDecisionBlock; controller: In
 }
 
 export function InboxBlockView({ item, block }: { item: InboxItem; block: InboxBlock }) {
-  const { host, token } = useShellData();
-  const controller = useInboxBlock({ host, token, item, block });
+  const controller = useBlockReply(item, block);
   const { dragActive, dropProps } = useElementFileDrop(controller.editing, controller.attachments.addFiles);
 
   return (

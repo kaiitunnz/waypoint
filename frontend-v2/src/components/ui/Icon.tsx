@@ -5,6 +5,7 @@ export type IconName =
   | "chevron-left"
   | "chevron-down"
   | "chevron-up"
+  | "chevrons-up-down"
   | "search"
   | "refresh"
   | "eraser"
@@ -39,6 +40,7 @@ export type IconName =
   | "trash"
   | "external"
   | "alert"
+  | "failed"
   | "info"
   | "sun"
   | "moon"
@@ -69,6 +71,7 @@ const PATHS: Record<IconName, ReactNode> = {
   "chevron-left": <path d="M15 6l-6 6 6 6" />,
   "chevron-down": <path d="M6 9l6 6 6-6" />,
   "chevron-up": <path d="M6 15l6-6 6 6" />,
+  "chevrons-up-down": <path d="M8 9l4-4 4 4M8 15l4 4 4-4" />,
   search: (
     <>
       <circle cx="11" cy="11" r="6.5" />
@@ -166,6 +169,12 @@ const PATHS: Record<IconName, ReactNode> = {
   trash: <path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12M10.5 11v5M13.5 11v5" />,
   external: <path d="M13 5h6v6M19 5l-8.5 8.5M11 7H6a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1v-5" />,
   alert: <path d="M12 4l9 16H3zM12 10v4.5M12 17v.01" />,
+  failed: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7.5v5.5M12 16.5v.01" />
+    </>
+  ),
   info: (
     <>
       <circle cx="12" cy="12" r="8" />

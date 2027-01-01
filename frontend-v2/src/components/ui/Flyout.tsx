@@ -1,12 +1,14 @@
 "use client";
 
-import type { ReactNode, RefObject } from "react";
+import { useLayoutEffect, useState, type ReactNode, type RefObject } from "react";
 
 import { usePointerUI } from "@/lib/layout";
+import { opensUpward } from "@/lib/opensUpward";
 
 import { Sheet } from "./Dialog";
 import styles from "./Flyout.module.css";
 import { Popover } from "./Popover";
+import { useInSheet } from "./useStackedSheet";
 
 interface FlyoutProps {
   open: boolean;
@@ -30,12 +32,17 @@ interface FlyoutProps {
   claimEscape?: boolean;
   // No padding around the sheet's body, for lists and menus.
   flush?: boolean;
+  // The rows of a short list, which inside a sheet opens as a menu at the trigger on touch too.
+  menu?: number;
   // A panel's heading: a count beside the title and controls after it. The popover
   // then shows the title and pads its body, as a sheet does.
   count?: ReactNode;
   actions?: ReactNode;
   children: ReactNode;
 }
+
+// A touch menu's row.
+const MENU_ROW = 44;
 
 // A popover from its trigger on a pointer client, a sheet on touch.
 export function Flyout({
@@ -53,13 +60,23 @@ export function Flyout({
   autoFocus,
   claimEscape,
   flush,
+  menu,
   count,
   actions,
   children,
 }: FlyoutProps) {
   const pointer = usePointerUI();
+  const inSheet = useInSheet();
+  const touchMenu = !pointer && menu !== undefined && inSheet;
+  const [above, setAbove] = useState(false);
+  // A menu near the foot of the screen opens upwards, where there is more room.
+  useLayoutEffect(() => {
+    const trigger = triggerRef.current;
+    if (!open || !touchMenu || !trigger) return;
+    setAbove(opensUpward(trigger, (menu ?? 0) * MENU_ROW + 24));
+  }, [open, touchMenu, menu, triggerRef]);
   const panel = count !== undefined || actions !== undefined;
-  return pointer ? (
+  return pointer || touchMenu ? (
     <Popover
       open={open}
       onOpenChange={(next) => {
@@ -70,7 +87,8 @@ export function Flyout({
       label={label ?? title}
       width={width}
       align={align}
-      side={side}
+      side={touchMenu ? (above ? "top" : "bottom") : side}
+      cover={touchMenu}
       resizeKey={resizeKey}
       autoFocus={autoFocus}
       claimEscape={claimEscape}

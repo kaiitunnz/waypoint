@@ -6,6 +6,7 @@ import { useCopied } from "@waypoint/web-core/hooks/use-copied";
 import { copyText } from "@waypoint/web-core/clipboard";
 import { changeFacts, changesStatus, CHANGES_STATUS_LABEL, gitBadge, renameTitle } from "@waypoint/web-core/workspace/gitChanges";
 
+import { LoadFailed } from "@/components/ui/LoadFailed";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Icon } from "@/components/ui/Icon";
 import { IconButton, IconLink } from "@/components/ui/IconButton";
@@ -56,11 +57,15 @@ export const ChangesTab = memo(function ChangesTab({ onShowInFiles }: ChangesTab
           <Icon name="refresh" size={17} />
         </IconButton>
       </ExplorerHeader>
-      <DiffPanel state={changeDiff} path={selected.path} lead={null} facts={facts} layout={diffLayout} onLayout={setDiffLayout} />
+      <DiffPanel state={changeDiff} path={selected.path} lead={null} facts={facts} layout={diffLayout} onLayout={setDiffLayout} onRetry={explorer.refreshTree} />
     </div>
   ) : (
     <div className={styles.detail}>
-      <EmptyState title={explorer.changedCount > 0 ? "No file open" : CHANGES_STATUS_LABEL[changesStatus(explorer.git, explorer.gitSettled)]} />
+      {explorer.changedCount === 0 && changesStatus(explorer.git, explorer.gitSettled) === "unreadable" ? (
+        <LoadFailed title={CHANGES_STATUS_LABEL.unreadable} onRetry={explorer.refreshTree} />
+      ) : (
+        <EmptyState title={explorer.changedCount > 0 ? "No file open" : CHANGES_STATUS_LABEL[changesStatus(explorer.git, explorer.gitSettled)]} />
+      )}
     </div>
   );
 

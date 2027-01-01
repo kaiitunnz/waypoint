@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 
 import { gateView, isGateAnswered, type BoardGate } from "@waypoint/web-core/board";
 import { useInboxItem } from "@waypoint/web-core/hooks/useInboxItem";
@@ -9,6 +9,7 @@ import { formatInboxTime, requiredAnswersLeft } from "@waypoint/web-core/inbox";
 import { inboxPictures } from "@waypoint/web-core/pictures";
 import type { InboxAttachmentBlock, InboxBlock, InboxItem } from "@waypoint/web-core/types";
 
+import { LoadFailed } from "@/components/ui/LoadFailed";
 import { useShownPictures } from "@/components/session/cards/Pictures";
 import { SessionContextProvider } from "@/components/session/SessionContext";
 import { SourceLine } from "@/components/sessions/SourceLine";
@@ -20,7 +21,6 @@ import { cx } from "@/lib/cx";
 import { handleAuthFailure } from "@/lib/auth";
 import { usePointerUI } from "@/lib/layout";
 import { useShellData } from "@/lib/shell-data";
-import { useFailureToast } from "@/lib/useFailureToast";
 
 import { DetailFrame, DetailState } from "./DetailFrame";
 import { GateLinks } from "./GateLinks";
@@ -96,14 +96,11 @@ export function InboxDetail({ id }: { id: string }) {
   const { leave } = useNeedsYou();
   const pointer = usePointerUI();
   const now = useServerNow(30_000);
-  const toastFailure = useFailureToast();
-  const onRemoveError = useCallback((reason: unknown) => toastFailure(reason, "Could not delete"), [toastFailure]);
-  const { item, gone, error, socketOpens, remove } = useInboxItem({
+  const { item, gone, error, retry, socketOpens, remove } = useInboxItem({
     host,
     token,
     itemId: id,
     onAuthFailure: handleAuthFailure,
-    onRemoveError,
   });
   const [confirming, setConfirming] = useState(false);
   const gate = gates?.find((entry) => entry.item?.id === id);
@@ -113,7 +110,13 @@ export function InboxDetail({ id }: { id: string }) {
   const context = useMemo(() => ({ ...detail, socketOpens }), [detail, socketOpens]);
 
   if (gone) return <DetailState title="This item was deleted." />;
-  if (error) return <DetailState title={error} />;
+  if (error) {
+    return (
+      <DetailFrame>
+        <LoadFailed title="Couldn't load the item" error={error} onRetry={retry} />
+      </DetailFrame>
+    );
+  }
   if (!item) return <DetailState title="Loading…" />;
 
   const left = requiredAnswersLeft(item);
@@ -150,7 +153,7 @@ export function InboxDetail({ id }: { id: string }) {
         confirmLabel="Delete"
         onClose={() => setConfirming(false)}
         onConfirm={async () => {
-          if (await remove()) leave();
+          if (await remove({ throws: true })) leave();
         }}
       />
     </DetailFrame>

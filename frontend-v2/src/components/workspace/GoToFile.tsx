@@ -8,6 +8,7 @@ import { revealRegionProps } from "@waypoint/web-core/revealField";
 import { ignoredNote, subsequencePositions, type IgnoredGroup } from "@waypoint/web-core/workspace/find";
 import { gitBadge, splitDir } from "@waypoint/web-core/workspace/gitChanges";
 
+import { LoadFailed } from "@/components/ui/LoadFailed";
 import { PathLabel } from "@/components/session/cards/PathLabel";
 import { FileName } from "@/components/ui/FileName";
 import { Icon } from "@/components/ui/Icon";
@@ -51,7 +52,7 @@ export function FindResults() {
   const { find } = explorer;
   const query = explorer.filterQuery.trim();
   const list = useScrollToMoved<HTMLDivElement>(find.moveSeq);
-  if (find.status === "error") return <p className={cx(styles.note, styles.error)}>{find.error}</p>;
+  if (find.status === "error") return <LoadFailed title="Couldn't search the files" error={find.error} onRetry={explorer.refreshTree} />;
   if (find.status === "searching") return <p className={styles.note}>Searching…</p>;
   const { matches, ignored } = find;
   return (

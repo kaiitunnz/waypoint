@@ -2,6 +2,7 @@
 
 import { useId, useState, type ReactNode } from "react";
 
+import { errorSentence } from "@waypoint/web-core/errors";
 import { useRecurrencePreview } from "@waypoint/web-core/hooks/useRecurrencePreview";
 import {
   CADENCE_LABELS,
@@ -138,7 +139,7 @@ export function RecurrenceFields({
           <div className={styles.preview} aria-live="polite">
             <span className={styles.previewLabel}>Next runs</span>
             {error ? (
-              <p className={styles.error}>{error}</p>
+              <p className={styles.error}>{errorSentence(error, "Couldn't check the schedule")}</p>
             ) : occurrences.length > 0 ? (
               <ul className={styles.runs}>
                 {occurrences.map((iso) => {

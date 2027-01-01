@@ -73,10 +73,10 @@ export function DetailFrame({ source, sessionId, terminal, onDelete, children }:
   );
 }
 
-export function DetailState({ title, sessionId, action }: { title: string; sessionId?: string; action?: ReactNode }) {
+export function DetailState({ title, sessionId }: { title: string; sessionId?: string }) {
   return (
     <DetailFrame sessionId={sessionId}>
-      <EmptyState title={title} action={action} />
+      <EmptyState title={title} />
     </DetailFrame>
   );
 }

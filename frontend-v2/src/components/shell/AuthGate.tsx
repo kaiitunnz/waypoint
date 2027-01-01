@@ -2,6 +2,7 @@
 
 import type { ReactNode } from "react";
 
+import { ErrorDialogsProvider } from "@/components/errors/ErrorDialogs";
 import { LoginScreen } from "@/components/login/LoginScreen";
 import { SwitcherProvider } from "@/components/sessions/SwitcherProvider";
 import { useAuth } from "@/lib/auth";
@@ -22,9 +23,11 @@ export function AuthGate({ children }: { children: ReactNode }) {
   }
   return (
     <ShellDataProvider host={auth.host} token={auth.token}>
-      <SwitcherProvider>
-        <AppShell>{children}</AppShell>
-      </SwitcherProvider>
+      <ErrorDialogsProvider>
+        <SwitcherProvider>
+          <AppShell>{children}</AppShell>
+        </SwitcherProvider>
+      </ErrorDialogsProvider>
     </ShellDataProvider>
   );
 }

@@ -59,7 +59,7 @@
 
 .error {
   margin: 0;
-  color: var(--error);
+  color: var(--muted);
 }
 
 .note {
@@ -67,10 +67,6 @@
   padding: 8px 16px;
   font-size: var(--f-meta);
   color: var(--faint);
-}
-
-div.failed {
-  padding: 8px 16px;
 }
 
 @media (hover: hover) and (pointer: fine) {

@@ -24,3 +24,8 @@
 .preview strong {
   color: var(--text-strong);
 }
+
+.error {
+  font-size: var(--f-meta);
+  color: var(--error);
+}

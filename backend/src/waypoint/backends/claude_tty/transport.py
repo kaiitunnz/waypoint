@@ -29,7 +29,7 @@ from contextlib import AbstractContextManager, nullcontext, suppress
 from enum import Enum, auto
 from typing import TYPE_CHECKING
 
-from fastapi import HTTPException, status
+from fastapi import status
 
 from waypoint.attachments import ResolvedAttachment
 from waypoint.backends.approvals import is_approve_decision
@@ -43,6 +43,7 @@ from waypoint.backends.claude_tty.pane_polls import DEEP_CAPTURE_LINE
 from waypoint.backends.events import mark_important
 from waypoint.backends.tmux.adapter import TmuxError
 from waypoint.backends.tmux.transport import TmuxTransport
+from waypoint.refusals import RefusalCode, RefusalError
 from waypoint.schemas import (
     BETWEEN_TURNS,
     EventRecord,
@@ -105,9 +106,11 @@ _CLEAR_UNFOLLOWED_NOTE = (
 _TURN_IN_FLIGHT = frozenset({SessionStatus.RUNNING, SessionStatus.WAITING_INPUT})
 
 
-def _refused_reply(detail: str) -> HTTPException:
+def _refused_reply(detail: str, code: RefusalCode, session_id: str) -> RefusalError:
     """A reply to a safeguard dialog that cannot be sent as the pane stands."""
-    return HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=detail)
+    return RefusalError(
+        status.HTTP_400_BAD_REQUEST, detail, code, session_id=session_id
+    )
 
 
 class _Clearing(Enum):
@@ -411,11 +414,17 @@ class ClaudeTtyTransport(TmuxTransport):
                     card,
                 )
             if models is None or dialog is None:
-                raise _refused_reply("the terminal no longer shows this question")
+                raise _refused_reply(
+                    "the terminal no longer shows this question",
+                    "request-closed",
+                    session.id,
+                )
             if number is not None and dialog.on_text_row:
                 raise _refused_reply(
                     'the terminal is on "Type something else"; '
-                    "choose another row there, or cancel the question"
+                    "choose another row there, or cancel the question",
+                    "request-in-terminal",
+                    session.id,
                 )
             models.mark_replied(card)
             if number is None:

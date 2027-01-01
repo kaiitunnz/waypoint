@@ -7,7 +7,6 @@ import {
   fetchLaunchSettings,
   fetchSession,
   fetchUsageProviderOptions,
-  requestErrorMessage,
   setSessionEffort,
   setSessionModel,
   setSessionPermissionMode,
@@ -16,6 +15,7 @@ import {
   updateLaunchSettings,
 } from "../api";
 import type { BackendCatalog } from "../backends";
+import { ConnectCancelled, type Connected, errorSentence } from "../errors";
 import {
   confirmAsItStands,
   modelFallback,
@@ -119,6 +119,8 @@ export interface UseSessionSettingsParams {
   open: boolean;
   session: SessionRecord | null;
   catalog?: BackendCatalog;
+  // Where given, applying asks for the host's password when it needs one.
+  connected?: Connected;
   onApplied?: (session: SessionRecord) => void;
   onAuthFailure?: () => void;
   // Present only for the Personal Assistant; enables the replacement path.
@@ -203,13 +205,15 @@ export interface SessionSettingsController {
 
   reload: () => void;
   // With `reload`, the session's values are read again before the apply settles, so `applying` covers the reload.
-  apply: (options?: { reload?: boolean }) => Promise<boolean>;
+  // `onFailure` takes a failed apply in place of `applyFailure`; `partial` where an earlier step went
+  // through. With none through, the staged changes stay.
+  apply: (options?: { reload?: boolean; onFailure?: (error: unknown, partial: boolean) => void }) => Promise<boolean>;
 }
 
 // A TypeError reads as a lost connection, so one raised by this code would hide behind it.
 function failureMessage(error: unknown, fallback: string): string {
   if (error instanceof TypeError) console.error(error);
-  return requestErrorMessage(error, fallback);
+  return errorSentence(error, fallback);
 }
 
 function argsToText(args: string[]): string {
@@ -233,6 +237,7 @@ export function useSessionSettings(
     session: candidate,
     catalog,
     onApplied,
+    connected = (run) => run(),
     onAuthFailure,
     isAssistant,
     assistantControls,
@@ -712,7 +717,7 @@ export function useSessionSettings(
   const applyFailure = shownApplyError(applyError, loadError, partialSuccess);
 
   // ── apply ─────────────────────────────────────────────────────────────────
-  const apply = useCallback(async (options?: { reload?: boolean }): Promise<boolean> => {
+  const apply = useCallback(async (options?: { reload?: boolean; onFailure?: (error: unknown, partial: boolean) => void }): Promise<boolean> => {
     if (!session || !sessionId) return false;
     setApplying(true);
     setApplyError(null);
@@ -746,7 +751,7 @@ export function useSessionSettings(
         if (!assistantControls) {
           throw new Error("assistant controls unavailable");
         }
-        await sendReplacement(assistantControls, replacement, usage.carried);
+        await connected(() => sendReplacement(assistantControls, replacement, usage.carried));
         return true;
       }
 
@@ -762,11 +767,8 @@ export function useSessionSettings(
           update.env_set = envPatch.envSet;
         }
         if (envPatch.envUnset.length > 0) update.env_unset = envPatch.envUnset;
-        const updated = await updateLaunchSettings(
-          host,
-          token,
-          sessionId,
-          update,
+        const updated = await connected(() =>
+          updateLaunchSettings(host, token, sessionId, update),
         );
         anySucceeded = true;
         setSession(updated);
@@ -827,8 +829,10 @@ export function useSessionSettings(
       if (options?.reload) await load({ quiet: true });
       return true;
     } catch (error) {
+      // Backed out of connecting: what was staged stays, with nothing said.
+      if (error instanceof ConnectCancelled) return false;
       const message = failureMessage(error, "failed to apply settings");
-      setApplyError(message);
+      if (!options?.onFailure) setApplyError(message);
       // A later independent op failed after an earlier one succeeded: surface a
       // truthful partial-success state and refresh, never roll back. The refresh
       // must keep the error banner (load() otherwise clears it synchronously).
@@ -836,7 +840,8 @@ export function useSessionSettings(
       if (error instanceof Error && error.message.toLowerCase().includes("auth")) {
         onAuthFailure?.();
       }
-      if (applyToken === loadToken.current) void load({ keepMessages: true });
+      if (applyToken === loadToken.current && (anySucceeded || !options?.onFailure)) void load({ keepMessages: true });
+      options?.onFailure?.(error, anySucceeded);
       return false;
     } finally {
       setApplying(false);
@@ -878,6 +883,7 @@ export function useSessionSettings(
     onApplied,
     onAuthFailure,
     load,
+    connected,
   ]);
 
   return {

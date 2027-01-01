@@ -30,15 +30,14 @@ export function useWatchControls(
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
 
-  async function run(call: (id: string) => Promise<void>, fallback: string) {
+  async function run(call: (id: string) => Promise<void>) {
     if (busy || !session) return;
     setBusy(true);
     try {
       await call(session.id);
     } catch (error) {
-      reportFailure(error, fallback);
       setBusy(false);
-      return;
+      throw error;
     }
     try {
       onSession(await fetchSession(host, token, session.id));
@@ -49,13 +48,16 @@ export function useWatchControls(
     }
   }
 
+  const chip = (call: (id: string) => Promise<void>, fallback: string) => run(call).catch((error) => reportFailure(error, fallback));
+
   return {
     busy,
-    hold: () => run((id) => setContextWatchPhase(host, token, id, "user-held"), "failed to hold the context watch"),
-    release: () => run((id) => setContextWatchPhase(host, token, id, "normal"), "failed to release the context watch"),
+    hold: () => chip((id) => setContextWatchPhase(host, token, id, "user-held"), "failed to hold the context watch"),
+    release: () => chip((id) => setContextWatchPhase(host, token, id, "normal"), "failed to release the context watch"),
     confirming,
     askStop: () => setConfirming(true),
     cancelStop: () => setConfirming(false),
-    stop: () => run((id) => stopContextWatch(host, token, id), "failed to stop the context watch"),
+    // Rejects with the failure, which the confirmation says itself.
+    stop: () => run((id) => stopContextWatch(host, token, id)),
   };
 }

@@ -2,6 +2,7 @@
 // page says of itself.
 import type { EventRecord, ForkEnd, ForkOptions, ForkPoints, SessionStatus } from "../types";
 import { cardKindOf } from "./cardKind";
+import { refusedMessage } from "./refusedMessage";
 
 const ORIGIN_METHOD = "waypoint.fork_origin";
 const SUMMARY_METHOD = "waypoint.fork_summary";
@@ -33,8 +34,8 @@ function neverTaken(events: EventRecord[]): Set<number> {
   for (const event of events) {
     if (event.kind === "user_input") message = event.sequence;
     if (event.kind !== "system_note") continue;
-    const named = event.metadata?.not_delivered ?? event.metadata?.user_shell_refused;
-    if (typeof named === "number") found.add(named);
+    const named = refusedMessage(event);
+    if (named !== null) found.add(named);
     else if (message !== null && event.text.startsWith(NOT_DELIVERED_TEXT)) found.add(message);
   }
   return found;

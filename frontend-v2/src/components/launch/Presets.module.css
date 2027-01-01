@@ -288,6 +288,12 @@
   gap: 14px;
 }
 
+.fieldError {
+  margin: 0;
+  font-size: var(--f-meta);
+  color: var(--error);
+}
+
 .captures {
   display: flex;
   flex-direction: column;

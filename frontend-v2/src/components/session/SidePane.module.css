@@ -109,7 +109,8 @@
 }
 
 .kept[data-active] {
-  visibility: visible;
+  /* Not `visible`: a drawer showing a page hides what is under it. */
+  visibility: inherit;
   pointer-events: auto;
 }
 

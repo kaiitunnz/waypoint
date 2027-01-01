@@ -28,6 +28,7 @@ from waypoint.questions import (
     QuestionDecline,
     QuestionLiveness,
 )
+from waypoint.refusals import request_closed
 from waypoint.schemas import (
     EventKind,
     EventRecord,
@@ -114,18 +115,12 @@ class PendingQuestionTracker:
         events = self._runtime.storage.open_question_events(session_id)
         if tool_use_id is None:
             if not events:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="no pending question for this session",
-                )
+                raise request_closed("no pending question for this session", session_id)
             return events[-1]
         for event in events:
             if event.metadata.get("tool_use_id") == tool_use_id:
                 return event
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="question is no longer open",
-        )
+        raise request_closed("question is no longer open", session_id)
 
     def settle_idle(
         self, session_id: str, status: SessionStatus | None, resolving_id: Any
@@ -236,10 +231,7 @@ class PendingQuestionTracker:
                     QuestionCloseReason.PROVIDER_CLOSED,
                     "Question closed: the agent no longer has this request",
                 )
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="question is no longer open",
-                )
+                raise request_closed("question is no longer open", session.id)
             if outcome is QuestionDecline.FAILED:
                 raise HTTPException(
                     status_code=status.HTTP_502_BAD_GATEWAY,
@@ -370,10 +362,7 @@ class PendingQuestionTracker:
                 detail="the agent is not ready for a reply to this question yet",
             )
         if state is QuestionLiveness.CLOSED:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="question is no longer open",
-            )
+            raise request_closed("question is no longer open", session.id)
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="session is not running; resume it to act on this question",

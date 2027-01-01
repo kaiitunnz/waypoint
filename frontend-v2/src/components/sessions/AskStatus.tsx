@@ -1,7 +1,5 @@
 import type { PendingAsk } from "@waypoint/web-core/types";
 
-import { ActionChip } from "@/components/ui/ActionChip";
-
 import type { AskPhase } from "./useAskResponder";
 import styles from "./AskStatus.module.css";
 
@@ -11,18 +9,6 @@ interface AskStatusProps {
 }
 
 export function AskStatus({ availability, phase }: AskStatusProps) {
-  if (phase.state === "error") {
-    return (
-      <div className={styles.error} role="alert">
-        <p>{phase.message}</p>
-        {phase.retry ? (
-          <ActionChip icon="refresh" onClick={phase.retry}>
-            Retry
-          </ActionChip>
-        ) : null}
-      </div>
-    );
-  }
   if (phase.state === "sending") {
     return <p className={styles.note}>{phase.retrying ? "Waiting for the agent…" : "Sending…"}</p>;
   }

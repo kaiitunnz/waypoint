@@ -2,11 +2,12 @@
 
 import { useCallback, useId } from "react";
 
-import { isAuthError } from "@waypoint/web-core/api";
-import { isAgentNotReady, NOT_READY_MESSAGE, type RetryOptions } from "@waypoint/web-core/pendingAskActions";
+import type { RetryOptions } from "@waypoint/web-core/pendingAskActions";
 
-import { handleAuthFailure } from "@/lib/auth";
+import { useErrorDialogs } from "@/components/errors/ErrorDialogs";
+import { useReplyFailure } from "@/components/errors/useReplyFailure";
 import { useShellData } from "@/lib/shell-data";
+import { useLatestCallback } from "@/lib/useLatestCallback";
 
 import { useAskLocks, useAskPhases } from "./AskLocks";
 
@@ -15,66 +16,50 @@ export type AskPhase =
   | { state: "idle" }
   // `retrying`: the agent is not ready yet and the reply is being retried.
   | { state: "sending"; retrying: boolean; action?: string }
-  | { state: "sent"; action?: string }
-  | {
-      state: "error";
-      message: string;
-      // The surface that sent the reply, the only one to offer its retry.
-      owner?: string;
-      // Sends the failed reply again.
-      retry?: () => void;
-    };
+  | { state: "sent"; action?: string };
 
-// Runs one response to an ask. A failure keeps the card as it was, with the reason.
+type Reply = (host: string, token: string, retry: RetryOptions) => Promise<void>;
+
+// Runs one response to an ask. A failure leaves the card as it was, under a notice or a dialog.
 // With a `lockId` under an AskLocksProvider, every surface of the ask shares the phase.
-export function useAskResponder(lockId?: string) {
+export function useAskResponder(lockId: string | undefined, sessionId: string, openTerminal?: (() => void) | null) {
   const { host, token } = useShellData();
-  const owner = useId();
+  const own = useId();
   const shared = useAskLocks();
-  const own = useAskPhases();
-  const [locks, id] = shared && lockId !== undefined ? [shared, lockId] : [own, owner];
+  const phases = useAskPhases();
+  const [locks, id] = shared && lockId !== undefined ? [shared, lockId] : [phases, own];
   const { setPhase: setById } = locks;
   const setPhase = useCallback((next: AskPhase) => setById(id, next), [setById, id]);
   const phase = locks.phase(id);
+  const { connected } = useErrorDialogs();
+  const { report, dismiss: dismissNotice } = useReplyFailure();
+  const key = lockId ?? own;
+  // A notice's Retry may be used long after, so it reads the phase as it is then.
+  const phaseNow = useLatestCallback(() => phase);
 
   const send = useCallback(
-    async function attempt(
-      run: (host: string, token: string, retry: RetryOptions) => Promise<void>,
-      action?: string,
-    ): Promise<boolean> {
+    async function attempt(run: Reply, action?: string, again = false): Promise<boolean> {
+      dismissNotice(key);
       setPhase({ state: "sending", retrying: false, action });
       try {
-        await run(host, token, { onRetry: () => setPhase({ state: "sending", retrying: true, action }) });
+        await connected(() => run(host, token, { onRetry: () => setPhase({ state: "sending", retrying: true, action }) }), { verb: "reply" });
         setPhase({ state: "sent", action });
         return true;
       } catch (error) {
-        if (isAuthError(error)) {
-          handleAuthFailure();
-        } else {
-          setPhase({
-            state: "error",
-            owner,
-            message: isAgentNotReady(error)
-              ? NOT_READY_MESSAGE
-              : error instanceof Error
-                ? error.message
-                : "Could not send",
-            retry: () => void attempt(run, action),
-          });
-        }
+        setPhase({ state: "idle" });
+        const retry = () => {
+          if (phaseNow().state === "idle") void attempt(run, action, true);
+        };
+        report(error, key, { sessionId, retry, openTerminal, again });
         return false;
       }
     },
-    [host, token, owner, setPhase],
+    [host, token, key, sessionId, openTerminal, setPhase, connected, report, dismissNotice, phaseNow],
   );
 
   // A reply that has been edited since makes the failed one stale.
-  const dismiss = useCallback(() => {
-    if (phase.state === "error") setPhase({ state: "idle" });
-  }, [phase.state, setPhase]);
+  const dismiss = useCallback(() => dismissNotice(key), [dismissNotice, key]);
 
   const busy = phase.state === "sending" || phase.state === "sent";
-  const offered: AskPhase =
-    phase.state === "error" && phase.owner !== owner ? { state: "error", message: phase.message } : phase;
-  return { phase: offered, send, busy, dismiss };
+  return { phase, send, busy, dismiss };
 }

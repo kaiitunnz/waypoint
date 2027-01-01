@@ -45,9 +45,11 @@ interface ScheduleWhenProps {
   value: ScheduleState;
   // Must be stable: the recurrence preview reports validity from an effect.
   onChange: (patch: Partial<ScheduleState>) => void;
+  // Why the timing as typed cannot be sent.
+  error?: string | null;
 }
 
-export function ScheduleWhen({ host, token, value, onChange }: ScheduleWhenProps) {
+export function ScheduleWhen({ host, token, value, onChange, error }: ScheduleWhenProps) {
   const id = useId();
   const preview = schedulePreview(value.timing, value.delay, value.at);
   const onValidChange = useCallback((recurrenceValid: boolean) => onChange({ recurrenceValid }), [onChange]);
@@ -99,7 +101,11 @@ export function ScheduleWhen({ host, token, value, onChange }: ScheduleWhenProps
               <TextInput id={`${id}-at`} type="datetime-local" value={value.at} onChange={(event) => onChange({ at: event.target.value })} />
             </Field>
           )}
-          {preview ? (
+          {error ? (
+            <p className={styles.error} role="alert">
+              {error}
+            </p>
+          ) : preview ? (
             <p className={styles.preview}>
               Launches <strong>{preview.absolute}</strong> {preview.relative}
             </p>

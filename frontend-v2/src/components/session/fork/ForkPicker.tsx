@@ -5,6 +5,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent, type RefObject 
 import { ActionChip } from "@/components/ui/ActionChip";
 import { Flyout } from "@/components/ui/Flyout";
 import { Icon } from "@/components/ui/Icon";
+import { LoadFailed } from "@/components/ui/LoadFailed";
 import { cx } from "@/lib/cx";
 
 import { EventTime } from "../cards/EventTime";
@@ -34,6 +35,7 @@ interface ForkPickerProps<T> {
   onOlder: (() => void) | null;
   loadingOlder: boolean;
   error: string | null;
+  onRetry: () => void;
 }
 
 // One end of a fork: a popover on a pointer client, a sheet on touch.
@@ -46,7 +48,7 @@ export function ForkPicker<T>(props: ForkPickerProps<T> & { open: boolean }) {
   );
 }
 
-function Choices<T>({ title, rows, group, selected, isSame, onPick, onOlder, loadingOlder, error }: ForkPickerProps<T>) {
+function Choices<T>({ title, rows, group, selected, isSame, onPick, onOlder, loadingOlder, error, onRetry }: ForkPickerProps<T>) {
   const list = useRef<HTMLUListElement>(null);
   const options = () => Array.from(list.current?.querySelectorAll<HTMLElement>('[role="option"]') ?? []);
   // The number of rows there were when older ones were asked for.
@@ -134,7 +136,7 @@ function Choices<T>({ title, rows, group, selected, isSame, onPick, onOlder, loa
           </ActionChip>
         </div>
       ) : null}
-      {error ? <p className={styles.error}>{error}</p> : null}
+      {error ? <LoadFailed line title="Couldn't load the messages" error={error} onRetry={onRetry} /> : null}
     </>
   );
 }

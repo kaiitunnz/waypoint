@@ -14,6 +14,10 @@
   padding-top: 8px;
 }
 
+.failed {
+  padding: 0 16px 8px;
+}
+
 .tiles {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

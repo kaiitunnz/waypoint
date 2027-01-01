@@ -12,6 +12,7 @@ import type { SessionPresetSummary, SessionPresetWriteRequest } from "@waypoint/
 
 import { useToast } from "@/components/ui/Toast";
 import { handleAuthFailure } from "@/lib/auth";
+import { useFormFailure } from "@/components/errors/useFormFailure";
 
 import type { SessionSourceInput } from "./useLaunchOver";
 
@@ -139,16 +140,18 @@ export function usePresetControls(
     applyInitial();
   }, []);
 
-  async function run(action: () => Promise<void>, fallback: string) {
+  // Rejects with the failure, for a dialog that says it itself.
+  async function busyWhile(action: () => Promise<void>) {
     setBusy(true);
     try {
       await action();
-    } catch (error) {
-      fail(error, fallback);
     } finally {
       setBusy(false);
     }
   }
+
+  const run = (action: () => Promise<void>, fallback: string) => busyWhile(action).catch((error) => fail(error, fallback));
+  const saveFailure = useFormFailure("preset-update");
 
   const source: SourceControl | null = sourceInput
     ? {
@@ -194,11 +197,13 @@ export function usePresetControls(
       setSelection({ kind: "preset", id });
       if (id) void apply(id, request, launchTargetId);
     },
-    update: (preset) =>
-      void run(async () => {
+    update: (preset) => {
+      saveFailure.clear();
+      void busyWhile(async () => {
         await launch.savePreset({ spec: form.presetSpec() }, preset.id);
         toast({ message: `Updated ${preset.name}${inheritNote ? `. ${inheritNote}` : ""}` });
-      }, "failed to update preset"),
+      }).catch((error) => saveFailure.say(error, { title: "Preset not updated" }));
+    },
     setDefault: (preset) =>
       void run(async () => {
         await launch.setDefaultPreset(preset.id);
@@ -209,24 +214,24 @@ export function usePresetControls(
     confirmDelete: async () => {
       const preset = pendingDelete;
       if (!preset) return;
-      await run(async () => {
+      await busyWhile(async () => {
         await launch.deletePreset(preset.id);
         setSelection((current) => (current.kind === "preset" && current.id === preset.id ? NO_PRESET : current));
         toast({ message: `Deleted ${preset.name}` });
-      }, "failed to delete preset");
+      });
     },
     cancelDelete: () => setPendingDelete(null),
     saving,
     openSave: () => setSaving(true),
     closeSave: () => setSaving(false),
     save: (payload) =>
-      run(async () => {
+      busyWhile(async () => {
         const created = await launch.savePreset(payload, null);
         // The form already holds the new preset's settings, so it is selected as is, unless it starts
         // from a session: its inherited variables are not the preset's.
         if (created) setSelection((current) => (current.kind === "source" ? current : { kind: "preset", id: created }));
         setSaving(false);
         toast({ message: `Saved ${payload.name ?? "preset"}` });
-      }, "failed to save preset"),
+      }),
   };
 }

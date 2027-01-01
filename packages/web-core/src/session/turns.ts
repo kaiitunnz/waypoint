@@ -1,4 +1,4 @@
-import { itemKey, type LeafItem, type TranscriptItem } from "./transcript";
+import { firstSequence, itemKey, primaryEvent, type LeafItem, type TranscriptItem } from "./transcript";
 import { cardKindOf, pairCardKindOf, type CardKind } from "./cardKind";
 
 // A turn is what the compact transcript spaces and routes together: the human's
@@ -66,6 +66,13 @@ export function groupTurns(items: readonly TranscriptItem[]): TranscriptTurn[] {
     );
   }
   return turns;
+}
+
+// The sequence of the event a turn begins with.
+export function turnStartSequence(turn: TranscriptTurn): number {
+  const item = turn.kind === "rule" ? turn.item : turn.items[0];
+  const leaf = "items" in item ? item.items[0] : item;
+  return firstSequence(primaryEvent(leaf));
 }
 
 // The key each item was drawn under: by turn, and by run for the calls of one.

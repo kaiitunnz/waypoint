@@ -1804,6 +1804,8 @@ export async function sendInput(
   text: string,
   command?: SessionCommandInvocation,
   attachments?: string[],
+  // Recorded on the message's event, and a repeat of it is not sent again.
+  clientId?: string,
 ): Promise<void> {
   const response = await fetch(`${host}/api/sessions/${sessionId}/input`, {
     method: "POST",
@@ -1816,6 +1818,7 @@ export async function sendInput(
       submit: true,
       command,
       attachments: attachments?.length ? attachments : undefined,
+      client_id: clientId,
     }),
   });
   await ensureOk(response, "failed to send input");
@@ -1828,6 +1831,7 @@ export async function runShell(
   token: string,
   sessionId: string,
   command: string,
+  clientId?: string,
 ): Promise<void> {
   const response = await fetch(`${host}/api/sessions/${sessionId}/shell`, {
     method: "POST",
@@ -1835,7 +1839,7 @@ export async function runShell(
       Authorization: `Bearer ${token}`,
       "Content-Type": "application/json",
     },
-    body: JSON.stringify({ command }),
+    body: JSON.stringify({ command, client_id: clientId }),
   });
   await ensureOk(response, "failed to run the command");
 }

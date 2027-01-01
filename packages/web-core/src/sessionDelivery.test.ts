@@ -41,8 +41,13 @@ beforeEach(() => vi.clearAllMocks());
 describe("deliverInput", () => {
   it("sends ordinary text with its command and attachments", async () => {
     await expect(deliver("hi", { attachments: ["a"] })).resolves.toEqual({ openSessionId: null });
-    expect(sendInput).toHaveBeenCalledWith("h", "t", "s1", "hi", undefined, ["a"]);
+    expect(sendInput).toHaveBeenCalledWith("h", "t", "s1", "hi", undefined, ["a"], undefined);
     expect(postAction).not.toHaveBeenCalled();
+  });
+
+  it("names the message it sends", async () => {
+    await deliver("hi", { clientId: "c1" });
+    expect(sendInput).toHaveBeenCalledWith("h", "t", "s1", "hi", undefined, undefined, "c1");
   });
 
   it("clones for /new and sends the rest there", async () => {
@@ -56,7 +61,7 @@ describe("deliverInput", () => {
     expect(sendInput).not.toHaveBeenCalled();
     const terminal = session({ transport: "tmux" });
     await expect(deliver("/fork", { session: terminal })).resolves.toEqual({ openSessionId: null });
-    expect(sendInput).toHaveBeenCalledWith("h", "t", "s1", "/fork", undefined, undefined);
+    expect(sendInput).toHaveBeenCalledWith("h", "t", "s1", "/fork", undefined, undefined, undefined);
   });
 
   it("treats /news and attachment turns as text", async () => {
@@ -85,8 +90,8 @@ describe("deliverInput", () => {
     await deliver("/fork x", { controlCommands: false });
     expect(cloneSession).not.toHaveBeenCalled();
     expect(forkSession).not.toHaveBeenCalled();
-    expect(sendInput).toHaveBeenCalledWith("h", "t", "s1", "/new x", undefined, undefined);
-    expect(sendInput).toHaveBeenCalledWith("h", "t", "s1", "/fork x", undefined, undefined);
+    expect(sendInput).toHaveBeenCalledWith("h", "t", "s1", "/new x", undefined, undefined, undefined);
+    expect(sendInput).toHaveBeenCalledWith("h", "t", "s1", "/fork x", undefined, undefined, undefined);
   });
 
   it("names the created session when the follow-up send fails", async () => {

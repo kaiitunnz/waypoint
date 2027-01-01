@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { MemoryStorage } from "../test-helpers";
-import { createUnsentStore, placeUnsent, unsentKey, type UnsentMessage } from "./unsentStore";
+import { arrivedIds, createUnsentStore, lastEventId, newMessageId, placeUnsent, unsentKey, type UnsentMessage } from "./unsentStore";
 
 const HOST = "http://127.0.0.1:8797";
 
@@ -80,5 +80,29 @@ describe("placeUnsent", () => {
     const places = placeUnsent([2, null, 9], [message("a", "x", 5), message("b", "y", 12), message("c", "z", null)]);
     expect(places.get(2)?.map((entry) => entry.id)).toEqual(["a"]);
     expect(places.get(3)?.map((entry) => entry.id)).toEqual(["b", "c"]);
+  });
+});
+
+describe("what the events say", () => {
+  const event = (id: number | undefined, kind: "user_input" | "system_note", client_id?: unknown) => ({
+    id,
+    kind,
+    metadata: client_id === undefined ? {} : { client_id },
+  });
+
+  it("takes the ids of the human's messages only", () => {
+    const events = [event(1, "user_input", "a"), event(2, "system_note", "b"), event(3, "user_input"), event(4, "user_input", 7)];
+    expect(arrivedIds(events)).toEqual(["a"]);
+  });
+
+  it("names the newest event by id, whatever its place", () => {
+    expect(lastEventId([event(4, "user_input"), event(2, "user_input"), event(undefined, "user_input")])).toBe(4);
+    expect(lastEventId([])).toBeNull();
+  });
+
+  it("gives every message its own id, short enough for the server", () => {
+    const ids = new Set(Array.from({ length: 50 }, newMessageId));
+    expect(ids.size).toBe(50);
+    for (const id of ids) expect(id.length).toBeLessThanOrEqual(64);
   });
 });

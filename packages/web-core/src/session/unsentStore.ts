@@ -7,7 +7,7 @@
 
 import { serverNow } from "../serverClock";
 import { browserStorage } from "../storedFlag";
-import type { AttachmentSpec } from "../types";
+import type { AttachmentSpec, EventRecord } from "../types";
 import { DRAFT_MAX_AGE_MS, DRAFT_MAX_TEXT, pruneStored, whenIdle, type StorageLike } from "./draftStore";
 
 const PREFIX = "waypoint.unsent/";
@@ -50,6 +50,24 @@ function parse(raw: string | null): { t: number; v: UnsentMessage[] } | null {
   } catch {
     return null;
   }
+}
+
+// Not `crypto.randomUUID`, which needs a secure origin, and the app is served over plain HTTP too.
+export function newMessageId(): string {
+  return `m-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+// The messages the events carry: those that reached the server.
+export function arrivedIds(events: readonly Pick<EventRecord, "kind" | "metadata">[]): string[] {
+  return events.flatMap((event) => {
+    const id = event.kind === "user_input" ? event.metadata.client_id : undefined;
+    return typeof id === "string" ? [id] : [];
+  });
+}
+
+// The newest event on screen, which a message sent now belongs after.
+export function lastEventId(events: readonly Pick<EventRecord, "id">[]): number | null {
+  return events.reduce<number | null>((last, event) => (event.id !== undefined && (last === null || event.id > last) ? event.id : last), null);
 }
 
 export function unsentKey(host: string, sessionId: string): string {

@@ -234,7 +234,6 @@ from waypoint.usage_providers.registry import build_providers
 from waypoint.workspace_preview import read_text_prefix
 from waypoint.worktrees import (
     Worktree,
-    WorktreeClaims,
     WorktreeError,
     discard_worktree,
     make_worktree,
@@ -723,11 +722,6 @@ class SessionRuntime:
         self.managers = ManagerRegistry(storage)
         self.scheduler = Scheduler(self)
         self._sends: RequestOnce[SessionRecord] = RequestOnce()
-        # Which session owns each worktree folder, so a delete whose record
-        # predates a launch at the same folder leaves the newer worktree alone.
-        self._worktree_claims = WorktreeClaims()
-        for owner_id, worktree_path in storage.sessions_with_worktree():
-            self._worktree_claims.claim(worktree_path, owner_id)
         self.held = HeldQueue(self)
         self.fork_summaries = ForkSummaries(self)
         # Forks being made, which outlive the requests for them.
@@ -1862,21 +1856,11 @@ class SessionRuntime:
             ) from exc
 
     async def _make_worktree(
-        self,
-        spec: WorktreeSpec,
-        launch_target: SshLaunchTargetConfig | None,
-        owner: str,
+        self, spec: WorktreeSpec, launch_target: SshLaunchTargetConfig | None
     ) -> Worktree:
-        """The worktree a launch asks for, made on this machine for the session
-        ``owner``."""
+        """The worktree a launch asks for, made on this machine."""
         try:
-            return await run_worktree(
-                make_worktree,
-                spec,
-                self.settings.worktree_dir,
-                claims=self._worktree_claims,
-                owner=owner,
-            )
+            return await run_worktree(make_worktree, spec, self.settings.worktree_dir)
         except WorktreeError as exc:
             detail = str(exc)
             if launch_target is not None and exc.about_repository:
@@ -1926,7 +1910,7 @@ class SessionRuntime:
         if (spec := request.worktree) is None:
             yield request
             return
-        worktree = await self._make_worktree(spec, launch_target, session_id)
+        worktree = await self._make_worktree(spec, launch_target)
         try:
             if launch_target is not None:
                 await self._require_target_sees(launch_target, worktree)
@@ -1934,7 +1918,6 @@ class SessionRuntime:
             # worktree earlier, and its delete must not remove this one.
             for other_id, _ in self.storage.sessions_with_worktree(worktree.path):
                 self.storage.update_session(other_id, worktree_path=None)
-                self._worktree_claims.release(worktree.path, other_id)
             placed = {"cwd": worktree.path, "worktree_path": worktree.path}
             yield request.model_copy(update={**placed, "worktree": None})
         except BaseException:
@@ -1943,12 +1926,7 @@ class SessionRuntime:
                 # Its agent started, so the worktree belongs to the session.
                 self.storage.update_session(session_id, worktree_path=worktree.path)
             else:
-                await run_worktree(
-                    discard_worktree,
-                    worktree,
-                    claims=self._worktree_claims,
-                    owner=session_id,
-                )
+                await run_worktree(discard_worktree, worktree)
             raise
 
     async def create_session(
@@ -2184,7 +2162,6 @@ class SessionRuntime:
             session = self.storage.update_session(
                 session.id, worktree_path=request.worktree_path
             )
-            self._worktree_claims.claim(request.worktree_path, session.id)
         # Stamp tags generically after the plugin builds the record, so every
         # backend picks them up without a per-plugin launch-site edit.
         if request.tags:
@@ -4967,13 +4944,15 @@ class SessionRuntime:
         if pruned:
             await self._publish_board_update(None, author_session_id=actor_session_id)
         # What can take long, off the loop and after everyone has heard.
-        if session.worktree_path is not None:
+        # Another session recording the folder took it over, so leave it alone.
+        if (
+            session.worktree_path is not None
+            and not self.storage.sessions_with_worktree(session.worktree_path)
+        ):
             await run_cleanup(
                 remove_worktree,
                 session.worktree_path,
                 prune_branches=prune_branches,
-                claims=self._worktree_claims,
-                owner=session_id,
             )
         await self.purge_deleted_session(session_id)
 

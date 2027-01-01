@@ -13,6 +13,7 @@ import httpx
 import pytest
 from fastapi import FastAPI, HTTPException
 
+from waypoint import worktrees
 from waypoint.api import create_app
 from waypoint.backends.transcript_fs_remote import RemoteTranscriptFilesystem
 from waypoint.launch_targets import SshLaunchTargetConfig
@@ -26,7 +27,6 @@ from waypoint.schemas import (
 from waypoint.settings import Settings, load_settings
 from waypoint.worktrees import (
     Worktree,
-    WorktreeClaims,
     WorktreeError,
     discard_worktree,
     make_worktree,
@@ -263,34 +263,6 @@ def test_discard_keeps_a_branch_that_holds_commits(repo: Path) -> None:
     assert _git(repo, "rev-parse", BRANCH) == tip
 
 
-def test_a_delete_leaves_a_worktree_another_launch_claimed(repo: Path) -> None:
-    claims = WorktreeClaims()
-    made = make_worktree(_spec(repo), None, claims=claims, owner="first")
-    # A second launch for the same branch is refused and leaves the claim be.
-    with pytest.raises(WorktreeError, match="already exists"):
-        make_worktree(_spec(repo), None, claims=claims, owner="second")
-    remove_worktree(made.path, prune_branches=True, claims=claims, owner="old")
-    assert Path(made.path).is_dir()
-    assert sorted(_branches(repo)) == ["feat/new", "main"]
-    remove_worktree(made.path, prune_branches=True, claims=claims, owner="first")
-    assert _untouched(repo)
-
-
-def test_a_discard_leaves_a_worktree_another_launch_claimed(repo: Path) -> None:
-    claims = WorktreeClaims()
-    first = make_worktree(_spec(repo), None, claims=claims, owner="first")
-    # The first worktree and branch went outside Waypoint, and a second launch
-    # takes the same folder and branch at the same commit.
-    _git(repo, "worktree", "remove", "--force", first.path)
-    _git(repo, "branch", "-D", BRANCH)
-    second = make_worktree(_spec(repo), None, claims=claims, owner="second")
-    discard_worktree(first, claims=claims, owner="first")
-    assert Path(second.path).is_dir()
-    assert BRANCH in _branches(repo)
-    discard_worktree(second, claims=claims, owner="second")
-    assert _untouched(repo)
-
-
 # ── launches ─────────────────────────────────────────────────────────────────
 
 
@@ -515,6 +487,86 @@ async def test_a_delete_racing_a_new_worktree_leaves_the_new_one(
     (new,) = launched
     assert Path(new["worktree_path"]).is_dir()
     assert BRANCH in _branches(repo)
+
+
+async def test_launches_racing_for_one_branch_leave_one_winner(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, repo: Path
+) -> None:
+    server = _server(monkeypatch, tmp_path)
+    real_run = worktrees._run
+    both_at_branch = threading.Barrier(2, timeout=10)
+
+    def racing(
+        cwd: str | None, *args: str, **kwargs: Any
+    ) -> subprocess.CompletedProcess[str]:
+        if args[:2] == ("branch", "--"):
+            both_at_branch.wait()
+        return real_run(cwd, *args, **kwargs)
+
+    monkeypatch.setattr("waypoint.worktrees._run", racing)
+    first, second = await asyncio.gather(
+        server.post(**_asked(repo)), server.post(**_asked(repo))
+    )
+    assert sorted([first.status_code, second.status_code]) == [200, 400]
+    winner, loser = (first, second) if first.status_code == 200 else (second, first)
+    assert "already exists" in loser.json()["detail"]
+    session = winner.json()["session"]
+    assert Path(session["worktree_path"]).is_dir()
+    assert sorted(_branches(repo)) == ["feat/new", "main"]
+    assert len(_worktrees(repo)) == 2
+    (record,) = server.storage.list_sessions()
+    assert record.id == session["id"]
+    await server.runtime.delete(session["id"], force=True)
+    assert _untouched(repo)
+
+
+async def test_launches_racing_for_one_folder_never_share_it(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    repo_a = _repo(tmp_path / "one" / "app")
+    repo_b = _repo(tmp_path / "two" / "app")
+    server = _server(monkeypatch, tmp_path, worktree_dir=tmp_path / "trees")
+    real_run = worktrees._run
+    both_at_add = threading.Barrier(2, timeout=10)
+
+    def racing(
+        cwd: str | None, *args: str, **kwargs: Any
+    ) -> subprocess.CompletedProcess[str]:
+        if args[:2] == ("worktree", "add"):
+            both_at_add.wait()
+        return real_run(cwd, *args, **kwargs)
+
+    monkeypatch.setattr("waypoint.worktrees._run", racing)
+    first, second = await asyncio.gather(
+        server.post(**_asked(repo_a)), server.post(**_asked(repo_b))
+    )
+    statuses = sorted([first.status_code, second.status_code])
+    assert statuses in ([200, 400], [400, 400]), [r.json() for r in (first, second)]
+    target = tmp_path / "trees" / "app-feat-new"
+    for response in (first, second):
+        if response.status_code == 400:
+            assert response.json()["detail"].startswith("git worktree add failed: ")
+    if 200 not in statuses:
+        # Git's own locking let neither launch through; neither repo is touched.
+        assert _untouched(repo_a)
+        assert _untouched(repo_b)
+        assert server.storage.list_sessions() == []
+        return
+    winner_index = 0 if first.status_code == 200 else 1
+    session = (first, second)[winner_index].json()["session"]
+    winner_repo, loser_repo = (repo_a, repo_b)[winner_index], (repo_a, repo_b)[
+        1 - winner_index
+    ]
+    assert session["worktree_path"] == str(target)
+    assert target.is_dir()
+    assert BRANCH in _branches(winner_repo)
+    assert str(target) in _worktrees(winner_repo)
+    assert _untouched(loser_repo)
+    (record,) = server.storage.list_sessions()
+    assert record.id == session["id"]
+    await server.runtime.delete(session["id"], force=True)
+    assert _untouched(winner_repo)
+    assert not target.exists()
 
 
 async def test_making_a_worktree_leaves_the_loop_free(

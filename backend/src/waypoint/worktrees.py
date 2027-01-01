@@ -6,9 +6,7 @@ import logging
 import os
 import subprocess
 import tempfile
-import threading
-from collections.abc import Iterator
-from contextlib import contextmanager, nullcontext, suppress
+from contextlib import suppress
 from pathlib import Path
 from typing import IO, NamedTuple
 
@@ -27,57 +25,6 @@ class WorktreeError(ValueError):
         self.about_repository = about_repository
 
 
-class WorktreeClaims:
-    """Which session owns each worktree folder, with a lock for each folder.
-
-    A launch claims its folder while it makes the worktree there, and a
-    removal runs under the folder's lock, so a delete whose record predates
-    the launch leaves the new worktree alone. Launches and delete clean-ups
-    run in worker threads."""
-
-    def __init__(self) -> None:
-        self._guard = threading.Lock()
-        self._locks: dict[str, threading.RLock] = {}
-        self._users: dict[str, int] = {}
-        self._owners: dict[str, str] = {}
-
-    def claim(self, path: str, owner: str) -> None:
-        with self._guard:
-            self._owners[os.path.realpath(path)] = owner
-
-    def release(self, path: str, owner: str) -> None:
-        """Forget ``owner``'s claim on ``path``, keeping another's."""
-        key = os.path.realpath(path)
-        with self._guard:
-            if self._owners.get(key) == owner:
-                del self._owners[key]
-
-    def held_by_other(self, path: str, owner: str) -> bool:
-        with self._guard:
-            current = self._owners.get(os.path.realpath(path))
-        return current is not None and current != owner
-
-    @contextmanager
-    def locked(self, path: str) -> Iterator[None]:
-        key = os.path.realpath(path)
-        with self._guard:
-            lock = self._locks.get(key)
-            if lock is None:
-                lock = self._locks[key] = threading.RLock()
-            self._users[key] = self._users.get(key, 0) + 1
-        try:
-            with lock:
-                yield
-        finally:
-            with self._guard:
-                users = self._users[key] - 1
-                if users:
-                    self._users[key] = users
-                else:
-                    del self._users[key]
-                    del self._locks[key]
-
-
 class Worktree(NamedTuple):
     """A worktree made for a launch."""
 
@@ -91,16 +38,9 @@ class Worktree(NamedTuple):
     commit: str
 
 
-def make_worktree(
-    spec: WorktreeSpec,
-    folder: Path | None,
-    *,
-    claims: WorktreeClaims | None = None,
-    owner: str | None = None,
-) -> Worktree:
+def make_worktree(spec: WorktreeSpec, folder: Path | None) -> Worktree:
     """Make ``spec``'s worktree on a new branch, in ``folder``, or beside the
-    repository where there is none. ``claims`` records ``owner`` as the
-    folder's before git touches it."""
+    repository where there is none."""
     repo = Path(spec.repo).expanduser()
     if not repo.is_dir():
         raise WorktreeError(
@@ -135,73 +75,40 @@ def make_worktree(
             raise WorktreeError(
                 f"cannot make the worktree folder {folder}: {exc.strerror}"
             ) from exc
-    with claims.locked(path) if claims is not None else nullcontext():
-        try:
-            return _create(root, path, branch, base, commit, claims, owner)
-        except BaseException:
-            if claims is not None and owner is not None:
-                claims.release(path, owner)
-            raise
+    return _create(root, path, branch, base, commit)
 
 
-def _create(
-    root: str,
-    path: str,
-    branch: str,
-    base: str,
-    commit: str,
-    claims: WorktreeClaims | None,
-    owner: str | None,
-) -> Worktree:
+def _create(root: str, path: str, branch: str, base: str, commit: str) -> Worktree:
     # Git creates a branch only where there is none, so from here on the branch
     # is known to be this attempt's, and safe to delete.
     created = _run(root, "branch", "--", branch, base)
     if created.returncode != 0:
         raise WorktreeError(f"git branch failed: {_reason(created)}")
-    # Taken only now the branch is this launch's, so a launch refused for an
-    # existing branch leaves the other's claim where it was.
-    if claims is not None and owner is not None:
-        claims.claim(path, owner)
     made = Worktree(path, root, branch, _branch_commit(root, branch) or commit)
     try:
         added = _add_worktree(root, path, branch)
     except OSError as exc:
-        discard_worktree(made, claims=claims, owner=owner)
+        discard_worktree(made)
         raise WorktreeError(f"git worktree add failed: {exc.strerror or exc}") from exc
     except WorktreeError:
-        discard_worktree(made, claims=claims, owner=owner)
+        discard_worktree(made)
         raise
     if added.returncode != 0:
         # A failed hook leaves the worktree too.
-        discard_worktree(made, claims=claims, owner=owner)
+        discard_worktree(made)
         raise WorktreeError(f"git worktree add failed: {_reason(added)}")
+    if not _is_ours(root, path):
+        # Another launch at the same folder took or removed it mid-checkout.
+        discard_worktree(made)
+        raise WorktreeError(
+            f"git worktree add failed: {path} was taken by another launch"
+        )
     return made
 
 
-def discard_worktree(
-    worktree: Worktree,
-    *,
-    claims: WorktreeClaims | None = None,
-    owner: str | None = None,
-) -> None:
+def discard_worktree(worktree: Worktree) -> None:
     """Undo a launch's worktree: remove it, and its branch while that is still
-    at the commit it was made at. Best effort: a failure is logged, and a folder
-    ``claims`` gives another owner is left alone."""
-    try:
-        with claims.locked(worktree.path) if claims is not None else nullcontext():
-            if (
-                claims is not None
-                and owner is not None
-                and claims.held_by_other(worktree.path, owner)
-            ):
-                return
-            _discard(worktree)
-    finally:
-        if claims is not None and owner is not None:
-            claims.release(worktree.path, owner)
-
-
-def _discard(worktree: Worktree) -> None:
+    at the commit it was made at. Best effort: a failure is logged."""
     root, branch = worktree.repo_root, worktree.branch
     try:
         registered = _registered_worktrees(root)
@@ -209,13 +116,21 @@ def _discard(worktree: Worktree) -> None:
         log.warning("could not list the worktrees of %s: %s", root, exc)
         registered = {}
     if registered.get(os.path.realpath(worktree.path)) == branch:
-        try:
-            removed = _run(root, "worktree", "remove", "--force", worktree.path)
-        except WorktreeError as exc:
-            log.warning("could not remove %s: %s", worktree.path, exc)
+        if _is_ours(root, worktree.path):
+            try:
+                removed = _run(root, "worktree", "remove", "--force", worktree.path)
+            except WorktreeError as exc:
+                log.warning("could not remove %s: %s", worktree.path, exc)
+            else:
+                if removed.returncode != 0:
+                    log.warning(
+                        "could not remove %s: %s", worktree.path, _reason(removed)
+                    )
         else:
-            if removed.returncode != 0:
-                log.warning("could not remove %s: %s", worktree.path, _reason(removed))
+            # A launch of another repository holds the folder now; drop our
+            # registration of it and leave the folder be.
+            with suppress(WorktreeError):
+                _run(root, "worktree", "prune")
     try:
         at = _branch_commit(root, branch)
     except WorktreeError as exc:
@@ -232,13 +147,7 @@ def _discard(worktree: Worktree) -> None:
             log.warning("could not delete branch %s: %s", branch, _reason(deleted))
 
 
-def remove_worktree(
-    worktree_path: str,
-    *,
-    prune_branches: bool,
-    claims: WorktreeClaims | None = None,
-    owner: str | None = None,
-) -> None:
+def remove_worktree(worktree_path: str, *, prune_branches: bool) -> None:
     """Remove a session's worktree and, where safe, its branch.
 
     The branch and the git common directory are captured from the live worktree
@@ -249,24 +158,8 @@ def remove_worktree(
     branches, protecting a worker reaped before its work merged;
     ``prune_branches`` upgrades to ``-D`` for crew teardown where the branches
     are meant to be discarded. Only the branch the worktree owned is ever
-    touched, a branch checked out elsewhere is left for git to refuse, and a
-    folder ``claims`` gives another owner is left alone.
+    touched, and a branch checked out elsewhere is left for git to refuse.
     """
-    try:
-        with claims.locked(worktree_path) if claims is not None else nullcontext():
-            if (
-                claims is not None
-                and owner is not None
-                and claims.held_by_other(worktree_path, owner)
-            ):
-                return
-            _remove(worktree_path, prune_branches=prune_branches)
-    finally:
-        if claims is not None and owner is not None:
-            claims.release(worktree_path, owner)
-
-
-def _remove(worktree_path: str, *, prune_branches: bool) -> None:
     try:
         branch = _capture(worktree_path, "rev-parse", "--abbrev-ref", "HEAD")
         common_dir = _common_dir(worktree_path)
@@ -304,6 +197,16 @@ def _registered_worktrees(repo_root: str) -> dict[str, str | None]:
 
 def _common_dir(cwd: str) -> str | None:
     return _capture(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir")
+
+
+def _is_ours(repo_root: str, worktree_path: str) -> bool:
+    """Whether the worktree at ``worktree_path`` belongs to the repository at
+    ``repo_root``, not to another repository that made a worktree there."""
+    ours = _common_dir(repo_root)
+    theirs = _common_dir(worktree_path)
+    if ours is None or theirs is None:
+        return False
+    return os.path.realpath(ours) == os.path.realpath(theirs)
 
 
 def _branch_commit(repo_root: str, branch: str) -> str | None:

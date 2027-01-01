@@ -10,6 +10,8 @@
   color: var(--viewer-text);
   outline: none;
   overscroll-behavior: none;
+  /* It takes clicks, so iOS would flash the whole of it on a tap. */
+  -webkit-tap-highlight-color: transparent;
 }
 
 .viewer :where(:focus-visible) {
@@ -32,13 +34,28 @@
   line-height: 18px;
 }
 
+/* As wide as what it says, so the bar next to it stays beside. */
+.nameBox {
+  display: flex;
+  align-self: flex-start;
+  max-width: 100%;
+}
+
 .name {
+  min-width: 0;
   font-weight: 600;
 }
 
 .place {
+  align-self: flex-start;
   font-size: var(--f-meta);
   color: var(--viewer-muted);
+}
+
+.actions {
+  display: flex;
+  flex: none;
+  gap: 4px;
 }
 
 .bar .control {
@@ -168,6 +185,20 @@
   color: var(--viewer-muted);
 }
 
+.missingNote {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.cover {
+  position: fixed;
+  z-index: var(--z-overlay);
+  inset: 0;
+  touch-action: none;
+}
+
 .spinner {
   position: absolute;
   top: calc(50% - 14px);
@@ -221,6 +252,13 @@
   line-height: 20px;
   color: var(--viewer-caption);
   overflow-wrap: anywhere;
+}
+
+/* As wide as its words, so the room next to a short one stays beside. */
+.captionText {
+  display: block;
+  width: fit-content;
+  margin-inline: auto;
 }
 
 /* It spans the window, where a ring outside it would be cut off. */
@@ -291,13 +329,20 @@
 }
 
 @media (hover: hover) and (pointer: fine) {
+  /* The page shows through a little. */
+  .viewer {
+    background: color-mix(in srgb, var(--viewer-bg) calc(var(--viewer-fade, 1) * 90%), transparent);
+  }
+
   .track {
     margin-inline: 76px;
   }
 
+  /* A picture's transparent parts stand on the solid dark, not on the page. */
   .box {
     border-radius: var(--r-sm);
     overflow: hidden;
+    background: var(--viewer-bg);
   }
 
   /* Over the icon button's own hover colour, which is dark in the light theme. */
@@ -324,5 +369,6 @@
   .tile {
     width: 56px;
     height: 56px;
+    background: color-mix(in srgb, var(--viewer-text) 12%, var(--viewer-bg));
   }
 }

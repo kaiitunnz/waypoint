@@ -21,6 +21,8 @@ export interface InboxItemState {
   item: InboxItem | null;
   gone: boolean;
   error: string | null;
+  // Reads an item again that did not load.
+  retry: () => void;
   // How many times the item's socket has opened: what failed to load is tried again after a new one.
   socketOpens: number;
   // Resolves true once deleted; a failure goes to `onRemoveError`, else `error`.
@@ -39,6 +41,8 @@ export function useInboxItem({
   const [gone, setGone] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [socketOpens, setSocketOpens] = useState(0);
+  const [reads, setReads] = useState(0);
+  const retry = useCallback(() => setReads((count) => count + 1), []);
 
   useEffect(() => {
     let active = true;
@@ -61,7 +65,7 @@ export function useInboxItem({
     return () => {
       active = false;
     };
-  }, [host, token, itemId, onAuthFailure]);
+  }, [host, token, itemId, onAuthFailure, reads]);
 
   useEffect(() => {
     let active = true;
@@ -123,5 +127,5 @@ export function useInboxItem({
     [host, token, itemId, onAuthFailure, onRemoveError],
   );
 
-  return { item, gone, error, socketOpens, remove };
+  return { item, gone, error, retry, socketOpens, remove };
 }

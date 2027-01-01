@@ -2,6 +2,7 @@
 
 import { useCallback, useMemo, useState } from "react";
 
+import { errorSentence } from "@waypoint/web-core/errors";
 import { gateView, isGateAnswered, type BoardGate } from "@waypoint/web-core/board";
 import { useInboxItem } from "@waypoint/web-core/hooks/useInboxItem";
 import { useServerNow } from "@waypoint/web-core/hooks/useServerNow";
@@ -9,6 +10,7 @@ import { formatInboxTime, requiredAnswersLeft } from "@waypoint/web-core/inbox";
 import { inboxPictures } from "@waypoint/web-core/pictures";
 import type { InboxAttachmentBlock, InboxBlock, InboxItem } from "@waypoint/web-core/types";
 
+import { LoadFailed } from "@/components/ui/LoadFailed";
 import { useShownPictures } from "@/components/session/cards/Pictures";
 import { SessionContextProvider } from "@/components/session/SessionContext";
 import { SourceLine } from "@/components/sessions/SourceLine";
@@ -98,7 +100,7 @@ export function InboxDetail({ id }: { id: string }) {
   const now = useServerNow(30_000);
   const toastFailure = useFailureToast();
   const onRemoveError = useCallback((reason: unknown) => toastFailure(reason, "Could not delete"), [toastFailure]);
-  const { item, gone, error, socketOpens, remove } = useInboxItem({
+  const { item, gone, error, retry, socketOpens, remove } = useInboxItem({
     host,
     token,
     itemId: id,
@@ -113,7 +115,13 @@ export function InboxDetail({ id }: { id: string }) {
   const context = useMemo(() => ({ ...detail, socketOpens }), [detail, socketOpens]);
 
   if (gone) return <DetailState title="This item was deleted." />;
-  if (error) return <DetailState title={error} />;
+  if (error) {
+    return (
+      <DetailFrame>
+        <LoadFailed title="Couldn't load the item" detail={errorSentence(error, "Something went wrong")} onRetry={retry} />
+      </DetailFrame>
+    );
+  }
   if (!item) return <DetailState title="Loading…" />;
 
   const left = requiredAnswersLeft(item);

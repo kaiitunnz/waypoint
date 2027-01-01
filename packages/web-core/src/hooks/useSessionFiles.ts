@@ -15,7 +15,10 @@ export interface SessionFiles {
   busy: boolean;
   // Each resolves false when the server did not delete.
   remove: (id: string) => Promise<boolean>;
-  clearAll: () => Promise<boolean>;
+  // With `throws`, a failure is the caller's to show.
+  clearAll: (options?: { throws?: boolean }) => Promise<boolean>;
+  // Lists the files again.
+  reload: () => Promise<void>;
 }
 
 // The session's stored files, loaded each time the view opens.
@@ -56,7 +59,7 @@ export function useSessionFiles(host: string, token: string, sessionId: string, 
     [host, token, sessionId, load],
   );
 
-  const clearAll = useCallback(async () => {
+  const clearAll = useCallback(async (options?: { throws?: boolean }) => {
     setBusy(true);
     try {
       await deleteAllAttachments(host, token, sessionId);
@@ -64,6 +67,7 @@ export function useSessionFiles(host: string, token: string, sessionId: string, 
       setConfirmingClear(false);
       return true;
     } catch (e) {
+      if (options?.throws) throw e;
       setError(e instanceof Error ? e.message : "Failed to delete files");
       return false;
     } finally {
@@ -71,5 +75,5 @@ export function useSessionFiles(host: string, token: string, sessionId: string, 
     }
   }, [host, token, sessionId]);
 
-  return { items, error, confirmingClear, setConfirmingClear, busy, remove, clearAll };
+  return { items, error, confirmingClear, setConfirmingClear, busy, remove, clearAll, reload: load };
 }

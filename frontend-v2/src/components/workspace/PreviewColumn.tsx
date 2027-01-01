@@ -2,10 +2,12 @@
 
 import { useCallback, type ReactNode } from "react";
 
+import { errorSentence } from "@waypoint/web-core/errors";
 import { formatFileSize } from "@waypoint/web-core/attachments";
 import { useServerNow } from "@waypoint/web-core/hooks/useServerNow";
 import { editedAgo, markdownAssetPath, mtimeLabel } from "@waypoint/web-core/workspace/preview";
 
+import { LoadFailed } from "@/components/ui/LoadFailed";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 
@@ -67,11 +69,11 @@ export function PreviewColumn({ header = true, onBack }: PreviewColumnProps) {
     <div className={styles.column}>
       {header ? <PreviewHeader onBack={onBack} /> : null}
       {previewMode === "diff" ? (
-        <DiffPanel state={explorer.diff} path={openPath} lead={lead} facts={facts} layout={diffLayout} onLayout={setDiffLayout} />
+        <DiffPanel state={explorer.diff} path={openPath} lead={lead} facts={facts} layout={diffLayout} onLayout={setDiffLayout} onRetry={explorer.refreshTree} />
       ) : file.loading ? (
         <p className={styles.note}>Loading…</p>
       ) : file.error ? (
-        <p className={styles.error}>{file.error}</p>
+        <LoadFailed title="Couldn't read the file" detail={errorSentence(file.error, "Something went wrong")} onRetry={() => void explorer.selectFile(openPath)} />
       ) : file.data && explorer.rawUrl ? (
         <FileContent key={file.data.path} file={file.data} rawUrl={explorer.rawUrl} facts={facts} lead={lead} assetSrc={assetSrc} />
       ) : (

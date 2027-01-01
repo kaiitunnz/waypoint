@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 
+import { errorSentence } from "@waypoint/web-core/errors";
 import { postAction } from "@waypoint/web-core/api";
 import { assistantStrip, isAssistantAction, offersStarterPrompts } from "@waypoint/web-core/assistant";
 import { useTerminalPane } from "@waypoint/web-core/hooks/useTerminalPane";
@@ -42,7 +43,7 @@ import { useSessionFocus } from "@/components/composer/useSessionFocus";
 import { ActionMenu, SessionMenu } from "@/components/sessions/SessionMenu";
 import { useSessionMenuActions } from "@/components/sessions/useSessionMenuActions";
 import { useSwitcher } from "@/components/sessions/SwitcherProvider";
-import { EmptyState } from "@/components/ui/EmptyState";
+import { LoadFailed } from "@/components/ui/LoadFailed";
 import { Icon } from "@/components/ui/Icon";
 import { IconButton } from "@/components/ui/IconButton";
 import { useToast } from "@/components/ui/Toast";
@@ -577,10 +578,13 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
   ) : null;
 
   const body = loadFailed ? (
-    <EmptyState
-      title={stream.errorStatus === 404 ? "Session not found" : "Couldn't load the session"}
-      detail={stream.error ?? undefined}
-    />
+    <div className={styles.failed}>
+      {stream.errorStatus === 404 ? (
+        <LoadFailed title="Session not found" actionLabel="All sessions" onRetry={() => router.push("/")} />
+      ) : (
+        <LoadFailed title="Couldn't load the session" detail={errorSentence(stream.error, "Something went wrong")} onRetry={stream.retry} />
+      )}
+    </div>
   ) : terminalView ? (
     <TerminalView
       ref={terminalViewRef}

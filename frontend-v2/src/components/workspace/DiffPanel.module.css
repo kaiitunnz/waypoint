@@ -18,10 +18,6 @@
   color: var(--faint);
 }
 
-.error {
-  color: var(--error);
-}
-
 /* The diff is the last thing in its column, so it owns the column's scrolling in both directions.
    It is a size container so a fold's label can centre on what is in view. */
 .scroll {

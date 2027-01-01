@@ -14,6 +14,7 @@ import { withScheduleTiming } from "@waypoint/web-core/launch/schedule";
 import { sessionHref } from "@waypoint/web-core/shellNav";
 import { pushRecentCwd, readRecentCwds } from "@waypoint/web-core/store";
 
+import { LoadFailed } from "@/components/ui/LoadFailed";
 import { useErrorDialogs } from "@/components/errors/ErrorDialogs";
 import { ActionChip } from "@/components/ui/ActionChip";
 import { Button } from "@/components/ui/Button";
@@ -85,12 +86,11 @@ interface LaunchDialogProps {
 export function LaunchDialog({ request, launch, onClose, over, returnFocus, fill }: LaunchDialogProps) {
   if (!request) return null;
   if (!launch.ready || over?.waiting) {
-    // A form over a session says why it cannot open; the home's keeps waiting.
-    const failure = over && launch.error !== null ? launch.error : null;
+    const failure = launch.error;
     return (
       <Dialog open title={TITLES[request.mode]} onClose={onClose} returnFocus={returnFocus} size={fill ? "xl" : undefined} tall={fill}>
         {failure !== null ? (
-          <Notice message={`Couldn't load the launch settings: ${failure}`} retry={() => void launch.refresh()} />
+          <LoadFailed title="Couldn't load the launch settings" detail={errorSentence(failure, "Something went wrong")} onRetry={() => void launch.refresh()} />
         ) : (
           <p className={styles.loading}>Loading…</p>
         )}

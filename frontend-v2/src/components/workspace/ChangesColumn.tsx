@@ -2,6 +2,8 @@
 
 import { changesStatus, CHANGES_STATUS_LABEL } from "@waypoint/web-core/workspace/gitChanges";
 
+import { LoadFailed } from "@/components/ui/LoadFailed";
+
 import { BranchBar } from "./BranchBar";
 import { ChangesList } from "./ChangesList";
 import styles from "./ChangesColumn.module.css";
@@ -29,7 +31,11 @@ export function ChangesColumn({ className }: ChangesColumnProps) {
             onOpen={selectChange}
           />
         ) : (
-          <p className={styles.note}>{CHANGES_STATUS_LABEL[changesStatus(git, gitSettled)]}</p>
+          changesStatus(git, gitSettled) === "unreadable" ? (
+            <LoadFailed line className={styles.note} title={`${CHANGES_STATUS_LABEL.unreadable}.`} onRetry={explorer.refreshTree} />
+          ) : (
+            <p className={styles.note}>{CHANGES_STATUS_LABEL[changesStatus(git, gitSettled)]}</p>
+          )
         )}
       </div>
     </div>

@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import { errorSentence } from "@waypoint/web-core/errors";
 import { attachmentUrl, type AttachmentPreview } from "@waypoint/web-core/api";
 import { formatFileSize, textCopy, typeTag } from "@waypoint/web-core/attachments";
 import { copyAtTap, lateCopier, type CopyOutcome } from "@waypoint/web-core/clipboard";
@@ -10,6 +11,7 @@ import { useCopied } from "@waypoint/web-core/hooks/use-copied";
 import { useAttachmentText } from "@waypoint/web-core/hooks/useAttachmentText";
 import { isMarkdownPath } from "@waypoint/web-core/workspace/preview";
 
+import { LoadFailed } from "@/components/ui/LoadFailed";
 import { detachedContext, SessionContextProvider } from "@/components/session/SessionContext";
 import { ActionChip, ActionLink } from "@/components/ui/ActionChip";
 import { Dialog } from "@/components/ui/Dialog";
@@ -148,12 +150,7 @@ export function TextFileWindow({ file, onClose }: TextFileWindowProps) {
           ) : state.status === "gone" ? (
             <p className={styles.note}>File no longer available</p>
           ) : state.status === "error" ? (
-            <div className={styles.note}>
-              <p>{`Couldn't read the file: ${state.message}`}</p>
-              <ActionChip icon="refresh" onClick={retry}>
-                Retry
-              </ActionChip>
-            </div>
+            <LoadFailed title="Couldn't read the file" detail={errorSentence(state.message, "Something went wrong")} onRetry={retry} />
           ) : (
             <FileBody preview={state.preview} name={name} rawUrl={rawUrl} onDownload={download} />
           )}

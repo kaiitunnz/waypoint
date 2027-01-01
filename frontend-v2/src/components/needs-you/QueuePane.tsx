@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { batchDeleteInboxItems, deleteInboxItem, deleteResolvedInboxItems } from "@waypoint/web-core/api";
 import { humaniseBackend } from "@waypoint/web-core/backends";
+import { errorSentence } from "@waypoint/web-core/errors";
 import { useServerNow } from "@waypoint/web-core/hooks/useServerNow";
 import { useSelection } from "@waypoint/web-core/hooks/useSelection";
 import type { InboxStatusFilter } from "@waypoint/web-core/inbox";
@@ -20,6 +21,7 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { SearchInput } from "@/components/ui/Field";
 import { Icon } from "@/components/ui/Icon";
 import { IconButton } from "@/components/ui/IconButton";
+import { LoadFailed } from "@/components/ui/LoadFailed";
 import { MenuButton } from "@/components/ui/MenuButton";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { cx } from "@/lib/cx";
@@ -28,7 +30,6 @@ import { useFailureToast } from "@/lib/useFailureToast";
 
 import { CheckMark } from "./CheckMark";
 import { entryView } from "./entryView";
-import { LoadFailed } from "./LoadFailed";
 import { useNeedsYou } from "./NeedsYouContext";
 import { QueueCard } from "./QueueCard";
 import { QueueRow } from "./QueueRow";
@@ -219,9 +220,9 @@ export function QueuePane() {
       ) : null}
 
       <div ref={queueRef} tabIndex={-1} className={cx(styles.scroll, selection.selecting && styles.selecting)}>
-        {failed ? <LoadFailed className={styles.failed} message={list.error ?? ""} onRetry={list.retry} /> : null}
+        {failed ? <LoadFailed line className={styles.failed} title="Couldn't load the inbox." detail={errorSentence(list.error, "Something went wrong")} onRetry={list.retry} /> : null}
         {boardFailed ? (
-          <LoadFailed className={styles.failed} message={"Couldn't load board gates"} onRetry={retryGates} />
+          <LoadFailed line className={styles.failed} title="Couldn't load board gates." onRetry={retryGates} />
         ) : null}
         <ul ref={listRef} className={styles.list}>
           {entries.map(row)}

@@ -147,13 +147,14 @@ describe("a view that let go", () => {
 });
 
 describe("a view moved to show something", () => {
-  it("follows again where it lands at the end or near it", () => {
+  it("follows again where it lands at the end", () => {
     expect(revealed(0)).toEqual(FOLLOWING);
-    expect(revealed(FOLLOW_PX)).toEqual(FOLLOWING);
+    expect(revealed(1)).toEqual(FOLLOWING);
   });
 
-  it("stays where it is further from the end", () => {
-    expect(revealed(FOLLOW_PX + 1)).toEqual(away);
+  it("stays where it is short of the end, however little", () => {
+    expect(revealed(2)).toEqual(away);
+    expect(revealed(FOLLOW_PX)).toEqual(away);
   });
 });
 

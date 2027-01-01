@@ -22,9 +22,10 @@ const away = (resumeOnSend: boolean, down = 0): Follow => ({ following: false, h
 
 const held = (scrollTop: number, resumeOnSend = false): Follow => ({ ...away(resumeOnSend), hold: { scrollTop } });
 
-// The view was moved to show something. Landing at the end, or near it, follows again, as what comes next is there.
+// The view was moved to show something. Landing at the end follows again, as what comes next is there. Short of the
+// end the view stays, since pinning it could push the top of what it shows out of view.
 export function revealed(fromEnd: number): Follow {
-  return fromEnd <= FOLLOW_PX ? FOLLOWING : { following: false, hold: null };
+  return fromEnd <= 1 ? FOLLOWING : { following: false, hold: null };
 }
 
 // A fold was toggled and has yet to lay out.

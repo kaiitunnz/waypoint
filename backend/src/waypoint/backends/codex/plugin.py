@@ -122,7 +122,7 @@ from waypoint.git_meta import GitMeta
 from waypoint.launch_targets import SshLaunchTargetConfig, _resolve_local_binary
 from waypoint.offload import run_read
 from waypoint.questions import QuestionDecline, QuestionLiveness
-from waypoint.refusals import RefusalError
+from waypoint.refusals import RefusalError, request_closed
 from waypoint.schemas import (
     CommandCompletion,
     CompletionDispatch,
@@ -916,11 +916,8 @@ class CodexPlugin(DefaultLaunchContract):
 
         plan = _current_plan_text_for_item(runtime, session.id, plan_item_id)
         if not plan:
-            raise RefusalError(
-                status.HTTP_400_BAD_REQUEST,
-                "codex plan item was not found or is no longer current",
-                "request-closed",
-                session_id=session.id,
+            raise request_closed(
+                "codex plan item was not found or is no longer current", session.id
             )
 
         accept = decision in {"accept", "acceptForSession"}

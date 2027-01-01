@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from fastapi import HTTPException
+from fastapi import HTTPException, status
 
 RefusalCode = Literal[
     # A password-auth SSH target has to be connected first.
@@ -43,3 +43,10 @@ class RefusalError(HTTPException):
         if self.launch_target_id is not None:
             body["launch_target_id"] = self.launch_target_id
         return body
+
+
+def request_closed(detail: str, session_id: str) -> RefusalError:
+    """The refusal of a reply to a request that no longer waits for one."""
+    return RefusalError(
+        status.HTTP_400_BAD_REQUEST, detail, "request-closed", session_id=session_id
+    )

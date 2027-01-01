@@ -1,4 +1,4 @@
-"""Refusals a client can act on carry a code beside their unchanged detail."""
+"""Refusals a client can act on carry a code beside their detail."""
 
 from pathlib import Path
 

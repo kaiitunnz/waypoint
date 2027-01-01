@@ -1734,7 +1734,7 @@ class SessionInputRequest(BaseModel):
     # Marks the input as an agent send, which a focused target holds.
     sender_session_id: str | None = None
     # The client's own id for this message: recorded on its event, and a repeat
-    # of it is not sent again.
+    # of a delivered one is not sent again.
     client_id: str | None = Field(default=None, max_length=64)
 
 

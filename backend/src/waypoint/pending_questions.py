@@ -28,7 +28,7 @@ from waypoint.questions import (
     QuestionDecline,
     QuestionLiveness,
 )
-from waypoint.refusals import RefusalError
+from waypoint.refusals import request_closed
 from waypoint.schemas import (
     EventKind,
     EventRecord,
@@ -52,13 +52,6 @@ _AVAILABILITY: dict[QuestionLiveness, PendingQuestionAvailability] = {
     QuestionLiveness.STARTING: "starting",
     QuestionLiveness.UNAVAILABLE: "unavailable",
 }
-
-
-def _closed(detail: str, session_id: str) -> RefusalError:
-    """The refusal of a reply to a question that no longer waits for one."""
-    return RefusalError(
-        status.HTTP_400_BAD_REQUEST, detail, "request-closed", session_id=session_id
-    )
 
 
 class PendingQuestionTracker:
@@ -122,12 +115,12 @@ class PendingQuestionTracker:
         events = self._runtime.storage.open_question_events(session_id)
         if tool_use_id is None:
             if not events:
-                raise _closed("no pending question for this session", session_id)
+                raise request_closed("no pending question for this session", session_id)
             return events[-1]
         for event in events:
             if event.metadata.get("tool_use_id") == tool_use_id:
                 return event
-        raise _closed("question is no longer open", session_id)
+        raise request_closed("question is no longer open", session_id)
 
     def settle_idle(
         self, session_id: str, status: SessionStatus | None, resolving_id: Any
@@ -238,7 +231,7 @@ class PendingQuestionTracker:
                     QuestionCloseReason.PROVIDER_CLOSED,
                     "Question closed: the agent no longer has this request",
                 )
-                raise _closed("question is no longer open", session.id)
+                raise request_closed("question is no longer open", session.id)
             if outcome is QuestionDecline.FAILED:
                 raise HTTPException(
                     status_code=status.HTTP_502_BAD_GATEWAY,
@@ -369,7 +362,7 @@ class PendingQuestionTracker:
                 detail="the agent is not ready for a reply to this question yet",
             )
         if state is QuestionLiveness.CLOSED:
-            raise _closed("question is no longer open", session.id)
+            raise request_closed("question is no longer open", session.id)
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="session is not running; resume it to act on this question",

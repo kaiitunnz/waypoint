@@ -68,3 +68,18 @@ async def test_a_caller_that_goes_away_leaves_the_request_running() -> None:
 
     assert await once.run("s", "a", call) == "done"
     assert done == ["done"]
+
+
+async def test_only_the_latest_requests_are_remembered() -> None:
+    once: RequestOnce[int] = RequestOnce(limit=2)
+    calls: list[int] = []
+
+    async def call() -> int:
+        calls.append(1)
+        return len(calls)
+
+    for client_id in ("a", "b", "c"):
+        await once.run("s", client_id, call)
+
+    assert await once.run("s", "c", call) == 3
+    assert await once.run("s", "a", call) == 4

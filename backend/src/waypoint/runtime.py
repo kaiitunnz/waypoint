@@ -5965,9 +5965,8 @@ class SessionRuntime:
         launch_target: SshLaunchTargetConfig | None,
         session_id: str | None = None,
     ) -> None:
-        """Reject a launch on a password-auth target whose ControlMaster is not
-        up. The frontend matches the ``ssh-master-required`` detail to prompt
-        for the password (via ``/api/launch-targets/{id}/connect``) and retry.
+        """Refuse a request on a password-auth target whose ControlMaster is not
+        up, naming the target to connect.
         """
         if launch_target is None or not launch_target.requires_password:
             return

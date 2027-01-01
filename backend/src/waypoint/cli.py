@@ -7001,9 +7001,9 @@ def _cleanup_summary(report: CleanupReport, *, applied: bool) -> Iterator[str]:
         )
     if notes.kept_whole:
         yield (
-            f"  {notes.kept_whole:,} of the last notes "
-            f"{'still hold' if applied else 'would keep'} their whole diff, "
-            "which their preview shows only part of."
+            f"  {notes.kept_whole:,} of the notes that stay "
+            f"{'still hold' if applied else 'would keep'} a copy of content "
+            "their preview shows only part of."
         )
     if pictures.events:
         take = "take" if applied else "would take"

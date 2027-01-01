@@ -1,6 +1,7 @@
 """Made-up history in the shapes ``maintenance clean-history`` meets: old Codex
 turn diff notes, and each agent's tool results with their pictures inline."""
 
+import hashlib
 from typing import Any
 
 from item_stream_harness import append_event, codex_metadata, seed_session
@@ -20,21 +21,50 @@ ICON = picture(16, 16)
 BROKEN = "not base64 at all !!!"
 
 
-def diff_of(path: str, lines: int = 1) -> str:
+def _blob(content: str | None) -> str:
+    """The id git gives a file's content; zeros where there is no file."""
+    if content is None:
+        return "0" * 40
+    data = content.encode()
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+
+def diff_of(
+    path: str, lines: int = 1, *, start: str | None = "old\n", to: str | None = None
+) -> str:
+    """One file of a turn diff as Codex writes it: ``lines`` added to ``start``,
+    the file's content when the diff began (``None`` for a file new since), and
+    the file renamed where ``to`` says."""
     added = "".join(f"+line {index}\n" for index in range(lines))
+    mode = "new file mode 100644\n" if start is None else ""
+    old = "/dev/null" if start is None else f"a/{path}"
     return (
-        f"diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n"
+        f"diff --git a/{path} b/{to or path}\n{mode}"
+        f"index {_blob(start)}..{_blob((start or '') + added)}\n"
+        f"--- {old}\n+++ b/{to or path}\n"
         f"@@ -0,0 +1,{lines} @@\n{added}"
     )
 
 
-def diff_note(storage: Storage, session: str, turn: str, diff: str) -> None:
+def deletion_of(path: str, *, start: str = "old\n") -> str:
+    return (
+        f"diff --git a/{path} b/{path}\ndeleted file mode 100644\n"
+        f"index {_blob(start)}..{_blob(None)}\n--- a/{path}\n+++ /dev/null\n"
+        "@@ -1 +0,0 @@\n-old\n"
+    )
+
+
+def diff_note(
+    storage: Storage, session: str, turn: str, diff: str, *, slim: bool = False
+) -> None:
     """A turn diff note as old history holds it: a running status, and the diff
-    in its payload beside the preview."""
+    in its payload beside the preview. ``slim`` leaves it out of the payload, as
+    it is stored today."""
     preview = build_preview("aggregate", files_from_unified_diff(diff, "Turn changes"))
+    payload = {"threadId": "thread", "turnId": turn}
     metadata: dict[str, Any] = {
         "method": "turn/diff/updated",
-        "payload": {"threadId": "thread", "turnId": turn, "diff": diff},
+        "payload": payload if slim else {**payload, "diff": diff},
         **preview_to_metadata(preview),
         "status": "running",
     }

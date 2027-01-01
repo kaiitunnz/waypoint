@@ -72,7 +72,7 @@ def test_a_dry_run_says_what_it_would_free_and_the_next_step(tmp_path: Path) -> 
     assert _database(tmp_path).read_bytes() == content
     assert "Superseded turn diff notes: 4 to remove and 4 to rewrite" in result.output
     assert "Pictures in old events: " in result.output
-    assert "1 of the last notes would keep their whole diff" in result.output
+    assert "1 of the notes that stay would keep a copy of content" in result.output
     assert "codex-live: 1 notes to remove, 1 to rewrite" in result.output
     assert "events to lose their pictures" in result.output
     # Free space rounds up, so a small database is never said to need none.

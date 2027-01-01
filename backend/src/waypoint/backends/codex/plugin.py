@@ -55,9 +55,10 @@ from waypoint.backends.codex.continuations import (
     remote_continuations,
 )
 from waypoint.backends.codex.event_registry import (
+    TurnDiffNote,
     slim_turn_diff_note,
     stream_mark,
-    turn_diff_turn,
+    turn_diff_note,
 )
 from waypoint.backends.codex.forking import (
     CodexCut,
@@ -1015,8 +1016,8 @@ class CodexPlugin(DefaultLaunchContract):
     def stream_mark(self, metadata: Mapping[str, Any]) -> StreamMark:
         return stream_mark(metadata)
 
-    def superseded_note_turn(self, metadata: Mapping[str, Any]) -> str | None:
-        return turn_diff_turn(metadata)
+    def turn_note(self, metadata: Mapping[str, Any]) -> TurnDiffNote | None:
+        return turn_diff_note(metadata)
 
     def slim_note(self, metadata: Mapping[str, Any]) -> SlimmedNote | None:
         return slim_turn_diff_note(metadata)

@@ -1,6 +1,6 @@
 """``waypoint maintenance clean-history`` frees space. A client is served what it was,
-but for the notes it removes and the last note of each of their turns, which takes
-the form the agent stores."""
+but for the notes it removes and the ones that stay of their turns, which take the
+form the agent stores."""
 
 import asyncio
 import base64
@@ -18,6 +18,7 @@ from history_data import (
     PHOTO,
     SHOT,
     claude_result,
+    deletion_of,
     diff_note,
     diff_of,
     message,
@@ -31,7 +32,7 @@ from waypoint import history_cleanup
 from waypoint.attachments import AttachmentStore, picture_id
 from waypoint.backends.registry import get_registry
 from waypoint.history_cleanup import CleanupReport, clean_history
-from waypoint.schemas import EventKind, SessionStatus
+from waypoint.schemas import AWAITING_ANSWER_KEY, EventKind, SessionStatus
 from waypoint.served_events import ServedEvents
 from waypoint.settings import Settings
 from waypoint.storage import RowChange, Storage, stored_size
@@ -242,6 +243,59 @@ def test_only_an_ended_turn_loses_its_notes(tmp_path: Path) -> None:
     assert others == [row for row in live if row[1] != "codex-live"]
 
 
+def test_an_exited_session_s_unfinished_turn_is_over(tmp_path: Path) -> None:
+    data = tmp_path / "data"
+    data.mkdir()
+    storage = Storage(data / "waypoint.db")
+    seed_session(storage, "gone", SessionStatus.EXITED)
+    turn_note(storage, "gone", "turn-1", "turn/started")
+    diff_note(storage, "gone", "turn-1", diff_of("a.py"))
+    diff_note(storage, "gone", "turn-1", diff_of("a.py", 2))
+    # The turn never completed, and no later one began.
+    storage.update_session("gone", status=SessionStatus.EXITED)
+
+    assert _clean(storage, data).total.notes.removed == 1
+
+
+def test_a_question_to_answer_ends_the_turn_up_to_it(tmp_path: Path) -> None:
+    data = tmp_path / "data"
+    data.mkdir()
+    storage = Storage(data / "waypoint.db")
+    seed_session(storage, "asking", SessionStatus.RUNNING, backend="claude_code")
+    claude_result(storage, "asking", "before", [b64(SHOT)])
+    append_event(
+        storage,
+        "asking",
+        EventKind.SYSTEM_NOTE,
+        "Which one?",
+        {AWAITING_ANSWER_KEY: True, "status": "waiting_input"},
+    )
+    claude_result(storage, "asking", "after", [b64(ICON)])
+
+    pictures = _clean(storage, data).total.pictures
+
+    assert (pictures.events, pictures.running) == (1, 1)
+    assert b64(ICON) in json.dumps(storage.list_events("asking")[-1].metadata)
+
+
+def test_a_transaction_ends_once_it_has_held_the_lock_too_long(tmp_path: Path) -> None:
+    storage = Storage(tmp_path / "waypoint.db")
+    seed_session(storage, "ended", SessionStatus.EXITED)
+    message(storage, "ended", "one")
+    message(storage, "ended", "two")
+    first, second = storage.list_events("ended")
+    changes = [
+        RowChange(event.id, event.sequence, None, None)
+        for event in (first, second)
+        if event.id is not None
+    ]
+
+    took = storage.apply_row_changes("ended", changes, seconds=0)
+
+    assert took == [True]
+    assert [event.id for event in storage.list_events("ended")] == [second.id]
+
+
 def test_a_removed_sequence_is_not_used_again(tmp_path: Path) -> None:
     storage = Storage(tmp_path / "waypoint.db")
     seed_session(storage, "ended", SessionStatus.EXITED)
@@ -273,6 +327,117 @@ def test_a_diff_of_two_files_goes_where_its_preview_holds_both(tmp_path: Path) -
     assert "diff" not in note.metadata["payload"]
     assert len(note.metadata["diff_preview"]["files"]) == 2
     assert report.total.notes.kept_whole == 0
+
+
+_EMPTY_FILE = (
+    "diff --git a/e b/e\nnew file mode 100644\n"
+    f"index {'0' * 40}..e69de29bb2d1d6434b8b29ae775ad8c2e48c5391\n"
+)
+_NO_INDEX = "diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n@@ -0,0 +1 @@\n+x\n"
+
+
+@pytest.mark.parametrize(
+    "diffs, stay",
+    [
+        pytest.param(
+            [diff_of("a.py"), diff_of("a.py", 3), diff_of("a.py", 3) + diff_of("b")],
+            [2],
+            id="growing",
+        ),
+        pytest.param([diff_of("a.py", 5), diff_of("a.py")], [1], id="shrinking"),
+        # A restarted diff starts a file it had changed from what that left.
+        pytest.param(
+            [diff_of("a.py"), diff_of("a.py", 9, start="old\nline 0\n")],
+            [0, 1],
+            id="restarted",
+        ),
+        pytest.param(
+            [diff_of("a.py", start=None), diff_of("a.py", 2, start="line 0\n")],
+            [0, 1],
+            id="restarted-new-file",
+        ),
+        pytest.param(
+            [diff_of("a.py", start=None), diff_of("a.py", 2, start=None)],
+            [1],
+            id="new-file",
+        ),
+        pytest.param(
+            [diff_of("a.py") + diff_of("b.py"), diff_of("b.py", 2)],
+            [0, 1],
+            id="reverted",
+        ),
+        # Compared with the next that stays, not the next stored.
+        pytest.param(
+            [
+                diff_of("a.py") + diff_of("b.py"),
+                diff_of("b.py", 2),
+                diff_of("a.py", 3) + diff_of("b.py", 3),
+            ],
+            [2],
+            id="reverted-then-changed-again",
+        ),
+        pytest.param(
+            [diff_of("a.py"), diff_of("a.py", 2, to="c.py")], [1], id="renamed"
+        ),
+        pytest.param([diff_of("a.py"), deletion_of("a.py")], [1], id="deleted"),
+        pytest.param(
+            [diff_of("a.py"), deletion_of("a.py", start="other\n")],
+            [0, 1],
+            id="deleted-after-restart",
+        ),
+        # With no hunk, and so no `---` line.
+        pytest.param([_EMPTY_FILE, _EMPTY_FILE + diff_of("b")], [1], id="empty-file"),
+        pytest.param([_NO_INDEX, _NO_INDEX], [0, 1], id="no-start-blob"),
+        pytest.param(["", diff_of("a.py")], [0, 1], id="empty"),
+    ],
+)
+def test_a_note_goes_only_where_a_later_one_holds_its_files_from_the_same_start(
+    tmp_path: Path, diffs: list[str], stay: list[int]
+) -> None:
+    data = tmp_path / "data"
+    data.mkdir()
+    storage = Storage(data / "waypoint.db")
+    seed_session(storage, "ended", SessionStatus.EXITED)
+    for diff in diffs:
+        diff_note(storage, "ended", "turn-1", diff)
+    turn_note(storage, "ended", "turn-1", "turn/completed")
+    stored = [event.id for event in storage.list_events("ended")]
+
+    report = _clean(storage, data)
+
+    assert [event.id for event in storage.list_events("ended")][:-1] == [
+        stored[index] for index in stay
+    ]
+    assert report.total.notes.removed == len(diffs) - len(stay)
+    assert report.total.notes.slimmed == len(stay)
+    assert not _clean(storage, data).total.notes
+
+
+@pytest.mark.parametrize(
+    "earlier, later, left",
+    [
+        # Cut short, the earlier one may have held a file the later one lacks.
+        (diff_of("a.py", 30_000), diff_of("a.py", 30_001), 2),
+        # Cut short, the later one still shows the earlier one's file.
+        (diff_of("a.py"), diff_of("a.py") + diff_of("big.py", 30_000), 1),
+        # The later one's cut took the earlier one's file.
+        (diff_of("z.py"), diff_of("big.py", 120_000) * 6 + diff_of("z.py"), 2),
+    ],
+)
+def test_a_preview_cut_short_counts_only_the_files_it_shows(
+    tmp_path: Path, earlier: str, later: str, left: int
+) -> None:
+    data = tmp_path / "data"
+    data.mkdir()
+    storage = Storage(data / "waypoint.db")
+    seed_session(storage, "ended", SessionStatus.EXITED)
+    for diff in (earlier, later):
+        diff_note(storage, "ended", "turn-1", diff, slim=True)
+    turn_note(storage, "ended", "turn-1", "turn/completed")
+
+    _clean(storage, data)
+
+    assert len(storage.list_events("ended")) == left + 1
 
 
 def test_a_running_turn_keeps_its_pictures(tmp_path: Path) -> None:
@@ -336,6 +501,10 @@ def test_a_picture_reaches_the_disk_before_its_row_changes(
         for encoded in (b64(SHOT), b64(ICON)):
             saved = attachments.resolve("claude", picture_id(encoded))
             assert saved is not None and saved[1] in synced
+        # Each file with its sidecar, and every folder down to them.
+        root = data / "attachments"
+        folder = root / "claude"
+        assert {root, folder, *folder.rglob("*")} <= synced
         checked += 1
         return apply_row_changes(self, *args, **kwargs)
 

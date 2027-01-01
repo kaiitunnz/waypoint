@@ -3,8 +3,8 @@
 Two kinds of stored event are larger than they need to be: a turn's note stored
 again at each change to it (``SupersededTurnNotes``), and a tool result that
 still holds its pictures as base64 (``ResultPictures``). What a client is served
-stays the same, apart from the removed notes and the last note of each of their
-turns, which takes the form the agent stores.
+stays the same, apart from the removed notes and the ones that stay of their
+turns, which take the form the agent stores.
 """
 
 import json
@@ -16,7 +16,7 @@ from dataclasses import dataclass, field, fields
 from typing import Any, Literal, NamedTuple, Self
 
 from waypoint.attachments import AttachmentStore, picture_id
-from waypoint.backends.base import ResultPictures, SupersededTurnNotes
+from waypoint.backends.base import ResultPictures, SupersededTurnNotes, TurnNote
 from waypoint.backends.pictures import InlinePicture, PictureSplit
 from waypoint.backends.registry import BackendRegistry
 from waypoint.item_streams import (
@@ -73,9 +73,9 @@ class _Counts:
 class NoteCounts(_Counts):
     # Superseded notes deleted.
     removed: int = 0
-    # Last notes rewritten as they are stored today.
+    # Notes that stay, rewritten as they are stored today.
     slimmed: int = 0
-    # Last notes still holding content their preview shows only part of.
+    # Those still holding content their preview shows only part of.
     kept_whole: int = 0
     # Stored bytes freed.
     freed: int = 0
@@ -145,6 +145,7 @@ class _NoteState(NamedTuple):
     id: int
     sequence: int
     size: int
+    note: TurnNote
 
 
 class _SessionCleaner:
@@ -222,33 +223,44 @@ class _SessionCleaner:
         self, notes: SupersededTurnNotes, row: StoredRow, metadata: dict[str, Any]
     ) -> None:
         self._progress.note(row.sequence, notes.stream_mark(metadata))
-        if (turn := notes.superseded_note_turn(metadata)) is not None:
+        if (note := notes.turn_note(metadata)) is not None:
             size = stored_size(row.text, row.metadata)
-            self._turns[turn].append(_NoteState(row.id, row.sequence, size))
+            state = _NoteState(row.id, row.sequence, size, note)
+            self._turns[note.turn].append(state)
 
     def _clean_notes(self) -> None:
-        """Delete all but the last note of each turn that is over, and store that
-        one as the agent does today."""
+        """Of each turn that is over, delete the notes a later one supersedes,
+        and store those that stay as the agent does today."""
         if (notes := self._notes) is None or not self._turns:
             return
         ended = has_exited(self._storage, self._id)
         for turn, states in self._turns.items():
             if not (ended or self._progress.over(turn, states[-1].sequence)):
                 continue
-            for state in states[:-1]:
+            # Compared from the end with the next that stays, so that a second
+            # run finds nothing more.
+            stay = [states[-1]]
+            for state in reversed(states[:-1]):
+                if not state.note.superseded_by(stay[-1].note):
+                    stay.append(state)
+                    continue
                 change = RowChange(state.id, state.sequence, None, None)
                 self._pend(_Pending(change, state.size, note="removed"))
-            if (row := self._storage.event_row(self._id, states[-1].id)) is None:
-                continue
-            if (slim := notes.slim_note(json.loads(row.metadata))) is not None:
-                self._pend(
-                    _Pending(
-                        _rewrite(row, row.text, slim.metadata),
-                        stored_size(row.text, row.metadata),
-                        note="slimmed",
-                        holds_more=slim.holds_more,
-                    )
+            for state in stay:
+                self._slim(notes, state)
+
+    def _slim(self, notes: SupersededTurnNotes, state: _NoteState) -> None:
+        if (row := self._storage.event_row(self._id, state.id)) is None:
+            return
+        if (slim := notes.slim_note(json.loads(row.metadata))) is not None:
+            self._pend(
+                _Pending(
+                    _rewrite(row, row.text, slim.metadata),
+                    stored_size(row.text, row.metadata),
+                    note="slimmed",
+                    holds_more=slim.holds_more,
                 )
+            )
 
     def _clean_result(self, row: StoredRow, split: PictureSplit) -> None:
         kept = [self._keep(picture) for picture in split.pictures]

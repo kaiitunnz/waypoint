@@ -1751,18 +1751,23 @@ extends `StreamedItems`, whose `stream_mark` says where turns start and end:
 ```python
 superseded_note_name: str  # what the command calls these notes
 
-def superseded_note_turn(self, metadata: Mapping[str, Any]) -> str | None: ...
+def turn_note(self, metadata: Mapping[str, Any]) -> TurnNote | None: ...
 
 def slim_note(self, metadata: Mapping[str, Any]) -> SlimmedNote | None: ...
 ```
 
-`superseded_note_turn` names the turn of an event that is one state of a turn's
-note. `slim_note` returns the turn's last note as it is stored today, or `None`
-where it already is so; `holds_more` is set where the note keeps content its
-preview shows only part of. Both are pure, and read stored events. The command
-deletes the earlier notes of a turn that is over: one that completed, that a later
-turn followed, or whose session exited. Codex implements it for its turn diff
-notes.
+`turn_note` reads the state of a turn's note that an event stores: its `turn`,
+and `superseded_by(later)`, whether a later state holds all of it. `slim_note`
+returns a note as it is stored today, or `None` where it already is so;
+`holds_more` is set where the note keeps content its preview shows only part of.
+All are pure, and read stored events. Of a turn that is over (one that completed,
+that a later turn followed, or whose session exited) the command deletes the
+notes a later one supersedes and slims the rest.
+
+Codex implements it for its turn diff notes. A note is superseded where a later
+one shows every file it shows, each from the same starting blob (the `index` line
+of the diff). Codex up to 0.170 begins a new diff for a turn reopened under the
+same id, and the last note of the earlier diff stays.
 
 ## Frontend catalog
 

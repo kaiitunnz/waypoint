@@ -52,17 +52,23 @@ interface SwitcherPanelProps {
   lists: boolean;
   // On a page of one server, which SSH targets have no part in.
   page: boolean;
+  // The server on screen where that is not the one in scope: one with no sign-in.
+  of?: SavedServer;
   onSwitched?: (server: SavedServer) => void;
 }
 
 const NO_SERVERS: SavedServer[] = [];
 
-export function SwitcherPanel({ onDone, onAsk, lists, page, onSwitched }: SwitcherPanelProps) {
-  const { host, token, saved, launchTargets } = useShellData();
+export function SwitcherPanel({ onDone, onAsk, lists, page, of, onSwitched }: SwitcherPanelProps) {
+  const { host, token, saved: scoped, launchTargets } = useShellData();
+  const saved = of ?? scoped;
   const { servers } = useAuth();
   const kept = useSavedServers();
   const listed = useListedServers();
-  const { wayBack, dialogs } = useServerWayBack();
+  const signIn = (server: SavedServer) =>
+    onAsk({ kind: "sign-in", start: { url: server.url, name: server.name, serverKey: server.key } });
+  const edit = (server: SavedServer) => onAsk({ kind: "edit", server });
+  const { wayBack } = useServerWayBack(({ server, action }) => (action === "sign-in" ? signIn : edit)(server.saved));
   const pointer = usePointerUI();
   const { snapshot } = useTailnetSnapshot({ kind: "backend", host, token });
   // Lists over several servers have their connections to say which answer.
@@ -101,14 +107,12 @@ export function SwitcherPanel({ onDone, onAsk, lists, page, onSwitched }: Switch
     launchTargets.selectTarget("");
     onDone();
   };
-  const signIn = (server: SavedServer) =>
-    onAsk({ kind: "sign-in", start: { url: server.url, name: server.name, serverKey: server.key } });
   const show = (pressed: SavedServer) => {
     // A retry can have found the sign-in refused since the press.
     const server = savedServer(pressed.key) ?? pressed;
     if (!server.token) {
       signIn(server);
-    } else if (server.key === saved.key && sameOrigin(server.url, host)) {
+    } else if (server.key === saved.key && sameOrigin(server.url, of?.url ?? host)) {
       stay();
     } else {
       // Also the server on screen, once another tab has signed in to it at a new address.
@@ -117,8 +121,6 @@ export function SwitcherPanel({ onDone, onAsk, lists, page, onSwitched }: Switch
       onSwitched?.(server);
     }
   };
-
-  const edit = (server: SavedServer) => onAsk({ kind: "edit", server });
 
   const press = (server: SavedServer, action: ServerRowState["press"]) => {
     if (action === "switch") show(server);
@@ -135,9 +137,10 @@ export function SwitcherPanel({ onDone, onAsk, lists, page, onSwitched }: Switch
         launchTargets.selectTarget(row.targetId);
         onDone();
       }
-    } else if (rowKeyFor(groups, row.url) === rowKeyFor(groups, host)) {
+    } else if (rowKeyFor(groups, row.url) === rowKeyFor(groups, of?.url ?? host)) {
       // Another address of the server on screen, such as its This device row.
-      stay();
+      if (of) signIn(of);
+      else stay();
     } else {
       onAsk({ kind: "sign-in", start: { url: row.url, name: row.name } });
     }
@@ -210,7 +213,6 @@ export function SwitcherPanel({ onDone, onAsk, lists, page, onSwitched }: Switch
           </SettingsSection>
         </div>
       )}
-      {dialogs}
     </div>
   );
 }

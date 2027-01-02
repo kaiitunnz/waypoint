@@ -23,11 +23,21 @@ export interface WayBack extends ServerTrouble {
 
 const LABELS = { retry: "Retry", "sign-in": "Sign in", edit: "Edit" } as const;
 
+export interface WayBackAsk {
+  server: ListedServer;
+  action: "sign-in" | "edit";
+}
+
 // What a server not heard from offers: asking it again, signing in, or changing its address.
-export function useServerWayBack(): { wayBack: (server: ListedServer) => WayBack | null; dialogs: ReactNode } {
+// `ask` takes over the sign-in and address forms, for a caller inside a popover, which a dialog of
+// its own would close.
+export function useServerWayBack(ask?: (asked: WayBackAsk) => void): {
+  wayBack: (server: ListedServer) => WayBack | null;
+  dialogs: ReactNode;
+} {
   const { toast } = useToast();
   const [asking, setAsking] = useState<ReadonlySet<string>>(new Set());
-  const [open, setOpen] = useState<{ server: ListedServer; action: "sign-in" | "edit" } | null>(null);
+  const [open, setOpen] = useState<WayBackAsk | null>(null);
 
   async function retry({ saved, tag, data }: ListedServer) {
     const { key } = saved;
@@ -49,7 +59,7 @@ export function useServerWayBack(): { wayBack: (server: ListedServer) => WayBack
       ...trouble,
       label: LABELS[action],
       busy: asking.has(server.saved.key),
-      run: () => (action === "retry" ? void retry(server) : setOpen({ server, action })),
+      run: () => (action === "retry" ? void retry(server) : (ask ?? setOpen)({ server, action })),
     };
   };
 

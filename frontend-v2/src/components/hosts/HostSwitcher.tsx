@@ -27,6 +27,9 @@ interface HostSwitcherProps {
   lists?: boolean;
   // On a page of one server: the button is about the server alone, not an SSH target of it.
   page?: boolean;
+  // The server the button stands for where that is not the one in scope: one with no sign-in, of
+  // which nothing was read.
+  of?: SavedServer;
   // Runs once the tab has switched to another server.
   onSwitched?: (server: SavedServer) => void;
 }
@@ -49,7 +52,7 @@ export function HostSwitcher({ lists = false, ...props }: HostSwitcherProps) {
   );
 }
 
-function Switcher({ lists = false, page = false, onSwitched }: HostSwitcherProps) {
+function Switcher({ lists = false, page = false, of, onSwitched }: HostSwitcherProps) {
   const shell = useShellData();
   const phone = usePhoneLayout();
   const { connection, launchTargets } = shell;
@@ -65,7 +68,7 @@ function Switcher({ lists = false, page = false, onSwitched }: HostSwitcherProps
   const sshBlocked = activeTarget?.auth === "password" && !activeTarget.connected;
   const lamp: { state: LampState; label: string } = sshBlocked
     ? { state: "error", label: "SSH disconnected" }
-    : shell.standing === "signed-out"
+    : of || shell.standing === "signed-out"
       ? { state: "unknown", label: "Signed out" }
       : connection === "open"
       ? // The lamp stands beside a chosen SSH target's name, so it answers for the target.
@@ -80,7 +83,7 @@ function Switcher({ lists = false, page = false, onSwitched }: HostSwitcherProps
   // A button that stands for one server, and it is there, carries its lamp and SSH target.
   const lit = !button || button.lamp;
   const label = button && phone && button.unavailable > 0 ? button.short : button?.label;
-  const name = lit ? (activeTarget?.name ?? label ?? shell.saved.name) : (label ?? "");
+  const name = lit ? (activeTarget?.name ?? label ?? (of ?? shell.saved).name) : (label ?? "");
   const spoken = button ? `${button.spoken}. ${title}` : `${name}, ${lamp.label}. ${title}`;
 
   const done = () => {
@@ -116,7 +119,7 @@ function Switcher({ lists = false, page = false, onSwitched }: HostSwitcherProps
         <Icon name="chevron-down" size={15} strokeWidth={2} />
       </button>
       <Flyout open={open} onClose={() => requestOpen(false)} triggerRef={trigger} title={title} width={380} flush>
-        <SwitcherPanel onDone={done} onAsk={setAsk} lists={lists} page={page} onSwitched={onSwitched} />
+        <SwitcherPanel onDone={done} onAsk={setAsk} lists={lists} page={page} of={of} onSwitched={onSwitched} />
       </Flyout>
       {ask && askedTarget ? (
         <SshConnectDialog

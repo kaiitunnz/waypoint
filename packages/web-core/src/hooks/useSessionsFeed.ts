@@ -188,10 +188,11 @@ export function useSessionsFeed(
           if (active) setConnection("open");
           refreshAsks();
           // The socket replays the session list and asks on connect, not schedules,
-          // board or inbox activity, so a reconnect re-reads what it missed.
+          // board or inbox activity, so a reconnect re-reads what it missed. The count
+          // is read on every open, for an item posted before the socket subscribed.
+          refreshCount();
           if (opened) {
             seedSchedules(true);
-            refreshCount();
             setBoardRevision((revision) => revision + 1);
             setInboxRevision((revision) => revision + 1);
             inboxListeners.current.forEach((listener) => listener("reconnected"));

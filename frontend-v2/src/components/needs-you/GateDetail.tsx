@@ -4,6 +4,7 @@ import { gateHeadline, gateKey, gateTime, gateView } from "@waypoint/web-core/bo
 import { useServerNow } from "@waypoint/web-core/hooks/useServerNow";
 import { formatSessionTime } from "@waypoint/web-core/sessionPresentation";
 
+import { AtServer } from "@/components/shell/AtServer";
 import { SourceLine } from "@/components/sessions/SourceLine";
 import { LoadFailed } from "@/components/ui/LoadFailed";
 import { useShellData } from "@/lib/shell-data";
@@ -35,7 +36,7 @@ export function GateDetail({ id }: { id: string }) {
     <SourceLine
       lead={<SourceGlyph icon="board" />}
       name="Board"
-      kind={gateView(ticket).gate}
+      kind={<AtServer text={gateView(ticket).gate} />}
       time={<time dateTime={time}>{formatSessionTime(time, now)}</time>}
     />
   );

@@ -17,6 +17,7 @@ import { sessionHref, sessionTerminalHref } from "@waypoint/web-core/shellNav";
 import type { PendingApprovalAsk, PendingAsk, PendingPlanAsk, PendingQuestionAsk } from "@waypoint/web-core/types";
 
 import { useQuestionNotices } from "@/components/errors/useQuestionNotices";
+import { AtServer } from "@/components/shell/AtServer";
 import { ApprovalBody } from "@/components/session/attention/ApprovalBody";
 import { AskFormView } from "@/components/session/attention/AskForm";
 import { DecisionCard } from "@/components/session/attention/DecisionCard";
@@ -162,7 +163,7 @@ function AskView({ ask }: { ask: PendingAsk }) {
       lead={<StatusLamp state="needs" size="sm" flat />}
       name={ask.session_title}
       href={pointer ? href : undefined}
-      kind={agent}
+      kind={<AtServer text={agent} />}
       time={<time dateTime={ask.created_at}>{formatSessionTime(ask.created_at, now)}</time>}
     />
   );

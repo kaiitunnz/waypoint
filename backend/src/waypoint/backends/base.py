@@ -535,8 +535,21 @@ class DefaultConfigDirProviding(Protocol):
         ...
 
 
+class PaneSubmitReading(Protocol):
+    """A plugin that can tell from its pane that a typed message was submitted."""
+
+    def confirm_pane_submit(self, pane_text: str, sent_text: str) -> bool:
+        """Return whether the just-sent input has left the composer (submitted),
+        given a ``capture-pane`` snapshot of the wrapped TUI and the text that
+        was sent. Agents that render input literally check that ``sent_text``
+        no longer occupies the composer; ones that transform it (Claude wraps
+        typed text and turns image paths into ``[Image]`` chips) check that the
+        composer is empty instead."""
+        ...
+
+
 @runtime_checkable
-class PaneSubmitConfirming(Protocol):
+class PaneSubmitConfirming(PaneSubmitReading, Protocol):
     """A plugin that can read its tmux-wrapped TUI's composer to drive input
     reliably, against two failure modes of a raw ``send-keys`` submit:
 
@@ -552,7 +565,8 @@ class PaneSubmitConfirming(Protocol):
     pasting, then sends ``Enter`` and confirms the composer cleared via
     :meth:`confirm_pane_submit`, retrying the keystroke if it was swallowed.
     Agents whose composer submits synchronously simply do not implement it and
-    keep the single-``Enter`` path.
+    keep the single-``Enter`` path. An agent whose dialogs the server does not
+    recognise implements :class:`PaneInputBoxReading`.
     """
 
     def pane_ready_for_input(self, pane_text: str) -> bool:
@@ -567,17 +581,41 @@ class PaneSubmitConfirming(Protocol):
         AskUserQuestion, model/effort picker) is on screen. Such dialogs capture
         ``Enter`` to select an option, so the transport must not paste a message
         or fire the submit ``Enter`` into one — that would silently approve a
-        tool or accept a prompt. Agents that cannot read their dialogs off the
-        pane return False (the guard is then a no-op for them)."""
+        tool or accept a prompt."""
         ...
 
-    def confirm_pane_submit(self, pane_text: str, sent_text: str) -> bool:
-        """Return whether the just-sent input has left the composer (submitted),
-        given a ``capture-pane`` snapshot of the wrapped TUI and the text that
-        was sent. Agents that render input literally check that ``sent_text``
-        no longer occupies the composer; ones that transform it (Claude wraps
-        typed text and turns image paths into ``[Image]`` chips) check that the
-        composer is empty instead."""
+
+@dataclass(frozen=True)
+class PaneView:
+    """A pane's visible rows, escape sequences kept, and its terminal cursor."""
+
+    rows: tuple[str, ...]
+    cursor_visible: bool
+    cursor_x: int
+    cursor_y: int
+
+
+class InputBox(StrEnum):
+    """The input box a pane's cursor is in."""
+
+    MESSAGE = "message"
+    # Enter runs the box's text as a shell command.
+    SHELL = "shell"
+
+
+@runtime_checkable
+class PaneInputBoxReading(PaneSubmitReading, Protocol):
+    """An agent that can tell whether what is typed into its pane reaches its
+    input box.
+
+    The tmux transport types into such an agent's pane, and presses ``Enter``,
+    only where :meth:`pane_input_box` finds the box. Everything else counts as a
+    dialog, whether or not it is recognised: a dialog answers to keys, some to
+    single letters.
+    """
+
+    def pane_input_box(self, view: PaneView) -> InputBox | None:
+        """Return the box the cursor is in, or None anywhere else."""
         ...
 
 

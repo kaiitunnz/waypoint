@@ -32,6 +32,8 @@ from waypoint.backends.base import (
     ContinuingThread,
     DefaultLaunchContract,
     ForkPlan,
+    InputBox,
+    PaneView,
     PendingPlanApproval,
     SlimmedNote,
     StreamMark,
@@ -72,7 +74,7 @@ from waypoint.backends.codex.history import (
 )
 from waypoint.backends.codex.home import local_codex_home
 from waypoint.backends.codex.normalize import PLAN_DECISIONS
-from waypoint.backends.codex.pane import composer_ready, composer_submitted
+from waypoint.backends.codex.pane import composer_submitted, input_box
 from waypoint.backends.codex.permission_modes import (
     CODEX_PERMISSION_MODE_IDS,
     CODEX_PERMISSION_MODE_SPECS,
@@ -295,15 +297,8 @@ class CodexPlugin(DefaultLaunchContract):
 
         return CodexTransport(runtime, self)
 
-    def pane_ready_for_input(self, pane_text: str) -> bool:
-        return composer_ready(pane_text)
-
-    def pane_shows_blocking_dialog(self, pane_text: str) -> bool:
-        # Codex's approvals run inline in its own TUI and are not surfaced to
-        # Waypoint over the generic tmux transport, and there is no pane-dialog
-        # parser to read them off the screen, so the transport's dialog guard is
-        # a no-op here. Add detection if a collision is ever observed.
-        return False
+    def pane_input_box(self, view: PaneView) -> InputBox | None:
+        return input_box(view)
 
     def confirm_pane_submit(self, pane_text: str, sent_text: str) -> bool:
         # Over the tmux/Terminal transport the Codex TUI can absorb the submit

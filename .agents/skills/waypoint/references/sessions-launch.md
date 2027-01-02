@@ -107,6 +107,7 @@ waypoint sessions attach-tmux --tmux <target>                  # pane id (%3), s
 waypoint sessions attach-tmux --tmux <target> --backend-hint <agent-id> --title <title>
 ```
 
-Pass `--backend-hint` when the target name doesn't identify the agent. Run
-inside a Waypoint session, the attached session is yours (`sessions list
---mine`, `reap --mine`). Terminating or deleting it leaves the pane running.
+Pass `--backend-hint` when the target name doesn't identify the agent: a pane
+taken for Codex or OpenCode receives messages only while that agent's message box
+is up. Run inside a Waypoint session, the attached session is yours (`sessions
+list --mine`, `reap --mine`). Terminating or deleting it leaves the pane running.

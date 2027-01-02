@@ -51,6 +51,8 @@ from waypoint.schemas import (
     SessionStatus,
 )
 from waypoint.transports import (
+    NOT_SUBMITTED,
+    STILL_HELD,
     CompactionTransport,
     InputBlockedError,
     InputNotSubmittedError,
@@ -93,11 +95,6 @@ _CLEAR_BATCH = 200
 _CLEAR_ROUNDS = 20
 # Polls for the composer after an answer stops the turn.
 _STOP_WAIT_ATTEMPTS = 20
-_NOT_SUBMITTED = "the message was typed into the session's input but not submitted"
-_STILL_HELD = (
-    "the session's input still holds an earlier send's text; "
-    "send or clear it in the Terminal view"
-)
 _CLEAR_COMMAND = "/clear"
 _CLEAR_UNFOLLOWED_NOTE = (
     "Couldn't follow the new conversation started by /clear; "
@@ -203,9 +200,9 @@ class ClaudeTtyTransport(TmuxTransport):
         if before.holds_message(payload) or (
             occupied and unsubmitted[session.id] == payload
         ):
-            raise InputNotSubmittedError(_STILL_HELD, Leftover.ALREADY_THERE)
+            raise InputNotSubmittedError(STILL_HELD, Leftover.ALREADY_THERE)
         if occupied:
-            raise InputOccupiedError(_STILL_HELD)
+            raise InputOccupiedError(STILL_HELD)
         # Recorded until a submit or a clear is confirmed, so any other way out
         # leaves the input known to hold the text.
         unsubmitted[session.id] = payload
@@ -246,7 +243,7 @@ class ClaudeTtyTransport(TmuxTransport):
             return typed
         if typed.fingerprint == returned:
             if await self._clear_composer(target, confirmer) is _Clearing.STUCK:
-                raise InputOccupiedError(_STILL_HELD)
+                raise InputOccupiedError(STILL_HELD)
             snapshot = await self.adapter.capture_snapshot(target)
             if (cleared := pane_dialog.composer_input(snapshot)) is None:
                 raise InputBlockedError()
@@ -471,7 +468,7 @@ class ClaudeTtyTransport(TmuxTransport):
                 if entered:
                     return False
                 raise InputNotSubmittedError(
-                    f"{_NOT_SUBMITTED}; a dialog opened first, so check the "
+                    f"{NOT_SUBMITTED}; a dialog opened first, so check the "
                     "Terminal view",
                     Leftover.LEFT,
                 )
@@ -487,7 +484,7 @@ class ClaudeTtyTransport(TmuxTransport):
             await asyncio.sleep(_SUBMIT_POLL_SECONDS)
         if not entered:
             raise InputNotSubmittedError(
-                f"{_NOT_SUBMITTED}; it did not show there, so check the Terminal view",
+                f"{NOT_SUBMITTED}; it did not show there, so check the Terminal view",
                 Leftover.LEFT,
             )
         typed = pane_dialog.composer_input(await self.adapter.capture_snapshot(target))
@@ -504,11 +501,11 @@ class ClaudeTtyTransport(TmuxTransport):
                 case _Clearing.CLEARED:
                     self._plugin.unsubmitted.pop(session_id, None)
                     raise InputNotSubmittedError(
-                        f"{_NOT_SUBMITTED}; it was cleared from the input",
+                        f"{NOT_SUBMITTED}; it was cleared from the input",
                         Leftover.REMOVED,
                     )
         raise InputNotSubmittedError(
-            f"{_NOT_SUBMITTED}; send or clear it in the Terminal view", Leftover.LEFT
+            f"{NOT_SUBMITTED}; send or clear it in the Terminal view", Leftover.LEFT
         )
 
     async def _clear_composer(

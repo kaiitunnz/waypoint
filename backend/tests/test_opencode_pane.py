@@ -6,7 +6,7 @@ footer at the bottom. Submitted messages echo in ``┃`` boxes higher up, but
 those carry no ``╹`` border, so submission is keyed on the sent text leaving the
 composer box."""
 
-from waypoint.backends.opencode.pane import composer_ready, composer_submitted
+from waypoint.backends.opencode.pane import composer_submitted
 
 SENT = "Reply with exactly the token X and nothing else.\n\nAttached files:\n- /tmp/a"
 
@@ -119,14 +119,6 @@ def test_empty_message_treated_as_submitted() -> None:
     assert composer_submitted("┃  Ask anything...\n╹▀▀▀", "") is True
 
 
-def test_composer_ready_when_box_drawn() -> None:
-    assert composer_ready("┃  Ask anything...\n╹▀▀▀▀▀▀▀▀") is True
-
-
-def test_composer_not_ready_while_booting() -> None:
-    assert composer_ready("starting opencode...\nno box yet") is False
-
-
 # OpenCode 2.4.1, typed but not yet sent, then just after Enter while the turn
 # runs: the echo sits above a non-box status line, the composer below it empty.
 V2_SENT = "Reply with exactly the token X and nothing else."
@@ -162,7 +154,6 @@ V2_SUBMITTED = "\n".join(
 
 
 def test_a_2x_composer_holds_the_typed_message() -> None:
-    assert composer_ready(V2_TYPED) is True
     assert composer_submitted(V2_TYPED, V2_SENT) is False
 
 
@@ -171,4 +162,5 @@ def test_a_2x_composer_is_empty_once_sent() -> None:
 
 
 def test_not_submitted_while_a_message_sent_with_control_characters_stays() -> None:
-    assert composer_submitted("  ┃  ab[Zc\n  ╹▀▀▀", "a\x03b\x1b[Zc") is False
+    pane = "  ┃  ab[Zc\n  ┃\n  ┃  Build\n  ╹▀▀▀"
+    assert composer_submitted(pane, "a\x03b\x1b[Zc") is False

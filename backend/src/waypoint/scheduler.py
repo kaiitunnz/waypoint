@@ -38,7 +38,7 @@ from waypoint.schemas import (
     SessionSource,
     SessionStatus,
 )
-from waypoint.transports import InputNotSubmittedError
+from waypoint.transports import InputBlockedError, InputNotSubmittedError
 
 if TYPE_CHECKING:
     from waypoint.runtime import SessionRuntime
@@ -946,7 +946,7 @@ class Scheduler:
                     session.id,
                     SessionInputRequest(text=schedule.initial_prompt, submit=True),
                 )
-            except InputNotSubmittedError as exc:
+            except (InputBlockedError, InputNotSubmittedError) as exc:
                 # The schedule records no session for a failed launch.
                 raise RuntimeError(
                     f"session {session.id} launched, but {exc.detail}"

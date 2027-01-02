@@ -12,7 +12,13 @@ from fastapi import FastAPI, HTTPException, status
 from pydantic import BaseModel, Field
 
 from waypoint.backends.approvals import approval_request_id, open_approval_requests
-from waypoint.backends.base import CompactionSummary, DefaultLaunchContract, ForkPlan
+from waypoint.backends.base import (
+    CompactionSummary,
+    DefaultLaunchContract,
+    ForkPlan,
+    InputBox,
+    PaneView,
+)
 from waypoint.backends.capabilities import (
     BackendCapabilities,
     ModelSource,
@@ -36,7 +42,7 @@ from waypoint.backends.opencode.normalize import (
     historical_events_from_messages,
     split_result_pictures,
 )
-from waypoint.backends.opencode.pane import composer_ready, composer_submitted
+from waypoint.backends.opencode.pane import composer_submitted, input_box
 from waypoint.backends.pictures import PictureSplit
 from waypoint.backends.plugin_config import PluginConfig, PluginLaunchTargetConfig
 from waypoint.fork_points import (
@@ -669,15 +675,8 @@ class OpenCodePlugin(DefaultLaunchContract):
 
         return OpenCodeTransport(runtime, self)
 
-    def pane_ready_for_input(self, pane_text: str) -> bool:
-        return composer_ready(pane_text)
-
-    def pane_shows_blocking_dialog(self, pane_text: str) -> bool:
-        # OpenCode's approvals run inline in its own TUI and are not surfaced to
-        # Waypoint over the generic tmux transport, and there is no pane-dialog
-        # parser to read them off the screen, so the transport's dialog guard is
-        # a no-op here. Add detection if a collision is ever observed.
-        return False
+    def pane_input_box(self, view: PaneView) -> InputBox | None:
+        return input_box(view)
 
     def confirm_pane_submit(self, pane_text: str, sent_text: str) -> bool:
         # Over the tmux/Terminal transport the OpenCode TUI can absorb the

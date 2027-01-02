@@ -3,7 +3,8 @@ submit-confirm loop. Codex renders input literally and shows a rotating ghost
 placeholder when empty, so submission is keyed on the sent text leaving the
 last ``›`` prompt line (the live composer; submitted turns echo above it)."""
 
-from waypoint.backends.codex.pane import composer_ready, composer_submitted
+from pane_input_harness import screen
+from waypoint.backends.codex.pane import composer_submitted
 
 SENT = "Reply with exactly the token X and nothing else.\n\nAttached files:\n- /tmp/a"
 
@@ -43,13 +44,18 @@ def test_empty_message_treated_as_submitted() -> None:
     assert composer_submitted("› anything", "") is True
 
 
-def test_composer_ready_when_prompt_drawn() -> None:
-    assert composer_ready("› Summarize recent commits\n  gpt-5.5 · ~/waypoint") is True
-
-
-def test_composer_not_ready_while_booting() -> None:
-    assert composer_ready("starting codex...\nno prompt yet") is False
-
-
 def test_not_submitted_while_a_message_sent_with_control_characters_stays() -> None:
     assert composer_submitted("› ab[Zc", "a\x03b\x1b[Zc") is False
+
+
+def test_the_empty_composers_suggestion_is_not_the_message() -> None:
+    # "Ask Codex to do anything", drawn dim, holds the letters of "hi".
+    assert composer_submitted(screen("codex_empty"), "hi") is True
+    assert composer_submitted(screen("codex_typed"), "half a message") is False
+
+
+def test_the_rows_under_the_first_are_the_composers_too() -> None:
+    # 0.140.0 and older draw no rule under it, and a dim footer.
+    pane = "› first\n  second\n\n  \x1b[2m? for shortcuts\x1b[0m"
+    assert composer_submitted(pane, "first\nsecond") is False
+    assert composer_submitted(pane, "shortcuts") is True

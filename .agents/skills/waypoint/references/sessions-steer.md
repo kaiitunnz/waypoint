@@ -14,11 +14,12 @@ a failed restore, once the session is reconnected. While the scheduler is held
 (`references/scheduling.md`), no held message goes out on its own; `release`
 and `release-all` still deliver.
 
-A send to a `claude_tty` session exits 1 with a `409` when the message was not,
-or may not have been, submitted, or when an earlier send's text is still in the
-input box. If the error says it was cleared from the input, send again. Otherwise
-text may be left in the box: have the human submit or clear it in the Terminal
-view, then send again unless the agent already got this message.
+A send to a `claude_tty` session, or a generic tmux Codex or OpenCode one, exits
+1 with a `409` when the message was not, or may not have been, submitted, or
+when an earlier send's text is still in the input box. If the error says it was
+cleared from the input, send again. Otherwise text may be left in the box: have
+the human submit or clear it in the Terminal view, then send again unless the
+agent already got this message.
 
 ## Shell commands
 

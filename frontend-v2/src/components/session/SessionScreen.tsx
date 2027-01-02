@@ -53,6 +53,7 @@ import { cx } from "@/lib/cx";
 import { usePointerUI } from "@/lib/layout";
 import { useLocalSetting } from "@/lib/local-setting";
 import { useServerRouter } from "@/lib/server-router";
+import { useAskingSessions } from "@/lib/server-connections";
 import { useSessionsData, useShellData } from "@/lib/shell-data";
 import { useTrimLimit } from "@/lib/transcript-trim";
 import { useFailureToast } from "@/lib/useFailureToast";
@@ -381,7 +382,8 @@ export function SessionScreen({ id, initialView, onViewChange, assistant, headin
 
   const asking = feed.askSessionIds.has(id);
   const standing = session ? sessionStanding(session, asking || (pendingQuestions?.questions.length ?? 0) > 0, connection) : null;
-  const othersNeedYou = feed.askSessionIds.size - (asking ? 1 : 0);
+  const askingSessions = useAskingSessions();
+  const othersNeedYou = Math.max(0, askingSessions - (asking ? 1 : 0));
 
   const fullHeader = pointer && !narrowHeader;
   const viewSwitch = hasPane || terminalOnly ? <ViewSwitch value={activeView} onChange={switchView} variant={fullHeader ? "text" : "icon"} terminalOnly={terminalOnly} /> : null;

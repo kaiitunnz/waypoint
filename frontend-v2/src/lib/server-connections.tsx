@@ -85,10 +85,32 @@ export function useAllServerData(): ReadonlyMap<string, ServerData> {
   );
 }
 
+const NOTHING_WAITING: NeedsCounts = { all: 0, sessions: 0, inbox: 0, board: 0 };
+let waiting = NOTHING_WAITING;
+
+// The same object for as long as it counts the same: the navigation reads it.
+function waitingEverywhere(): NeedsCounts {
+  const next = sumCounts([...held.values()].map((data) => data.shell.waiting));
+  if (next.all !== waiting.all || next.sessions !== waiting.sessions || next.inbox !== waiting.inbox || next.board !== waiting.board) {
+    waiting = next;
+  }
+  return waiting;
+}
+
 // Everything waiting on the human, on every server.
 export function useWaitingEverywhere(): NeedsCounts {
-  const all = useAllServerData();
-  return useMemo(() => sumCounts([...all.values()].map((data) => data.shell.waiting)), [all]);
+  return useSyncExternalStore(subscribe, waitingEverywhere, () => NOTHING_WAITING);
+}
+
+function askingEverywhere(): number {
+  let count = 0;
+  for (const data of held.values()) count += data.sessions.askSessionIds.size;
+  return count;
+}
+
+// How many sessions, on every server, are waiting for an answer.
+export function useAskingSessions(): number {
+  return useSyncExternalStore(subscribe, askingEverywhere, () => 0);
 }
 
 // The server the app stands on where a page names none: the tab's, else the one used last of those

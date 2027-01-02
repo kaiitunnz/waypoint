@@ -135,6 +135,7 @@ describe("isCompleteHost", () => {
     expect(isCompleteHost("10.0.4.")).toBe(false);
     expect(isCompleteHost("10.0.4.12")).toBe(true);
     expect(isCompleteHost("10.0.4.12.5")).toBe(false);
+    expect(isCompleteHost("300.1.1.1")).toBe(false);
   });
 
   it("accepts names and rejects empty or dangling ones", () => {

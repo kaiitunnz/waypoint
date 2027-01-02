@@ -45,9 +45,7 @@ export function addressUrl(text: string, pageProtocol: BackendProtocol, portFor:
   const parsed = parseAddress(text);
   if (!parsed || !isCompleteHost(parsed.hostname)) return null;
   const { hostname } = parsed;
-  const url = buildBackendUrl({ protocol: parsed.protocol ?? pageProtocol, hostname, port: parsed.port ?? portFor(hostname) });
-  // A host can look finished and still be none, as 300.1.1.1 is.
-  return splitBackendUrl(url) ? url : null;
+  return buildBackendUrl({ protocol: parsed.protocol ?? pageProtocol, hostname, port: parsed.port ?? portFor(hostname) });
 }
 
 // The shortest text `addressUrl` reads back as `url`, for a field filled from a known address.
@@ -96,10 +94,11 @@ export function isCompleteHost(hostname: string): boolean {
   if (!hostname || hostname.endsWith(".")) {
     return false;
   }
-  if (/^[\d.]+$/.test(hostname)) {
-    return /^(?:\d{1,3}\.){3}\d{1,3}$/.test(hostname);
+  if (/^[\d.]+$/.test(hostname) && !/^(?:\d{1,3}\.){3}\d{1,3}$/.test(hostname)) {
+    return false;
   }
-  return true;
+  // A host can look whole and still be none, as 300.1.1.1 is.
+  return splitBackendUrl(`http://${hostname}`) !== null;
 }
 
 export interface ParsedAddress {

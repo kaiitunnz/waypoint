@@ -189,8 +189,8 @@ Run `waypoint notifications status` to see channel health and delivery counts.
   signal is off. A suppressed message is intentionally not sent.
 - **The Open button asks for login or 404s** — expected: links carry no token,
   so log in as usual. A 404 means `public_base_url` is wrong, the item or
-  session was deleted, or the app is showing another server: switch to the one
-  that sent the message.
+  session was deleted, or, in the v1 app, that it is on another server than the
+  one that sent the message: switch to that one.
 
 ## Limitations (v1)
 

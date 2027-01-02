@@ -68,7 +68,8 @@ CREATE TABLE IF NOT EXISTS link_ends (
     key TEXT NOT NULL,
     ours INTEGER NOT NULL,
     theirs INTEGER NOT NULL,
-    since TEXT NOT NULL
+    since TEXT NOT NULL,
+    hidden INTEGER NOT NULL DEFAULT 0
 );
 
 -- Each message a link handed in: its outcome is NULL while the message is in hand.
@@ -359,6 +360,13 @@ class LinkStore:
             ).fetchone()
         return None if row is None else _end(row)
 
+    def hide_end(self, server_id: str) -> None:
+        """Off the list; the other server is still to be told."""
+        with self._writing():
+            self._conn.execute(
+                "UPDATE link_ends SET hidden = 1 WHERE server_id = ?", (server_id,)
+            )
+
     def delete_end(self, server_id: str) -> None:
         with self._writing():
             self._conn.execute(
@@ -473,6 +481,7 @@ def _attempt(row: sqlite3.Row) -> Attempt:
 
 def _end(row: sqlite3.Row) -> PendingEnd:
     return PendingEnd(
+        hidden=bool(row["hidden"]),
         server_id=row["server_id"],
         name=row["name"],
         address=row["address"],

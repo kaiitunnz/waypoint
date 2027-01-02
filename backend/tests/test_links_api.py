@@ -181,6 +181,25 @@ async def test_a_half_made_link_can_be_removed_while_the_other_side_is_away(
     assert ended["ended_at"] and not ended["outgoing"] and not ended["incoming"]
 
 
+async def test_a_removed_row_taken_off_the_list_still_tells_the_other_server(
+    network: Network, alpha: Server, beta: Server
+) -> None:
+    await link(alpha, beta)
+    network.away.add(beta.host)
+    await alpha.request("DELETE", f"/api/links/{beta.id}")
+    assert (await views(alpha))["beta"]["unheard"] is True
+
+    hidden = await alpha.request("DELETE", f"/api/links/{beta.id}")
+
+    assert hidden.status_code == 204, hidden.text
+    assert await views(alpha) == {}
+    assert (await views(beta))["alpha"]["ended_at"] is None
+    network.away.clear()
+    await alpha.request("POST", "/api/links/check")
+    assert (await views(beta))["alpha"]["ended_at"]
+    assert await views(alpha) == {}
+
+
 async def test_two_linkings_that_cross_leave_no_half(
     alpha: Server, beta: Server
 ) -> None:

@@ -75,3 +75,5 @@ class PendingEnd(BaseModel):
     ours: bool
     theirs: bool
     since: datetime
+    # Taken off the list. A later ending with the same server lists it again.
+    hidden: bool = False

@@ -112,9 +112,12 @@ class LinkService:
         links = {link.server_id: link for link in self._store.all()}
         attempts = {attempt.server_id: attempt for attempt in self._store.attempts()}
         ends = {end.server_id: end for end in self._store.ends()}
+        # A removed row the human took off the list.
+        listed = links.keys() | attempts.keys()
+        listed |= {id for id, end in ends.items() if not end.hidden}
         waiting = self._storage.held_counts_by_server()
         views = []
-        for server_id in links.keys() | attempts.keys() | ends.keys():
+        for server_id in listed:
             link = links.get(server_id)
             attempt = attempts.get(server_id)
             end = ends.get(server_id)
@@ -266,8 +269,8 @@ class LinkService:
         if link is None and attempt is None:
             if end is None:
                 raise _unknown_link()
-            # Stop trying to tell it.
-            self._store.delete_end(server_id)
+            # Only the telling is left, which goes on out of sight.
+            self._store.hide_end(server_id)
             return
         if way != "both" and (
             link is None or (link.outgoing if way == "out" else link.incoming) is None

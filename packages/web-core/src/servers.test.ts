@@ -202,7 +202,7 @@ describe("one server, one entry", () => {
     store.identify("told", info("a", "studio-mac"));
 
     expect(store.getSnapshot().servers.map((server) => [server.key, server.id, server.name])).toEqual([[old.key, "a", "studio-mac"]]);
-    expect(onDropped.getSnapshot()).toMatchObject({ current: null, gone: true, token: "" });
+    expect(onDropped.getSnapshot()).toMatchObject({ current: { key: old.key }, gone: false });
   });
 
   it("keeps the entry on screen when another turns out to be the same server", () => {
@@ -337,7 +337,7 @@ describe("signing out", () => {
     expect(forgotten).toEqual([A]);
   });
 
-  it("leaves the others signed in, and shows in every tab on that server", () => {
+  it("leaves the others signed in, and moves every tab on that server to one of them", () => {
     const { tab, keys } = device();
     const store = tab();
     const a = signIn(store, A, "ta", info("a"));
@@ -350,7 +350,7 @@ describe("signing out", () => {
 
     expect(keys).toEqual({ host: B, token: "tb" });
     expect(store.getSnapshot()).toMatchObject({ host: B, token: "tb" });
-    expect(other.getSnapshot()).toMatchObject({ current: null, gone: true });
+    expect(other.getSnapshot()).toMatchObject({ host: B, token: "tb", gone: false });
     expect(tab().getSnapshot().host).toBe(B);
   });
 
@@ -370,10 +370,84 @@ describe("signing out", () => {
     expect(keys).toEqual({ host: A, token: "ta" });
   });
 
+  it("leaves a tab with nowhere to go where every other sign-in has run out", () => {
+    const { tab } = device();
+    const store = tab();
+    const a = signIn(store, A, "ta", info("a"));
+    signIn(store, B, "tb", info("b"));
+    store.refused("tb", B);
+    store.switchTo(a.key);
+
+    store.signOut(a.key);
+
+    expect(store.getSnapshot()).toMatchObject({ current: null, gone: true, token: "" });
+  });
+
   it("does nothing for an entry already gone", () => {
     const { tab } = device();
 
     expect(tab().signOut("nope")).toBeNull();
+  });
+});
+
+describe("listing one server alone", () => {
+  function two() {
+    const held = device();
+    const store = held.tab();
+    const a = signIn(store, A, "ta", info("a"));
+    const b = signIn(store, B, "tb", info("b"));
+    return { ...held, store, a, b };
+  }
+
+  it("shows that server in this tab until every server is listed again", () => {
+    const { store, a } = two();
+
+    store.filterTo(a.key);
+    expect(store.getSnapshot()).toMatchObject({ host: A, filtered: true });
+    // A switch moves the filter with the tab.
+    store.switchTo(a.key);
+    expect(store.getSnapshot().filtered).toBe(true);
+
+    store.filterTo(null);
+    expect(store.getSnapshot()).toMatchObject({ host: A, filtered: false });
+  });
+
+  it("is each tab's own, and a new tab opens as the last choice left it", () => {
+    const { store, a, b, tab } = two();
+    const other = tab();
+    other.getSnapshot();
+
+    store.filterTo(a.key);
+
+    expect(other.getSnapshot()).toMatchObject({ host: B, filtered: false });
+    expect(tab().getSnapshot()).toMatchObject({ host: A, filtered: true });
+    other.switchTo(b.key);
+    expect(tab().getSnapshot()).toMatchObject({ host: B, filtered: false });
+  });
+
+  it("holds through a sign-in, which shows the server signed in to", () => {
+    const { store, a } = two();
+    store.filterTo(a.key);
+
+    signIn(store, C, "tc", info("c"));
+
+    expect(store.getSnapshot()).toMatchObject({ host: C, filtered: true });
+  });
+
+  it("ends with its server, and where one server is left", () => {
+    const { store, a, b, tab } = two();
+    signIn(store, C, "tc", info("c"));
+    store.filterTo(a.key);
+
+    store.signOut(a.key);
+    expect(store.getSnapshot()).toMatchObject({ host: C, filtered: false });
+    expect(tab().getSnapshot().filtered).toBe(false);
+
+    store.filterTo(b.key);
+    store.signOut(store.getSnapshot().servers.find((server) => server.id === "c")!.key);
+    expect(store.getSnapshot()).toMatchObject({ host: B, filtered: false });
+    signIn(store, C, "tc2", info("c"));
+    expect(store.getSnapshot().filtered).toBe(false);
   });
 });
 

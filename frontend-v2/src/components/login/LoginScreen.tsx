@@ -84,6 +84,8 @@ export function LoginScreen() {
   // Null until edited, so the Name field shows what the chosen saved server is called.
   const [typedName, setTypedName] = useState<string | null>(null);
   const [down, setDown] = useState<Down | null>(null);
+  // The notice is about the server the screen opened for: another one's password step drops it.
+  const [elsewhere, setElsewhere] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
   const { connect, clear, busy, nameError, passwordError } = useConnect();
 
@@ -114,6 +116,7 @@ export function LoginScreen() {
     if (!next) return;
     setChoice(next.choice);
     setPortText(next.portText);
+    setElsewhere(!sameOrigin(address, defaultHost));
     setPassword("");
     setTypedName(null);
     clear();
@@ -147,6 +150,7 @@ export function LoginScreen() {
       return;
     }
     if (address.hostname !== choice?.hostname) setPassword("");
+    setElsewhere(address.hostname !== start?.choice.hostname || address.portText !== start.portText);
     setChoice({ name: address.hostname, protocol: address.protocol, hostname: address.hostname });
     setPortText(address.portText);
     if (!multiColumn) setStep("password");
@@ -276,7 +280,7 @@ export function LoginScreen() {
         </header>
         <div className={styles.passScreen}>
           <h1 className={styles.signinTitle}>Sign in</h1>
-          {noticeLine}
+          {elsewhere ? null : noticeLine}
           {form}
         </div>
       </main>

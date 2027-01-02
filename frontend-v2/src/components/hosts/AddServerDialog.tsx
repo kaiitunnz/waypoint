@@ -74,7 +74,7 @@ export function AddServerDialog({ start, onClose, onConnected, onSignOut }: AddS
               }}
             />
           </Field>
-          <p className={styles.example}>e.g. https://build-box:8787</p>
+          <p className={styles.example}>e.g. https://build-box.tailnet.ts.net:8787</p>
         </div>
         <p className={styles.used} role="status">
           {url && splitBackendUrl(url) ? (

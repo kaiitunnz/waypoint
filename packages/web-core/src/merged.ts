@@ -47,6 +47,17 @@ export const sessionRow = (server: ServerTag, session: SessionRecord): SessionRo
 
 export const sessionRowKey = (row: SessionRow): string => rowKey(row.server.key, row.session.id);
 
+// The sessions of `rows` by server key, each server's in the order given.
+export function sessionsByServer(rows: readonly SessionRow[]): ReadonlyMap<string, SessionRecord[]> {
+  const byServer = new Map<string, SessionRecord[]>();
+  for (const { server, session } of rows) {
+    const held = byServer.get(server.key);
+    if (held) held.push(session);
+    else byServer.set(server.key, [session]);
+  }
+  return byServer;
+}
+
 // Newest first. One server's own rows order as that server's list does: the written time breaks
 // a tie within a millisecond.
 export function rowsByRecency(a: SessionRow, b: SessionRow): number {
@@ -112,12 +123,16 @@ export interface ExitedPart {
   total: number;
 }
 
-// The newest `limit` of every server's exited sessions, pinned ones first. Each part holds at least
-// `limit` rows, or all its server has, so these are the newest of all; a server not yet read holds
-// nothing back.
-export function mergeExited(parts: readonly ExitedPart[], limit: number): { rows: SessionRow[]; total: number } {
+// The newest `limit` of every server's exited sessions, pinned ones first, in `pinnedOrder`. Each
+// part holds at least `limit` rows, or all its server has, so these are the newest of all; a server
+// not yet read holds nothing back.
+export function mergeExited(
+  parts: readonly ExitedPart[],
+  limit: number,
+  pinnedOrder: (a: SessionRow, b: SessionRow) => number = rowsByPin,
+): { rows: SessionRow[]; total: number } {
   const all = parts.flatMap((part) => part.rows);
-  const pinned = all.filter((row) => row.session.pinned_at).sort(rowsByPin);
+  const pinned = all.filter((row) => row.session.pinned_at).sort(pinnedOrder);
   const rest = all.filter((row) => !row.session.pinned_at).sort(rowsByRecency);
   return { rows: [...pinned, ...rest].slice(0, limit), total: parts.reduce((sum, part) => sum + part.total, 0) };
 }
@@ -190,6 +205,29 @@ export const standingStale = (standing: ServerStanding): boolean => standing !==
 export function staleWord(standing: ServerStanding): string | null {
   if (!standingStale(standing)) return null;
   return standing === "signed-out" ? "Signed out" : "Away";
+}
+
+export interface ServerTrouble {
+  // Stands where the server's address would.
+  word: string;
+  sentence: string;
+  // The way back.
+  action: "retry" | "sign-in" | "edit";
+}
+
+// What is said of a server not heard from, and what helps; null for one that is there or being
+// asked.
+export function serverTrouble(standing: ServerStanding, name: string): ServerTrouble | null {
+  switch (standing) {
+    case "signed-out":
+      return { word: "Signed out", sentence: `Signed out of ${name}.`, action: "sign-in" };
+    case "away":
+      return { word: "Not answering", sentence: `${name} is not answering.`, action: "retry" };
+    case "needs-https":
+      return { word: "Needs https", sentence: `This page is on https, so ${name} needs https too.`, action: "edit" };
+    default:
+      return null;
+  }
 }
 
 // ─── The server button ───

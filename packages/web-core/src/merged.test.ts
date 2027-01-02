@@ -15,7 +15,9 @@ import {
   serversButton,
   serverStanding,
   serverTime,
+  serverTrouble,
   sessionRow,
+  sessionsByServer,
   staleWord,
   standingStale,
   sumCounts,
@@ -91,6 +93,19 @@ describe("merged sessions", () => {
 
 const exited = (from: ServerTag, id: string, minutes: number, extra: Partial<SessionRecord> = {}) =>
   written(from, id, minutes, { status: "exited", ...extra });
+
+describe("rows by server", () => {
+  it("keeps each server's sessions apart, in the order given", () => {
+    const a = server("a");
+    const b = server("b");
+    const session = (id: string) => ({ id, last_event_at: "2026-12-01T12:00:00Z", pinned_at: null }) as SessionRecord;
+    const grouped = sessionsByServer([sessionRow(a, session("2")), sessionRow(b, session("1")), sessionRow(a, session("1"))]);
+    expect([...grouped].map(([key, sessions]) => [key, sessions.map((held) => held.id)])).toEqual([
+      ["a", ["2", "1"]],
+      ["b", ["1"]],
+    ]);
+  });
+});
 
 describe("merged exited sessions", () => {
   it("shows the newest of every server, pinned first, and sums the totals", () => {
@@ -219,6 +234,15 @@ describe("naming a server", () => {
   it("gives the word a row of a server not heard from says in place of its state", () => {
     expect([staleWord("online"), staleWord("loading")]).toEqual([null, null]);
     expect([staleWord("away"), staleWord("needs-https"), staleWord("signed-out")]).toEqual(["Away", "Away", "Signed out"]);
+  });
+});
+
+describe("a server not heard from", () => {
+  it("says what is wrong with it and what helps", () => {
+    expect([serverTrouble("online", "a"), serverTrouble("loading", "a")]).toEqual([null, null]);
+    expect(serverTrouble("away", "a")).toEqual({ word: "Not answering", sentence: "a is not answering.", action: "retry" });
+    expect(serverTrouble("signed-out", "a")).toMatchObject({ word: "Signed out", action: "sign-in" });
+    expect(serverTrouble("needs-https", "a")).toMatchObject({ word: "Needs https", action: "edit" });
   });
 });
 

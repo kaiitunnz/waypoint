@@ -255,12 +255,14 @@ export function buildHostGroups({
   for (const peer of available?.peers ?? []) {
     if (peer === selfPeer) continue;
     const port = portForHost([peer.ip, peer.dns_name, peer.name], recents);
+    // A certificate names a machine by its tailnet name, never by its address.
+    const hostname = protocol === "https" ? (peer.dns_name ?? peer.ip) : peer.ip;
     const row = makeRow({
       name: peer.name,
-      url: buildBackendUrl({ protocol, hostname: peer.ip, port }),
+      url: buildBackendUrl({ protocol, hostname, port }),
       online: peer.online ? "online" : "offline",
       lastUsedAt: null,
-      extraSearch: [peer.dns_name, peer.os],
+      extraSearch: [peer.dns_name, peer.ip, peer.os],
     });
     const at = `${peer.ip}:${port}`;
     if (claimed.has(row.key) || claimedPeerPorts.has(at) || savedPeerPorts.has(at)) continue;

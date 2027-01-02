@@ -460,3 +460,25 @@ describe("a saved server's row", () => {
     expect(serverRowState(true, "needs-https", "online")).toEqual({ lamp: "offline", note: "Needs https", press: "explain" });
   });
 });
+
+describe("a found machine's address", () => {
+  const snapshot = {
+    available: true,
+    error: null,
+    peers: [
+      { name: "nas", dns_name: "nas.tail1.ts.net", ip: "100.92.1.9", online: true, os: "linux", is_self: false },
+      { name: "bare", dns_name: null, ip: "100.92.1.10", online: true, os: null, is_self: false },
+    ],
+  };
+  const urls = (protocol: "http" | "https") =>
+    buildHostGroups({ pageHost: "localhost", protocol, snapshot, recents: [] }).online.map((row) => row.url);
+
+  it("is its tailnet name on an https page, which a certificate can name", () => {
+    expect(urls("https")).toEqual(["https://100.92.1.10:8787", "https://nas.tail1.ts.net:8787"]);
+    expect(buildHostGroups({ pageHost: "localhost", protocol: "https", snapshot, recents: [], query: "100.92.1.9" }).online).toHaveLength(1);
+  });
+
+  it("is its address on an http page", () => {
+    expect(urls("http")).toEqual(["http://100.92.1.10:8787", "http://100.92.1.9:8787"]);
+  });
+});

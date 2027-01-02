@@ -32,6 +32,7 @@ from fastapi.responses import (
 )
 from pydantic import TypeAdapter
 
+from waypoint import __version__
 from waypoint.asyncio_tasks import cancel_and_wait
 from waypoint.auth import TokenStore, keep_cli_token, require_token
 from waypoint.backends import BackendRegistry
@@ -123,6 +124,8 @@ from waypoint.schemas import (
     SchedulePreviewRequest,
     SchedulePreviewResponse,
     SchedulerState,
+    ServerInfo,
+    ServerUpdateRequest,
     SessionAnswerQuestionRequest,
     SessionApprovalRequest,
     SessionAttachRequest,
@@ -419,6 +422,28 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid password"
             )
         return context.tokens.issue()
+
+    @app.post("/api/auth/logout", status_code=status.HTTP_204_NO_CONTENT)
+    async def logout(token: Annotated[str, Depends(token_dependency())]) -> None:
+        context.storage.delete_token(token)
+
+    def server_info() -> ServerInfo:
+        identity = context.storage.server_identity()
+        return ServerInfo(id=identity.id, name=identity.name, version=__version__)
+
+    @app.get("/api/server", response_model=ServerInfo)
+    async def get_server(
+        _: Annotated[str, Depends(token_dependency())],
+    ) -> ServerInfo:
+        return server_info()
+
+    @app.patch("/api/server", response_model=ServerInfo)
+    async def update_server(
+        request: ServerUpdateRequest,
+        _: Annotated[str, Depends(token_dependency())],
+    ) -> ServerInfo:
+        context.storage.rename_server(request.name)
+        return server_info()
 
     @app.get("/api/me", response_model=MeResponse)
     async def me(_: Annotated[str, Depends(token_dependency())]) -> MeResponse:

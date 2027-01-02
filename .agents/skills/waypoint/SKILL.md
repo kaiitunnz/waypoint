@@ -22,6 +22,8 @@ trusting any flag list reproduced in this skill.
 ## Common Routing
 
 - Read session state or transcript: see `references/sessions-read.md`; list importable threads with `waypoint backends threads <backend>`, import one with `waypoint sessions import <backend> --thread-id <id>` (replays the thread's prior conversation into the new session by default; pass `--no-import-history` to start empty), or pipe just the assistant text with `waypoint sessions output <session-id> --text`.
+- Reach a session on another server the human has linked (`<id>@<server>`,
+  `waypoint servers list`): see `references/linked-servers.md`.
 - Launch a new coding agent, or attach an existing tmux pane as a session
   (`sessions attach-tmux`): see `references/sessions-launch.md`.
 - Fork or clone a session, revive an exited one (`reattach`, `resume`), or

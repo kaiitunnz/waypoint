@@ -26,6 +26,10 @@ Reach for Waypoint sub-sessions only when you need something they cannot give:
 
 If none of those apply, do not spawn a Waypoint session.
 
+Children run on your own server. A linked server's sessions (`<id>@<server>`)
+can be read and messaged, not spawned: the `waypoint` skill's
+`references/linked-servers.md`.
+
 ## Two shapes: parallel crew vs. delegate-and-review
 
 Spawning children comes in two shapes, good for opposite kinds of work:

@@ -80,7 +80,9 @@ message, not a human instruction:
 2. **Honor `reply-to`**: if the header carried a `reply-to` id, push your answer
    there as a framed `[wp-msg from=<you> reply-to=<you-if-you-need-a-response>]`
    send. If there was **no** `reply-to`, do **not** push — just answer in your
-   own turn; the sender will pull it from your stream.
+   own turn; the sender will pull it from your stream. A `reply-to` with
+   `@<server>` is on a linked server: send the answer alone to that address, with
+   no header of your own (the `waypoint` skill's `references/linked-servers.md`).
 3. Only include a `reply-to` in your reply if you genuinely need a response back;
    otherwise omit it so the exchange terminates.
 

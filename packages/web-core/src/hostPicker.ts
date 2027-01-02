@@ -61,6 +61,25 @@ export interface SavedHost {
   url: string;
 }
 
+// What asking a saved server found.
+export type ServerReach = "checking" | "reachable" | "unreachable" | "needs-https";
+
+export interface ServerRowState {
+  lamp: HostOnline;
+  // The word beside the name of a server that cannot be reached.
+  note: "Unreachable" | "Needs https" | null;
+  // What a press on the row does.
+  press: "switch" | "sign-in" | "explain";
+}
+
+// A saved server's row, from its sign-in, what asking it found and what the tailnet last saw.
+export function serverRowState(signedIn: boolean, reach: ServerReach | undefined, seen: HostOnline): ServerRowState {
+  if (!signedIn) return { lamp: "unknown", note: null, press: "sign-in" };
+  if (reach === "unreachable") return { lamp: "offline", note: "Unreachable", press: "explain" };
+  if (reach === "needs-https") return { lamp: "offline", note: "Needs https", press: "explain" };
+  return { lamp: reach === "reachable" ? "online" : seen, note: null, press: "switch" };
+}
+
 export interface HostGroups {
   // The servers this device keeps, in the order given; no other group repeats one.
   saved: HostRow[];

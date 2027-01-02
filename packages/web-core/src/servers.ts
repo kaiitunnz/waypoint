@@ -175,6 +175,8 @@ export function createServerStore({
   let unsavedTab: string | null = null;
   let adopted = false;
   let cached: { signature: string; snapshot: ServersSnapshot } | null = null;
+  // Names asked for at a sign-in, by its token, until the server has been given them.
+  const renames = new Map<string, string>();
 
   const emit = () => {
     for (const listener of listeners) listener();
@@ -316,9 +318,23 @@ export function createServerStore({
 
   // A sign-in that succeeded: the server's own id makes one entry of all its addresses, and an
   // address belongs to the server last signed in to there. `name` is what to call a server too old
-  // to say. The tab shows it.
-  function signedIn({ url, token, info, name }: { url: string; token: string; info: ServerInfo | null; name: string }): SavedServer {
+  // to say, and `typed` the name the person gave it there. The tab shows it.
+  function signedIn({
+    url,
+    token,
+    info,
+    name,
+    typed = "",
+  }: {
+    url: string;
+    token: string;
+    info: ServerInfo | null;
+    name: string;
+    typed?: string;
+  }): SavedServer {
     adopt();
+    // The server keeps its own name until it is told; one too old to have it is named here alone.
+    if (typed && typed !== info?.name) renames.set(token, typed);
     let saved: SavedServer | null = null;
     update((state) => {
       const known =
@@ -329,7 +345,7 @@ export function createServerStore({
         id: info?.id ?? known?.id ?? null,
         url,
         token,
-        name: info?.name ?? known?.name ?? name,
+        name: info?.name ?? (typed || known?.name || name),
         lastUsedAt: now(),
       };
       const replaced = (other: SavedServer) =>
@@ -347,6 +363,13 @@ export function createServerStore({
     mirror();
     emit();
     return server;
+  }
+
+  // The name to give the server signed in with `token`, answered once.
+  function takeRename(token: string): string | null {
+    const name = renames.get(token) ?? null;
+    renames.delete(token);
+    return name;
   }
 
   // What the server signed in with `token` says of itself.
@@ -398,7 +421,7 @@ export function createServerStore({
     emit();
   }
 
-  return { getSnapshot, subscribe, switchTo, signedIn, identify, signOut, refused };
+  return { getSnapshot, subscribe, switchTo, signedIn, takeRename, identify, signOut, refused };
 }
 
 export type ServerStore = ReturnType<typeof createServerStore>;

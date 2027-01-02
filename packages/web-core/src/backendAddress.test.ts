@@ -5,6 +5,8 @@ import {
   formatAddress,
   isCompleteHost,
   isLoopbackHost,
+  addressText,
+  addressUrl,
   needsHttps,
   parseAddress,
   parsePort,
@@ -158,5 +160,41 @@ describe("needsHttps", () => {
   it("reads loopback names only as themselves", () => {
     expect(isLoopbackHost("127.0.0.1.example.com")).toBe(false);
     expect(isLoopbackHost("notlocalhost")).toBe(false);
+  });
+});
+
+describe("the add-server form's address", () => {
+  const usual = () => 8787;
+
+  it.each([
+    ["build-box", "http", "http://build-box:8787"],
+    ["build-box:9000", "http", "http://build-box:9000"],
+    ["100.84.3.19", "https", "https://100.84.3.19:8787"],
+    ["https://build-box", "http", "https://build-box"],
+    ["http://build-box", "https", "http://build-box"],
+    ["https://build-box:8787/", "http", "https://build-box:8787"],
+  ] as const)("reads %s on a %s page", (text, protocol, url) => {
+    expect(addressUrl(text, protocol, usual)).toBe(url);
+  });
+
+  it.each(["", "100.84", "a b", "ftp://build-box", "build-box:0"])("waits for more than %j", (text) => {
+    expect(addressUrl(text, "http", usual)).toBeNull();
+  });
+
+  it("takes the port last used for a host that names none", () => {
+    expect(addressUrl("build-box", "http", () => 9000)).toBe("http://build-box:9000");
+  });
+
+  it.each(["http://100.92.1.9:8787", "http://nas:9000", "https://nas:8787", "https://nas", "http://nas"])(
+    "fills the field so that it reads back as %s",
+    (url) => {
+      expect(addressUrl(addressText(url, "http", usual), "http", usual)).toBe(url);
+    },
+  );
+
+  it("keeps it short where the page's scheme and the usual port say the rest", () => {
+    expect(addressText("http://100.92.1.9:8787", "http", usual)).toBe("100.92.1.9");
+    expect(addressText("http://nas:9000", "http", usual)).toBe("nas:9000");
+    expect(addressText("https://nas:8787", "http", usual)).toBe("https://nas:8787");
   });
 });

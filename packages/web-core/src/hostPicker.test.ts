@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  serverRowState,
   buildHostGroups,
   buildSshRows,
   describeHost,
@@ -437,5 +438,25 @@ describe("buildHostGroups with saved servers", () => {
 
     expect(built.saved).toEqual([]);
     expect(names(built.offline)).toEqual(["beta"]);
+  });
+});
+
+describe("a saved server's row", () => {
+  it("asks for the sign-in that ran out, whatever the server does", () => {
+    expect(serverRowState(false, "unreachable", "online")).toEqual({ lamp: "unknown", note: null, press: "sign-in" });
+  });
+
+  it("switches to one that answers", () => {
+    expect(serverRowState(true, "reachable", "unknown")).toEqual({ lamp: "online", note: null, press: "switch" });
+  });
+
+  it("shows what the tailnet saw until it has been asked", () => {
+    expect(serverRowState(true, "checking", "online").lamp).toBe("online");
+    expect(serverRowState(true, undefined, "unknown").lamp).toBe("unknown");
+  });
+
+  it("says in a word why one cannot be reached", () => {
+    expect(serverRowState(true, "unreachable", "online")).toEqual({ lamp: "offline", note: "Unreachable", press: "explain" });
+    expect(serverRowState(true, "needs-https", "online")).toEqual({ lamp: "offline", note: "Needs https", press: "explain" });
   });
 });

@@ -211,6 +211,32 @@ describe("one server, one entry", () => {
   });
 });
 
+describe("a name given at sign-in", () => {
+  it("is asked of the server once, which keeps its own name until then", () => {
+    const store = device().tab();
+    store.signedIn({ url: A, token: "ta", info: info("a", "studio-mac"), name: "host", typed: "desk" });
+
+    expect(store.getSnapshot().current?.name).toBe("studio-mac");
+    expect(store.takeRename("ta")).toBe("desk");
+    expect(store.takeRename("ta")).toBeNull();
+  });
+
+  it("is not asked where the server has it already", () => {
+    const store = device().tab();
+    store.signedIn({ url: A, token: "ta", info: info("a", "desk"), name: "host", typed: "desk" });
+
+    expect(store.takeRename("ta")).toBeNull();
+  });
+
+  it("names a server too old to keep one, on this device", () => {
+    const store = device().tab();
+    signIn(store, A, "old", null, "100.101.12.7");
+    store.signedIn({ url: A, token: "ta", info: null, name: "100.101.12.7", typed: "desk" });
+
+    expect(store.getSnapshot().current?.name).toBe("desk");
+  });
+});
+
 describe("signing out", () => {
   it("leaves an ordinary recent host, and ends the sign-in it returns", () => {
     const { tab, keys, remembered, forgotten } = device();

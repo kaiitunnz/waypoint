@@ -40,6 +40,22 @@ export function needsHttps(url: string, pageProtocol: BackendProtocol): boolean 
   return pageProtocol === "https" && address?.protocol === "http" && !isLoopbackHost(address.hostname);
 }
 
+// The URL an address field's text names: the scheme in it wins, else the page's own, and where it
+// names no port `portFor` says. Null while the text is not a finished address.
+export function addressUrl(text: string, pageProtocol: BackendProtocol, portFor: (hostname: string) => number): string | null {
+  const parsed = parseAddress(text);
+  if (!parsed || !isCompleteHost(parsed.hostname)) return null;
+  const { hostname } = parsed;
+  return buildBackendUrl({ protocol: parsed.protocol ?? pageProtocol, hostname, port: parsed.port ?? portFor(hostname) });
+}
+
+// The shortest text `addressUrl` reads back as `url`, for a field filled from a known address.
+export function addressText(url: string, pageProtocol: BackendProtocol, portFor: (hostname: string) => number): string {
+  const address = splitBackendUrl(url);
+  if (!address || address.protocol !== pageProtocol) return url;
+  return address.port === portFor(address.hostname) ? address.hostname : `${address.hostname}:${address.port}`;
+}
+
 // The port is dropped only when it is the protocol default.
 export function buildBackendUrl({ protocol, hostname, port }: BackendAddress): string {
   return port === protocolDefaultPort(protocol)

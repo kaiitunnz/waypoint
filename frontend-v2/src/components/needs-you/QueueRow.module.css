@@ -52,10 +52,12 @@
   height: 18px;
 }
 
+/* A kind that would leave the name only a stub, as beside a long server name, goes under it. */
 .source {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  column-gap: 6px;
   min-width: 0;
   font-size: var(--f-meta);
   line-height: 18px;
@@ -64,6 +66,9 @@
 }
 
 .name {
+  flex: 1 1 8ch;
+  min-width: 0;
+  max-width: max-content;
   overflow: hidden;
   font-family: var(--serif);
   font-size: var(--f-body);
@@ -74,6 +79,8 @@
 
 .kind {
   flex: none;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .time {

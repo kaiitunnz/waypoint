@@ -1,6 +1,6 @@
 .source {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 8px;
   min-width: 0;
   font-size: var(--f-meta);
@@ -8,8 +8,28 @@
   color: var(--muted);
 }
 
-.name {
+/* Level with the first line. */
+.lead {
+  display: flex;
+  flex: none;
+  align-items: center;
+  height: 18px;
+}
+
+/* A kind that would leave the name only a stub, as beside a long server name, goes under it. */
+.what {
+  display: flex;
+  flex: 1 1 0;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 8px;
   min-width: 0;
+}
+
+.name {
+  flex: 1 1 8ch;
+  min-width: 0;
+  max-width: max-content;
   /* The clip box reaches past the line, so descenders show. */
   margin-block: -3px;
   padding-block: 3px;
@@ -24,6 +44,8 @@
 
 .kind {
   flex: none;
+  min-width: 0;
+  max-width: 100%;
   white-space: nowrap;
 }
 

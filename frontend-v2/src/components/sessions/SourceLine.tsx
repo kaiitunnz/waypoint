@@ -14,15 +14,17 @@ interface SourceLineProps {
 export function SourceLine({ lead, name, href, kind, time }: SourceLineProps) {
   return (
     <div className={styles.source}>
-      {lead}
-      {href ? (
-        <Link href={href} className={styles.name}>
-          {name}
-        </Link>
-      ) : (
-        <span className={styles.name}>{name}</span>
-      )}
-      <span className={styles.kind}>{kind}</span>
+      <span className={styles.lead}>{lead}</span>
+      <span className={styles.what}>
+        {href ? (
+          <Link href={href} className={styles.name}>
+            {name}
+          </Link>
+        ) : (
+          <span className={styles.name}>{name}</span>
+        )}
+        <span className={styles.kind}>{kind}</span>
+      </span>
       {time ? <span className={styles.time}>{time}</span> : null}
     </div>
   );

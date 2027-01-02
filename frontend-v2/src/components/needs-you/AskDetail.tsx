@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, type ReactNode } from "react";
 
 import { humaniseBackend } from "@waypoint/web-core/backends";
 import { useApprovalRequest } from "@waypoint/web-core/hooks/useApprovalRequest";
@@ -18,11 +18,14 @@ import type { PendingApprovalAsk, PendingAsk, PendingPlanAsk, PendingQuestionAsk
 
 import { useQuestionNotices } from "@/components/errors/useQuestionNotices";
 import { AtServer } from "@/components/shell/AtServer";
+import { useStaleWord } from "@/components/shell/useStaleWord";
 import { ApprovalBody } from "@/components/session/attention/ApprovalBody";
 import { AskFormView } from "@/components/session/attention/AskForm";
 import { DecisionCard } from "@/components/session/attention/DecisionCard";
 import { RequestWarnings } from "@/components/session/attention/RequestWarnings";
 import { AskControllerProvider, SessionContextProvider } from "@/components/session/SessionContext";
+import askStyles from "@/components/sessions/Ask.module.css";
+import { AskGone } from "@/components/sessions/AskGone";
 import { useAskLocks } from "@/components/sessions/AskLocks";
 import { SourceLine } from "@/components/sessions/SourceLine";
 import { useAskResponder } from "@/components/sessions/useAskResponder";
@@ -40,6 +43,17 @@ import styles from "./AskDetail.module.css";
 
 const NO_EVENTS: never[] = [];
 const noop = () => {};
+
+// What stands in place of the answers where the server in scope is not heard from.
+function useGone(sessionId: string): ReactNode {
+  const stale = useStaleWord();
+  if (!stale) return undefined;
+  return (
+    <div className={askStyles.goneRow}>
+      <AskGone sessionId={sessionId} word={stale} />
+    </div>
+  );
+}
 
 function QuestionDetail({ ask }: { ask: PendingQuestionAsk }) {
   const { host, token, key } = useShellData();
@@ -72,6 +86,7 @@ function QuestionDetail({ ask }: { ask: PendingQuestionAsk }) {
   const questions = useMemo(() => askUserQuestions(ask), [ask]);
   const toolUseId = ask.question.tool_use_id;
   const { entry } = askFormView(questions, controller.draft(toolUseId));
+  const gone = useGone(ask.session_id);
 
   return (
     <section className={styles.card} aria-label={ask.title}>
@@ -84,6 +99,7 @@ function QuestionDetail({ ask }: { ask: PendingQuestionAsk }) {
           formState={ask.availability}
           held={held}
           submitKey
+          gone={gone}
         />
       </AskControllerProvider>
     </section>
@@ -111,6 +127,7 @@ function RequestDetail({ ask, session, agent }: RequestDetailProps) {
   // The typed view names an edit's file, so the title need not.
   const { title: heading } = titleAndPath(askTitle(ask, session.cwd, request), view && preview?.kind === "path" ? preview.path : null, session.cwd);
   const copyText = view ? approvalCopyText(view, text) : shown ? requestText(shown.fields) : text;
+  const gone = useGone(ask.session_id);
 
   return (
     <SessionContextProvider value={context}>
@@ -128,6 +145,7 @@ function RequestDetail({ ask, session, agent }: RequestDetailProps) {
         }))}
         supportsNote={supportsNote}
         availability={ask.availability}
+        gone={gone}
         lockId={ask.id}
         // The card retries a not-ready agent itself.
         decide={(decision, note) => decideAsk(host, token, ask, decision, note, { attempts: 1 })}
@@ -156,11 +174,12 @@ function AskView({ ask }: { ask: PendingAsk }) {
   const agent = humaniseBackend(ask.session_backend, catalog);
   const askSession = useAskSessions();
   const session = askSession(ask.session_id);
+  const stale = useStaleWord();
   const terminal = ask.kind !== "question" && needsTerminal(ask, session.fromScreen);
   const href = terminal ? sessionTerminalHref(ask.session_id, serverRef) : sessionHref(ask.session_id, serverRef);
   const source = (
     <SourceLine
-      lead={<StatusLamp state="needs" size="sm" flat />}
+      lead={<StatusLamp state={stale ? "exited" : "needs"} size="sm" flat />}
       name={ask.session_title}
       href={pointer ? href : undefined}
       kind={<AtServer text={agent} />}

@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from waypoint.backends.base import PaneTypingSpec
-from waypoint.backends.pane_text import as_typed
+from waypoint.backends.pane_text import as_pasted, as_typed
 
 # tmux rejects a command over ~16 KB ("command too long").
 _COMMAND_BUDGET_BYTES = 12_000
@@ -398,12 +398,10 @@ class TmuxAdapter:
         # wrapped CLIs enable bracketed paste, and a raw multi-key burst can land
         # the caller's trailing Enter inside the composer instead of submitting.
         # A line too long for one tmux command is pasted too.
-        normalized = text.replace("\r\n", "\n").replace("\r", "\n")
-        if "\n" not in normalized and _utf8_len(normalized) <= _COMMAND_BUDGET_BYTES:
-            await self._run(
-                "send-keys", "-t", target, "-l", "--", _tmux_literal(normalized)
-            )
+        typed = as_typed(text)
+        if "\n" not in typed and _utf8_len(typed) <= _COMMAND_BUDGET_BYTES:
+            await self._run("send-keys", "-t", target, "-l", "--", _tmux_literal(typed))
             return
-        buffer_name, commands = _paste_commands(target, normalized)
+        buffer_name, commands = _paste_commands(target, as_pasted(text))
         for command in commands:
             await self._run_dropping_buffers(command, [buffer_name])

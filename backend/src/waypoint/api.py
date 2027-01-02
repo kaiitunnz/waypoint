@@ -425,7 +425,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/api/auth/logout", status_code=status.HTTP_204_NO_CONTENT)
     async def logout(token: Annotated[str, Depends(token_dependency())]) -> None:
-        context.storage.delete_token(token)
+        context.tokens.revoke(token)
 
     def server_info() -> ServerInfo:
         identity = context.storage.server_identity()

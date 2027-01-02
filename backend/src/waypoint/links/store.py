@@ -31,11 +31,13 @@ CREATE TABLE IF NOT EXISTS links (
     name TEXT NOT NULL,
     in_key_hash TEXT UNIQUE,
     in_read INTEGER,
+    in_reopen INTEGER,
     in_since TEXT,
     in_used_at TEXT,
     out_address TEXT,
     out_key TEXT,
     out_read INTEGER,
+    out_reopen INTEGER,
     out_since TEXT,
     out_used_at TEXT,
     ended_at TEXT
@@ -46,6 +48,7 @@ CREATE TABLE IF NOT EXISTS link_invites (
     server_id TEXT NOT NULL,
     name TEXT NOT NULL,
     read INTEGER NOT NULL,
+    reopen INTEGER NOT NULL,
     expires_at TEXT NOT NULL
 );
 
@@ -165,18 +168,21 @@ class LinkStore:
         with self._writing():
             self._conn.execute(
                 "INSERT OR REPLACE INTO links (server_id, name, in_key_hash, in_read, "
-                "in_since, in_used_at, out_address, out_key, out_read, out_since, "
-                "out_used_at, ended_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "in_reopen, in_since, in_used_at, out_address, out_key, out_read, "
+                "out_reopen, out_since, out_used_at, ended_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     link.server_id,
                     link.name,
                     incoming.key_hash if incoming else None,
                     incoming.read if incoming else None,
+                    incoming.reopen if incoming else None,
                     _iso(incoming.since) if incoming else None,
                     _iso(incoming.used_at) if incoming else None,
                     outgoing.address if outgoing else None,
                     outgoing.key.get_secret_value() if outgoing else None,
                     outgoing.read if outgoing else None,
+                    outgoing.reopen if outgoing else None,
                     _iso(outgoing.since) if outgoing else None,
                     _iso(outgoing.used_at) if outgoing else None,
                     _iso(link.ended_at),
@@ -230,13 +236,14 @@ class LinkStore:
     def add_invite(self, invite: Invite) -> None:
         with self._writing():
             self._conn.execute(
-                "INSERT INTO link_invites (key_hash, server_id, name, read, expires_at) "
-                "VALUES (?, ?, ?, ?, ?)",
+                "INSERT INTO link_invites (key_hash, server_id, name, read, reopen, "
+                "expires_at) VALUES (?, ?, ?, ?, ?, ?)",
                 (
                     invite.key_hash,
                     invite.server_id,
                     invite.name,
                     invite.read,
+                    invite.reopen,
                     invite.expires_at.isoformat(),
                 ),
             )
@@ -257,6 +264,7 @@ class LinkStore:
             server_id=row["server_id"],
             name=row["name"],
             read=bool(row["read"]),
+            reopen=bool(row["reopen"]),
             expires_at=datetime.fromisoformat(row["expires_at"]),
         )
 
@@ -430,6 +438,7 @@ def _link(row: sqlite3.Row) -> Link:
         incoming = Incoming(
             key_hash=row["in_key_hash"],
             read=bool(row["in_read"]),
+            reopen=bool(row["in_reopen"]),
             since=datetime.fromisoformat(row["in_since"]),
             used_at=_at(row["in_used_at"]),
         )
@@ -438,6 +447,7 @@ def _link(row: sqlite3.Row) -> Link:
             address=row["out_address"],
             key=SecretStr(row["out_key"]),
             read=bool(row["out_read"]),
+            reopen=bool(row["out_reopen"]),
             since=datetime.fromisoformat(row["out_since"]),
             used_at=_at(row["out_used_at"]),
         )

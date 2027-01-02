@@ -6,6 +6,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, SecretStr, StringConstraints
 
+from waypoint.links.records import Grants
 from waypoint.schemas import SessionStatus
 
 # The header every call between servers carries its sender's name in.
@@ -43,10 +44,10 @@ class TakeUpRequest(BaseModel):
     back: PeerWay | None = None
 
 
-class PeerLinkInfo(BaseModel):
+class PeerLinkInfo(Grants):
+    """The server asked, and what the key it was asked with allows."""
+
     server: ServerRef
-    # Whether the key it was asked with may read conversations.
-    read: bool
 
 
 class EndedWays(BaseModel):
@@ -103,11 +104,10 @@ class ProbeRequest(BaseModel):
     address: Address
 
 
-class InviteRequest(BaseModel):
-    """Mint a key for ``server`` to take up."""
+class InviteRequest(Grants):
+    """Mint a key for ``server`` to take up, allowing what is said here."""
 
     server: ServerRef
-    read: bool = True
 
 
 class InviteResponse(BaseModel):
@@ -115,38 +115,36 @@ class InviteResponse(BaseModel):
     key: str
 
 
-class LinkRequest(BaseModel):
+class LinkRequest(Grants):
     """Make the way to ``server`` with the key it minted, and the way back where
-    ``back`` says at which address it is to call this server."""
+    ``back`` says at which address it is to call this server. The grants are the
+    way back's."""
 
     server: ServerRef
     address: Address
     key: SecretStr
     back: Address | None = None
-    # Whether the way back may read conversations.
-    read: bool = True
 
 
 class LinkUpdateRequest(BaseModel):
-    # Whether the other server may read conversations here.
+    # What the other server may do here, beyond listing and messages.
     read: bool | None = None
+    reopen: bool | None = None
     # Where this server calls the other one.
     address: Address | None = None
 
 
-class OutgoingView(BaseModel):
+class OutgoingView(Grants):
     """This server reaches the other one."""
 
     address: str
-    read: bool
     since: datetime
     used_at: datetime | None = None
 
 
-class IncomingView(BaseModel):
+class IncomingView(Grants):
     """The other server reaches this one."""
 
-    read: bool
     since: datetime
     used_at: datetime | None = None
 

@@ -158,7 +158,7 @@ def link_routes(
 
     @router.post("/api/links/invites", response_model=InviteResponse)
     async def invite(request: InviteRequest, _: App) -> InviteResponse:
-        return InviteResponse(key=service.invite(request.server, request.read))
+        return InviteResponse(key=service.invite(request.server, request))
 
     @router.post("/api/links/check", response_model=LinksResponse)
     async def check(_: App) -> LinksResponse:

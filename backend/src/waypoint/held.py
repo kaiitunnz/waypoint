@@ -87,16 +87,18 @@ class HeldQueue:
     def start(self) -> None:
         self._auto_held = self._runtime.storage.auto_held_session_ids()
 
-    def refuse_ended(self, session: SessionRecord) -> None:
-        """Refuse a linked server's message to a session that has ended: reopening
-        it would start an agent, which a link may not do. One being restored has
-        not ended."""
-        if session.status in _ENDED and not self._runtime.restores.holds_sends(
+    def refuse_ended(self, session: SessionRecord, server_id: str) -> None:
+        """Refuse a linked server's message to a session that has ended, where its
+        link may not reopen one. A session being restored has not ended."""
+        if session.status not in _ENDED or self._runtime.restores.holds_sends(
             session.id
         ):
+            return
+        link = self._runtime.storage.links.get(server_id)
+        if link is None or link.incoming is None or not link.incoming.reopen:
             raise RefusalError(
                 status.HTTP_409_CONFLICT,
-                "That session has ended",
+                "That session has ended, and this link does not let you reopen it",
                 "link-session-ended",
             )
 
@@ -125,7 +127,9 @@ class HeldQueue:
         origin: HeldMessageOrigin,
     ) -> SessionRecord | HeldMessageRecord:
         if isinstance(request, PeerInputRequest):
-            self.refuse_ended(self._runtime.get_session(session_id))
+            self.refuse_ended(
+                self._runtime.get_session(session_id), request.peer_sender.server_id
+            )
         if self._runtime.get_session(session_id).focus:
             return await self._hold(session_id, request, origin, HeldReason.FOCUS)
         wake = origin is HeldMessageOrigin.WAKE
@@ -142,7 +146,7 @@ class HeldQueue:
                     # Again, as the link or the session may have ended while
                     # this one waited its turn.
                     self.refuse_unlinked(request.peer_sender)
-                    self.refuse_ended(session)
+                    self.refuse_ended(session, request.peer_sender.server_id)
                 if session.focus:
                     return await self._hold(
                         session_id, request, origin, HeldReason.FOCUS

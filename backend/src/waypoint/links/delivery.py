@@ -160,7 +160,7 @@ class PeerDelivery:
                 "link-too-long",
             )
         session = linked_session(self._runtime.storage, session_id)
-        self._runtime.held.refuse_ended(session)
+        self._runtime.held.refuse_ended(session, link.server_id)
         self._runtime.availability.require(session)
         hour_ago = now - timedelta(hours=1)
         if (

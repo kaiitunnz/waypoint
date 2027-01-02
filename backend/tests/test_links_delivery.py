@@ -8,11 +8,12 @@ from typing import Any
 
 import httpx
 import pytest
+from fastapi import HTTPException
 
 from link_pair import Network, Server, link
 from waypoint.links.delivery import Chains, compose
 from waypoint.links.limits import MAX_CHAIN, MAX_MESSAGES_PER_HOUR
-from waypoint.schemas import SessionSource, SessionStatus
+from waypoint.schemas import SessionRecord, SessionSource, SessionStatus
 from waypoint.transports import InputNotSubmittedError, Leftover
 
 
@@ -228,6 +229,7 @@ async def test_what_a_message_cannot_reach(alpha: Server, beta: Server) -> None:
     beta.session("assistant", source=SessionSource.ASSISTANT)
     beta.session("done", status=SessionStatus.EXITED)
     beta.session("broke", status=SessionStatus.ERROR)
+    await beta.request("PATCH", f"/api/links/{alpha.id}", json={"reopen": False})
 
     async def code(to: str, **kwargs: Any) -> tuple[int, str | None]:
         response = await send(alpha, to, **kwargs)
@@ -256,6 +258,71 @@ async def test_what_a_message_cannot_reach(alpha: Server, beta: Server) -> None:
     ]
     one = await alpha.request("GET", "/api/linked/beta/sessions/attached", "cli")
     assert one.json()["code"] == "link-attached-terminal"
+
+
+def reattaches(
+    server: Server, monkeypatch: pytest.MonkeyPatch, failure: Exception | None = None
+) -> list[str]:
+    """Stand in for reopening ``server``'s sessions, which starts an agent."""
+    reopened: list[str] = []
+
+    async def reattach(session: SessionRecord) -> SessionRecord:
+        if failure is not None:
+            raise failure
+        reopened.append(session.id)
+        return server.context.storage.update_session(
+            session.id, status=SessionStatus.IDLE
+        )
+
+    monkeypatch.setattr(server.context.runtime, "_reattach_session", reattach)
+    return reopened
+
+
+@pytest.mark.parametrize("status", [SessionStatus.EXITED, SessionStatus.ERROR])
+async def test_a_message_reopens_an_ended_session_once(
+    alpha: Server,
+    beta: Server,
+    monkeypatch: pytest.MonkeyPatch,
+    status: SessionStatus,
+) -> None:
+    beta.session("done", status=status)
+    reopened = reattaches(beta, monkeypatch)
+
+    first = await send(alpha, "done@beta", message_id="message-1")
+    again = await send(alpha, "done@beta", message_id="message-1")
+
+    assert first.json()["send"] == "delivered", first.text
+    assert again.json()["send"] == "delivered"
+    assert reopened == ["done"] and len(handed(beta)) == 1
+
+
+@pytest.mark.parametrize(
+    ("failure", "said"),
+    [
+        (
+            HTTPException(400, "this session cannot be reattached after exit"),
+            "this session cannot be reattached after exit",
+        ),
+        (RuntimeError("spawn failed in /secret"), "That session could not be reopened"),
+    ],
+)
+async def test_a_session_that_cannot_be_reopened_is_refused_and_forgotten(
+    alpha: Server,
+    beta: Server,
+    monkeypatch: pytest.MonkeyPatch,
+    failure: Exception,
+    said: str,
+) -> None:
+    beta.session("done", status=SessionStatus.EXITED)
+    reattaches(beta, monkeypatch, failure)
+
+    refused = await send(alpha, "done@beta", message_id="message-1")
+    reattaches(beta, monkeypatch)
+    again = await send(alpha, "done@beta", message_id="message-1")
+
+    assert refused.status_code == 409 and said in refused.json()["detail"]
+    assert "/secret" not in refused.text
+    assert again.json()["send"] == "delivered" and len(handed(beta)) == 1
 
 
 async def test_a_listed_session_holds_nothing_of_its_launch(

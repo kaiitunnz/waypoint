@@ -174,9 +174,13 @@ class Server:
         )
 
 
-async def invite(reached: Server, caller: Server, read: bool = True) -> str:
+async def invite(
+    reached: Server, caller: Server, read: bool = True, reopen: bool = True
+) -> str:
     response = await reached.request(
-        "POST", "/api/links/invites", json={"server": caller.ref, "read": read}
+        "POST",
+        "/api/links/invites",
+        json={"server": caller.ref, "read": read, "reopen": reopen},
     )
     assert response.status_code == 200, response.text
     return response.json()["key"]
@@ -187,10 +191,11 @@ async def link(
     other: Server,
     both: bool = True,
     read: bool = True,
+    reopen: bool = True,
 ) -> httpx.Response:
     """Link as the app does: ``coordinator`` gets the way to ``other``, and with
     ``both`` the other way too."""
-    key = await invite(other, coordinator, read)
+    key = await invite(other, coordinator, read, reopen)
     return await coordinator.request(
         "POST",
         "/api/links",
@@ -200,6 +205,7 @@ async def link(
             "key": key,
             "back": coordinator.url if both else None,
             "read": read,
+            "reopen": reopen,
         },
     )
 

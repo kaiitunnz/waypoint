@@ -305,6 +305,38 @@ async def test_the_reading_switch_and_the_address_change_in_place(
     assert (await views(alpha))["beta"]["outgoing"]["address"] == moved
 
 
+async def test_each_way_allows_what_its_reached_server_said(
+    alpha: Server, beta: Server
+) -> None:
+    key = await invite(beta, alpha, read=True, reopen=False)
+    await alpha.request(
+        "POST",
+        "/api/links",
+        json={
+            "server": beta.ref,
+            "address": beta.url,
+            "key": key,
+            "back": alpha.url,
+            "read": False,
+            "reopen": True,
+        },
+    )
+
+    def allowed(view: dict[str, Any]) -> tuple[tuple[bool, bool], ...]:
+        return tuple(
+            (view[way]["read"], view[way]["reopen"])
+            for way in ("outgoing", "incoming")
+        )
+
+    assert allowed((await views(alpha))["beta"]) == ((True, False), (False, True))
+    assert allowed((await views(beta))["alpha"]) == ((False, True), (True, False))
+
+    await beta.request("PATCH", f"/api/links/{alpha.id}", json={"reopen": True})
+    await alpha.request("POST", "/api/links/check")
+    assert allowed((await views(alpha))["beta"]) == ((True, True), (False, True))
+    assert allowed((await views(beta))["alpha"]) == ((False, True), (True, True))
+
+
 async def test_names_follow_the_other_server_unless_they_clash(
     network: Network, alpha: Server, beta: Server, tmp_path: Path
 ) -> None:

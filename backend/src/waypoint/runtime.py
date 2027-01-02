@@ -3531,13 +3531,33 @@ class SessionRuntime:
         the session exists (reattached if exited) and every attachment resolves."""
         session = self.require_drivable(session_id)
         if session.status in {SessionStatus.EXITED, SessionStatus.ERROR}:
-            # A linked server's message reopens nothing, by whatever path it got
-            # here. The human's release of one may.
-            if isinstance(request, PeerInputRequest) and not request.released:
-                self.held.refuse_ended(session)
-            session = await self._reattach_session(session)
+            if isinstance(request, PeerInputRequest):
+                session = await self._reopen_for_link(session, request)
+            else:
+                session = await self._reattach_session(session)
         attachments = self.resolve_attachments(session.id, request.attachments)
         return PreparedInput(session=session, request=request, attachments=attachments)
+
+    async def _reopen_for_link(
+        self, session: SessionRecord, request: PeerInputRequest
+    ) -> SessionRecord:
+        """Reopen ``session`` for a linked server's message, if its link may. The
+        human's release of one always may."""
+        if not request.released:
+            self.held.refuse_ended(session, request.peer_sender.server_id)
+        try:
+            return await self._reattach_session(session)
+        except Exception as exc:
+            # Nothing has reached the agent, so the sender is told it did not
+            # arrive, in the words a local sender gets where there are any.
+            if isinstance(exc, HTTPException):
+                detail = str(exc.detail)
+            else:
+                log.warning("could not reopen %s", session.id, exc_info=True)
+                detail = "That session could not be reopened"
+            raise RefusalError(
+                status.HTTP_409_CONFLICT, detail, "link-refused"
+            ) from exc
 
     async def dispatch_input(self, prepared: PreparedInput) -> SessionRecord:
         session = prepared.session

@@ -34,6 +34,7 @@ from waypoint.links.client import (
 from waypoint.links.limits import INVITE_TTL, RETRY_SECONDS
 from waypoint.links.records import (
     Attempt,
+    Grants,
     Incoming,
     Invite,
     Link,
@@ -148,7 +149,7 @@ class LinkService:
         except PeerError as exc:
             raise self.refusal(exc, server.name, address) from None
 
-    def invite(self, server: ServerRef, read: bool) -> str:
+    def invite(self, server: ServerRef, grants: Grants) -> str:
         """Mint a key for ``server`` to take up."""
         self._require_linkable(server)
         self._require_free(server.id)
@@ -156,7 +157,7 @@ class LinkService:
         now = datetime.now(UTC)
         with self._store.transaction():
             self._store.purge_invites(now)
-            self._mint(server, key, read, now)
+            self._mint(server, key, grants, now)
         return key
 
     async def link(self, request: LinkRequest) -> LinkView:
@@ -184,7 +185,7 @@ class LinkService:
             now = datetime.now(UTC)
             with self._store.transaction():
                 if key is not None:
-                    self._mint(peer, key, request.read, now)
+                    self._mint(peer, key, request, now)
                 self._store.save_attempt(
                     Attempt(
                         server_id=peer_id,
@@ -218,12 +219,13 @@ class LinkService:
             except PeerError as exc:
                 self._drop_attempt(peer_id)
                 raise self.refusal(exc, name, address) from None
-            self._finish(peer_id, info.read)
+            self._finish(peer_id, info)
 
     async def update(self, server_id: str, request: LinkUpdateRequest) -> LinkView:
         async with self._locks[server_id]:
             link = self._require(server_id)
-            if request.read is not None and link.incoming is None:
+            granted = request.model_dump(include=set(Grants.model_fields), exclude_none=True)
+            if granted and link.incoming is None:
                 raise refuse(f"{link.name} has no way here", "link-no-way")
             if request.address is not None:
                 if link.outgoing is None:
@@ -243,10 +245,10 @@ class LinkService:
                 link = self._require(server_id)
                 if link.outgoing is not None:
                     link.outgoing = link.outgoing.model_copy(
-                        update={"address": address, "read": info.read}
+                        update={"address": address, **_grants(info)}
                     )
-            if request.read is not None and link.incoming is not None:
-                link.incoming = link.incoming.model_copy(update={"read": request.read})
+            if granted and link.incoming is not None:
+                link.incoming = link.incoming.model_copy(update=granted)
             self._store.save(link)
         return self.view(server_id)
 
@@ -366,9 +368,9 @@ class LinkService:
 
     def link_info(self, caller: PeerCaller) -> PeerLinkInfo:
         if caller.link is not None and caller.link.incoming is not None:
-            return PeerLinkInfo(server=self.me(), read=caller.link.incoming.read)
+            return PeerLinkInfo(server=self.me(), **_grants(caller.link.incoming))
         assert caller.invite is not None
-        return PeerLinkInfo(server=self.me(), read=caller.invite.read)
+        return PeerLinkInfo(server=self.me(), **_grants(caller.invite))
 
     async def take_up(self, caller: PeerCaller, request: TakeUpRequest) -> PeerLinkInfo:
         invite = caller.invite
@@ -376,7 +378,7 @@ class LinkService:
             raise refuse("This key is not one to take up", "link-refused")
         self._require_free(invite.server_id)
         await self._shielded(self._take_up(invite, request))
-        return PeerLinkInfo(server=self.me(), read=invite.read)
+        return PeerLinkInfo(server=self.me(), **_grants(invite))
 
     async def _take_up(self, invite: Invite, request: TakeUpRequest) -> None:
         peer = request.server
@@ -404,7 +406,7 @@ class LinkService:
                 back = Outgoing(
                     address=address,
                     key=request.back.key,
-                    read=info.read,
+                    **_grants(info),
                     since=datetime.now(UTC),
                 )
             now = datetime.now(UTC)
@@ -418,7 +420,7 @@ class LinkService:
                 )
                 link.name = peer.name
                 link.incoming = Incoming(
-                    key_hash=invite.key_hash, read=invite.read, since=now
+                    key_hash=invite.key_hash, since=now, **_grants(invite)
                 )
                 link.outgoing = back or link.outgoing
                 link.ended_at = None
@@ -580,7 +582,7 @@ class LinkService:
             return
         except (PeerError, ValidationError):
             return
-        self._finish(server_id, info.read)
+        self._finish(server_id, info)
 
     async def _tell(self, server_id: str) -> None:
         """Tell the other server of an ending it has not heard."""
@@ -627,24 +629,26 @@ class LinkService:
         self.follow_name(server_id, _heard_name(answer))
         link = self._store.get(server_id)
         if link is not None and link.outgoing is not None:
-            link.outgoing = link.outgoing.model_copy(update={"read": info.read})
+            link.outgoing = link.outgoing.model_copy(update=_grants(info))
             self._store.save(link)
 
     # The parts of a linking.
 
-    def _mint(self, server: ServerRef, key: str, read: bool, now: datetime) -> None:
+    def _mint(
+        self, server: ServerRef, key: str, grants: Grants, now: datetime
+    ) -> None:
         self._store.delete_invites_for(server.id)
         self._store.add_invite(
             Invite(
                 key_hash=hash_key(key),
                 server_id=server.id,
                 name=server.name,
-                read=read,
+                **_grants(grants),
                 expires_at=now + INVITE_TTL,
             )
         )
 
-    def _finish(self, server_id: str, read_there: bool) -> None:
+    def _finish(self, server_id: str, there: PeerLinkInfo) -> None:
         """Store what a linking this server coordinated made."""
         now = datetime.now(UTC)
         with self._store.transaction():
@@ -656,12 +660,15 @@ class LinkService:
             )
             link.name = attempt.name
             link.outgoing = Outgoing(
-                address=attempt.address, key=attempt.key, read=read_there, since=now
+                address=attempt.address,
+                key=attempt.key,
+                since=now,
+                **_grants(there),
             )
             back = attempt.invite_hash and self._store.invite(attempt.invite_hash, now)
             if back:
                 link.incoming = Incoming(
-                    key_hash=back.key_hash, read=back.read, since=now
+                    key_hash=back.key_hash, since=now, **_grants(back)
                 )
                 self._store.delete_invite(back.key_hash)
             link.ended_at = None
@@ -761,12 +768,17 @@ def _with_keys(request: TakeUpRequest) -> dict[str, Any]:
     return body
 
 
+def _grants(of: Grants) -> dict[str, bool]:
+    """``of``'s grants alone, to hand to what carries them next."""
+    return {"read": of.read, "reopen": of.reopen}
+
+
 def _outgoing_view(link: Link | None) -> OutgoingView | None:
     if link is None or link.outgoing is None:
         return None
     way = link.outgoing
     return OutgoingView(
-        address=way.address, read=way.read, since=way.since, used_at=way.used_at
+        address=way.address, since=way.since, used_at=way.used_at, **_grants(way)
     )
 
 
@@ -774,4 +786,4 @@ def _incoming_view(link: Link | None) -> IncomingView | None:
     if link is None or link.incoming is None:
         return None
     way = link.incoming
-    return IncomingView(read=way.read, since=way.since, used_at=way.used_at)
+    return IncomingView(since=way.since, used_at=way.used_at, **_grants(way))

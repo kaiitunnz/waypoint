@@ -57,13 +57,12 @@ async def runtime(tmp_path: Path) -> AsyncIterator[SessionRuntime]:
     await runtime.held.stop()
 
 
-def link(runtime: SessionRuntime, server_id: str, name: str) -> None:
+def link(
+    runtime: SessionRuntime, server_id: str, name: str, reopen: bool = True
+) -> None:
+    incoming = Incoming(key_hash=server_id, reopen=reopen, since=datetime.now(UTC))
     runtime.storage.links.save(
-        Link(
-            server_id=server_id,
-            name=name,
-            incoming=Incoming(key_hash=server_id, read=True, since=datetime.now(UTC)),
-        )
+        Link(server_id=server_id, name=name, incoming=incoming)
     )
 
 
@@ -198,9 +197,11 @@ def reopens(runtime: SessionRuntime, monkeypatch: pytest.MonkeyPatch) -> list[st
     return reopened
 
 
-async def test_a_session_that_ends_as_its_held_message_goes_out_is_not_reopened(
-    runtime: SessionRuntime, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("reopen", [True, False])
+async def test_a_session_that_ends_as_its_held_message_goes_out(
+    runtime: SessionRuntime, monkeypatch: pytest.MonkeyPatch, reopen: bool
 ) -> None:
+    link(runtime, PEER, "build-box", reopen)
     agent = FakeAgent()
     handed = use(runtime, monkeypatch, agent)
     reopened = reopens(runtime, monkeypatch)
@@ -213,13 +214,39 @@ async def test_a_session_that_ends_as_its_held_message_goes_out_is_not_reopened(
     await hold(runtime, message())
     await runtime.held._release_auto("s1")
 
-    assert reopened == [] and handed == []
-    assert held_texts(runtime) == ["hello"]
+    if reopen:
+        # As a local agent's held message does.
+        assert reopened == ["s1"] and handed == [("s1", "hello")]
+        assert held_texts(runtime) == []
+    else:
+        assert reopened == [] and handed == []
+        assert held_texts(runtime) == ["hello"]
+
+
+async def test_a_send_waiting_its_turn_obeys_the_switch_as_it_is_then(
+    runtime: SessionRuntime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    handed = use(runtime, monkeypatch, FakeAgent())
+    reopened = reopens(runtime, monkeypatch)
+    async with runtime.held._send_locks["s1"]:
+        waiting = asyncio.create_task(
+            runtime.held.deliver("s1", message(), HeldMessageOrigin.AGENT)
+        )
+        await asyncio.sleep(0)
+        link(runtime, PEER, "build-box", reopen=False)
+        runtime.storage.update_session("s1", status=SessionStatus.EXITED)
+
+    with pytest.raises(RefusalError) as refused:
+        await waiting
+
+    assert refused.value.code == "link-session-ended"
+    assert reopened == [] and handed == [] and held_texts(runtime) == []
 
 
 async def test_the_humans_release_reopens_an_ended_session(
     runtime: SessionRuntime, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    link(runtime, PEER, "build-box", reopen=False)
     handed = use(runtime, monkeypatch, FakeAgent())
     reopened = reopens(runtime, monkeypatch)
     await hold(runtime, message())

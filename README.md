@@ -180,7 +180,7 @@ A session's own launch environment can still set any of these. A tmux pane that 
 
 ## Linked servers
 
-Link two Waypoint servers in the app (Settings → Linked servers) and the agents on one can list the other's sessions, read their conversations and send them messages. Reading can be switched off. A link can do nothing else: no starting, ending or configuring sessions, no approvals, shell commands or files.
+Link two Waypoint servers in the app (Settings → Linked servers) and the agents on one can list the other's sessions, read their conversations, send them messages and reopen ended ones. Reading and reopening can each be switched off. A link can do nothing else: no starting new sessions, no ending or configuring them, no approvals, shell commands or files.
 
 A link does not protect against agents that run as your user: they can read the key their server stores, and a message from a linked server is input to your agent. Over http both cross the network in the clear. See [`docs/links.md`](docs/links.md).
 

@@ -1473,7 +1473,8 @@ def servers_list(ctx: typer.Context) -> None:
     """List the linked servers: which way each link goes, and what it allows.
 
     ``outgoing`` is this server reaching that one, ``incoming`` that one reaching
-    this one, and ``read`` whether the way may read conversations. Links are made,
+    this one. Of each, ``read`` is whether it may read conversations and
+    ``reopen`` whether its message reopens an ended session. Links are made,
     changed and removed in the app.
     """
     _emit(_settings_from_ctx(ctx), lambda c: c.list_links())

@@ -7,22 +7,29 @@ from datetime import datetime
 from pydantic import BaseModel, SecretStr
 
 
-class Incoming(BaseModel):
+class Grants(BaseModel):
+    """What a way allows beyond listing and messages. Each starts on."""
+
+    # Read its conversations.
+    read: bool = True
+    # Reopen an ended session by sending it a message.
+    reopen: bool = True
+
+
+class Incoming(Grants):
     """The other server reaches this one."""
 
     key_hash: str
-    read: bool
     since: datetime
     used_at: datetime | None = None
 
 
-class Outgoing(BaseModel):
+class Outgoing(Grants):
     """This server reaches the other one."""
 
     address: str
     key: SecretStr
-    # What the other server last said this way may read.
-    read: bool
+    # What it allows is the other server's word, as last heard.
     since: datetime
     used_at: datetime | None = None
 
@@ -36,13 +43,12 @@ class Link(BaseModel):
     ended_at: datetime | None = None
 
 
-class Invite(BaseModel):
+class Invite(Grants):
     """A key minted for a server and not yet taken up."""
 
     key_hash: str
     server_id: str
     name: str
-    read: bool
     expires_at: datetime
 
 

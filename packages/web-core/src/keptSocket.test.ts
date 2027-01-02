@@ -8,7 +8,7 @@ function setup({ pauses = true, hidden = false } = {}) {
   const onDown = vi.fn();
   const page = Object.assign(new EventTarget(), { visibilityState: (hidden ? "hidden" : "visible") as DocumentVisibilityState });
   const network = new EventTarget();
-  const stop = keepSocket(
+  const kept = keepSocket(
     (events) => {
       const socket = { events, closed: false };
       sockets.push(socket);
@@ -21,7 +21,7 @@ function setup({ pauses = true, hidden = false } = {}) {
     page.dispatchEvent(new Event("visibilitychange"));
   };
   const last = () => sockets[sockets.length - 1];
-  return { sockets, last, onOpen, onDown, show, page, network, stop };
+  return { sockets, last, onOpen, onDown, show, page, network, kept };
 }
 
 describe("keepSocket", () => {
@@ -112,6 +112,17 @@ describe("keepSocket", () => {
     expect(sockets.length).toBe(2);
   });
 
+  it("tries again at once when asked, only while a try is waiting", () => {
+    const { sockets, last, kept } = setup();
+    kept.retry();
+    expect(sockets.length).toBe(1);
+    last().events.onClose();
+    kept.retry();
+    expect(sockets.length).toBe(2);
+    vi.advanceTimersByTime(60_000);
+    expect(sockets.length).toBe(2);
+  });
+
   it("pauses a page that starts hidden", () => {
     const { last } = setup({ hidden: true });
     vi.advanceTimersByTime(PAUSE_AFTER_MS);
@@ -119,9 +130,9 @@ describe("keepSocket", () => {
   });
 
   it("closes for good", () => {
-    const { sockets, last, stop, show, network } = setup();
+    const { sockets, last, kept, show, network } = setup();
     last().events.onClose();
-    stop();
+    kept.close();
     vi.advanceTimersByTime(60_000);
     network.dispatchEvent(new Event("online"));
     show("hidden");

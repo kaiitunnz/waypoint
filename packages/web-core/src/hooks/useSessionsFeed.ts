@@ -13,7 +13,7 @@ import {
   parseLiveSessionList,
 } from "../api";
 import { parseInboxUpdate, type InboxSubscribe } from "../inbox";
-import { keepSocket } from "../keptSocket";
+import { keepSocket, type KeptSocket } from "../keptSocket";
 import { applyPendingAsksSnapshot, parsePendingAsksSnapshot } from "../pendingAsks";
 import type { ConnectionState } from "../session/connection";
 import { applySessionState, upsertLiveSession } from "../sessionHistory";
@@ -32,6 +32,8 @@ export interface SessionsFeed {
   // Why the first list did not arrive; null once one has, and while it is read again.
   loadError: unknown;
   reload: () => void;
+  // Connects now, where the socket is waiting to try again.
+  reconnect: () => void;
   historyRevision: string;
   pendingAsks: PendingAsksSnapshot | null;
   schedules: ScheduledSession[];
@@ -70,6 +72,7 @@ export function useSessionsFeed(
   const [sessions, setSessions] = useState<SessionRecord[] | null>(null);
   const [loadError, setLoadError] = useState<unknown>(null);
   const readList = useRef<() => void>(() => {});
+  const kept = useRef<KeptSocket | null>(null);
   const [historyRevision, setHistoryRevision] = useState("");
   const [pendingAsks, setPendingAsks] = useState<PendingAsksSnapshot | null>(null);
   const [schedules, setSchedules] = useState(NO_SCHEDULES);
@@ -177,7 +180,7 @@ export function useSessionsFeed(
       }
     };
 
-    const stop = keepSocket(
+    const socket = keepSocket(
       ({ onOpen, onClose }) => connectSessionsSocket(host, token, onMessage, undefined, { onOpen, onClose }),
       {
         pausesWhenHidden: () => pauses.current,
@@ -201,10 +204,12 @@ export function useSessionsFeed(
       },
     );
 
+    kept.current = socket;
+
     return () => {
       active = false;
       askAbort?.abort();
-      stop();
+      socket.close();
       setSessions(null);
       setLoadError(null);
       setHistoryRevision("");
@@ -225,6 +230,7 @@ export function useSessionsFeed(
   }, []);
 
   const reload = useCallback(() => readList.current(), []);
+  const reconnect = useCallback(() => kept.current?.retry(), []);
 
   const upsertSession = useCallback((session: SessionRecord) => {
     setSessions((current) => (current === null ? current : upsertLiveSession(current, session)));
@@ -246,6 +252,7 @@ export function useSessionsFeed(
       // A list that has arrived outranks an earlier failed read.
       loadError: sessions === null ? loadError : null,
       reload,
+      reconnect,
       historyRevision,
       pendingAsks,
       schedules,
@@ -263,6 +270,7 @@ export function useSessionsFeed(
       sessions,
       loadError,
       reload,
+      reconnect,
       historyRevision,
       pendingAsks,
       schedules,

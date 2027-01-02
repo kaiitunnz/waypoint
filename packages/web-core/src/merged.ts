@@ -28,6 +28,9 @@ export const rowKey = (serverKey: string, id: string): string => `${serverKey}/$
 // A time a server wrote, on this client's clock.
 export const clientTime = (server: ServerTag, iso: string): number => Date.parse(iso) - server.offset;
 
+// Now on that server's clock, from now on this client's.
+export const serverTime = (server: ServerTag, clientNow: number): number => clientNow + server.offset;
+
 export interface SessionRow {
   server: ServerTag;
   session: SessionRecord;
@@ -187,6 +190,40 @@ export const standingStale = (standing: ServerStanding): boolean => standing !==
 export function staleWord(standing: ServerStanding): string | null {
   if (!standingStale(standing)) return null;
   return standing === "signed-out" ? "Signed out" : "Away";
+}
+
+// ─── The server button ───
+
+export interface ShownServer {
+  name: string;
+  standing: ServerStanding;
+}
+
+export interface ServersButton {
+  // "All servers", "2 of 3 servers", or the one shown, by its name.
+  label: string;
+  // One server shown alone and heard from, whose lamp the button carries.
+  lamp: boolean;
+  // Shown servers whose rows are old.
+  unavailable: number;
+  // The sign says how many, unless one server stands alone on the button.
+  counted: boolean;
+  spoken: string;
+}
+
+// The button of a list over several servers, of the `saved` ones the device keeps.
+export function serversButton(shown: readonly ShownServer[], saved: number): ServersButton {
+  const alone = shown.length === 1 ? shown[0] : null;
+  const label = alone ? alone.name : shown.length === saved ? "All servers" : `${shown.length} of ${saved} servers`;
+  const unavailable = shown.filter((server) => standingStale(server.standing)).length;
+  const word = alone ? staleWord(alone.standing)?.toLowerCase() : unavailable > 0 ? `${unavailable} unavailable` : null;
+  return {
+    label,
+    lamp: alone !== null && unavailable === 0,
+    unavailable,
+    counted: alone === null,
+    spoken: word ? `${label}, ${word}` : label,
+  };
 }
 
 // ─── Routes ───

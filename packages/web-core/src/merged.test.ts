@@ -12,7 +12,9 @@ import {
   rankRows,
   rowKey,
   searchRows,
+  serversButton,
   serverStanding,
+  serverTime,
   sessionRow,
   staleWord,
   standingStale,
@@ -217,5 +219,32 @@ describe("naming a server", () => {
   it("gives the word a row of a server not heard from says in place of its state", () => {
     expect([staleWord("online"), staleWord("loading")]).toEqual([null, null]);
     expect([staleWord("away"), staleWord("needs-https"), staleWord("signed-out")]).toEqual(["Away", "Away", "Signed out"]);
+  });
+});
+
+describe("the server button", () => {
+  const up = (name: string) => ({ name, standing: "online" as const });
+  const away = (name: string) => ({ name, standing: "away" as const });
+
+  it("says how many servers are shown", () => {
+    const all = serversButton([up("a"), up("b"), up("c")], 3);
+    expect(all).toMatchObject({ label: "All servers", lamp: false, unavailable: 0, spoken: "All servers" });
+    expect(serversButton([up("a"), up("b")], 3).label).toBe("2 of 3 servers");
+    expect(serversButton([up("a")], 3)).toMatchObject({ label: "a", lamp: true, spoken: "a" });
+  });
+
+  it("counts the shown servers whose rows are old", () => {
+    const button = serversButton([up("a"), away("b"), { name: "c", standing: "signed-out" }], 3);
+    expect(button).toMatchObject({ unavailable: 2, counted: true, spoken: "All servers, 2 unavailable" });
+    expect(serversButton([up("a"), { name: "b", standing: "loading" }], 2).unavailable).toBe(0);
+  });
+
+  it("names one server shown alone and not there, with no number and no lamp", () => {
+    const button = serversButton([away("build-box")], 3);
+    expect(button).toMatchObject({ label: "build-box", lamp: false, unavailable: 1, counted: false, spoken: "build-box, away" });
+  });
+
+  it("reads a server's clock from this one's", () => {
+    expect(serverTime(server("a", 5 * HOUR), NOON)).toBe(NOON + 5 * HOUR);
   });
 });

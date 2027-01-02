@@ -25,24 +25,30 @@ export interface KeptSocketOptions {
   network?: Network;
 }
 
-// Returns what closes the socket for good.
+export interface KeptSocket {
+  // Closes the socket for good.
+  close: () => void;
+  // Tries again now, where a try is waiting.
+  retry: () => void;
+}
+
 export function keepSocket(
   open: (events: SocketEvents) => { close: () => void },
   { onOpen, onDown, pausesWhenHidden = () => false, page = document, network = window }: KeptSocketOptions,
-): () => void {
+): KeptSocket {
   let socket: { close: () => void } | null = null;
   // Tells the socket in use from one let go, whose events are late.
   let current = 0;
   let attempt = 0;
-  let retry: ReturnType<typeof setTimeout> | null = null;
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let pause: ReturnType<typeof setTimeout> | null = null;
   let hiddenAt: number | null = null;
   let paused = false;
 
   function drop(): void {
     current += 1;
-    if (retry !== null) clearTimeout(retry);
-    retry = null;
+    if (retryTimer !== null) clearTimeout(retryTimer);
+    retryTimer = null;
     socket?.close();
     socket = null;
   }
@@ -59,7 +65,7 @@ export function keepSocket(
       onClose: () => {
         if (mine !== current) return;
         socket = null;
-        retry = setTimeout(connect, Math.min(RECONNECT_MAX_MS, RECONNECT_MIN_MS * 2 ** attempt));
+        retryTimer = setTimeout(connect, Math.min(RECONNECT_MAX_MS, RECONNECT_MIN_MS * 2 ** attempt));
         attempt += 1;
         onDown();
       },
@@ -88,25 +94,26 @@ export function keepSocket(
     if (pause !== null) clearTimeout(pause);
     pause = null;
     hiddenAt = null;
-    if (paused || slept || retry !== null) {
+    if (paused || slept || retryTimer !== null) {
       paused = false;
       reconnectNow();
     }
   }
 
-  function onNetwork(): void {
-    if (!paused && retry !== null) reconnectNow();
+  function retry(): void {
+    if (!paused && retryTimer !== null) reconnectNow();
   }
 
   page.addEventListener("visibilitychange", onVisibility);
-  network.addEventListener("online", onNetwork);
+  network.addEventListener("online", retry);
   connect();
   if (page.visibilityState === "hidden") onVisibility();
 
-  return () => {
+  const close = () => {
     page.removeEventListener("visibilitychange", onVisibility);
-    network.removeEventListener("online", onNetwork);
+    network.removeEventListener("online", retry);
     if (pause !== null) clearTimeout(pause);
     drop();
   };
+  return { close, retry };
 }

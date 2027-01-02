@@ -7,6 +7,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from pane_input_harness import FakePane
+from waypoint.backends.tmux.adapter import TmuxAdapter
 from waypoint.backends.tmux.transport import TmuxTransport
 from waypoint.runtime import SessionRuntime
 from waypoint.schemas import (
@@ -185,17 +187,20 @@ async def test_resume_refuses_a_dialog_that_opens_after_the_guard(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("screen", [PENDING_MESSAGE, APPROVAL_DIALOG])
-async def test_resume_on_unreadable_pane_presses_enter_and_keeps_status(
-    tmp_path, monkeypatch, screen: str
+@pytest.mark.parametrize("backend", ["codex", "opencode"])
+async def test_resume_at_a_located_input_box_presses_enter_and_keeps_status(
+    tmp_path, monkeypatch, backend: str
 ) -> None:
-    # The agent reads neither its composer nor its dialogs off a generic tmux
-    # pane, so resume presses Enter and the pane-output heuristic drives status.
+    # Neither agent says whether its box holds a message, so the pane-output
+    # heuristic drives status.
     runtime = make_runtime(tmp_path)
     runtime.storage.create_session(
-        make_session(runtime.settings, "tmux", SessionStatus.IDLE, backend="codex")
+        make_session(runtime.settings, "tmux", SessionStatus.IDLE, backend=backend)
     )
-    enters = stub_pane(runtime, monkeypatch, screen)
+    enters = stub_pane(runtime, monkeypatch, EMPTY_COMPOSER)
+    box = TmuxAdapter()
+    box._run = FakePane(f"{backend}_typed").run  # type: ignore[method-assign]
+    monkeypatch.setattr(runtime.tmux, "pane_view", box.pane_view)
 
     updated = await runtime.resume("sess")
 

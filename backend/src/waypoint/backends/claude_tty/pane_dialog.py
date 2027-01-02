@@ -175,9 +175,10 @@ _AUTO_MODE_TIP = (
     '"switch to auto mode" below'
 )
 # The line above the question of a request that Claude blocks by itself after a
-# while, whitespace removed. The time in it counts down.
+# while, whitespace removed. The time in it counts down, and a warning sign may
+# stand before it.
 _AUTO_BLOCK_RE = re.compile(
-    r"(?:⚠\ufe0f?)?ClaudeCodewillautomaticallyblockthisrequestin[\dhms:]+,"
+    r"[^\x00-\x7f]{0,2}ClaudeCodewillautomaticallyblockthisrequestin[\dhms:]+,"
     r"toavoidholdingupanunattendedsession\.?"
 )
 # The same line without its time.

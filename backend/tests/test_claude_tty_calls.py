@@ -2731,6 +2731,10 @@ AUTO_BLOCK_NOTE = (
     "to avoid holding up an unattended session"
 )
 FETCH = {"url": "https://example.com/a", "prompt": "Summarise"}
+UNRULED = {
+    "command": "mkdir /tmp/cc-tty-probe/probe_subdir",
+    "description": "Create probe_subdir directory",
+}
 
 
 @pytest.mark.parametrize("filed", [True, False])
@@ -2751,8 +2755,9 @@ FETCH = {"url": "https://example.com/a", "prompt": "Summarise"}
             LINK_WRITE,
             [LINK_WRITE_NOTE, AUTO_BLOCK_NOTE],
         ),
-        # Without dashed rules the line stands among those the call is compared with.
         ("approval_fetch_1_of_2_2_1_358.txt", 116, "WebFetch", FETCH, None),
+        # Without dashed rules the line stands among those the call is compared with.
+        ("approval_bash.txt", 116, "Bash", UNRULED, [AUTO_BLOCK_NOTE]),
     ],
 )
 async def test_a_countdown_is_one_request(
@@ -2843,6 +2848,20 @@ async def test_a_note_that_changes_beside_a_countdown_raises_the_card_again(
         LINK_WRITE_NOTE.replace("bashrc", "zshrc"),
         AUTO_BLOCK_NOTE,
     ]
+
+
+@pytest.mark.parametrize("sign", ["", "⚠️ ", "⚠︎ ", "▲ "])
+async def test_a_countdown_is_read_behind_any_warning_sign(
+    tmp_path: Path, sign: str
+) -> None:
+    pane = Pane(tmp_path, "approval_bash_boxed.txt")
+    _file(_hooked(pane, tmp_path), BASH)
+    pane.screen = _counting(pane.screen, "1:14").replace("⚠ ", sign)
+
+    await pane.poll()
+
+    (ask,) = pane.asks
+    assert ask["dialog_notes"] == [AUTO_BLOCK_NOTE]
 
 
 async def test_only_a_time_is_left_out_of_a_countdown(tmp_path: Path) -> None:

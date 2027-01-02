@@ -323,6 +323,9 @@ describe.each([
     const local = new Date(picked.getTime() - picked.getTimezoneOffset() * 60_000).toISOString().slice(0, 19);
     expect(schedulePreview("datetime", "", local, new Date())?.relative).toBe("in 10 min");
     expect(schedulePreview("delay", "15", "", new Date())?.relative).toBe("in 15 min");
+    // A form on another server than the page's is given that server's time.
+    expect(schedulePreview("datetime", "", local, new Date(), SERVER - 3_600_000)?.relative).toBe("in 1h 10m");
+    expect(schedulePreview("delay", "15", "", new Date(), SERVER - 3_600_000)?.relative).toBe("in 15 min");
   });
 });
 

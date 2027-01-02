@@ -16,7 +16,7 @@ import { Splash } from "./Splash";
 // Shows the sign-in screen in place of the requested route until a server is signed in to,
 // so a deep link survives signing in.
 export function AuthGate({ children }: { children: ReactNode }) {
-  const { ready } = useAuth();
+  const { ready, current, host } = useAuth();
   const server = useDefaultServer();
   if (!ready) {
     return <Splash />;
@@ -27,7 +27,8 @@ export function AuthGate({ children }: { children: ReactNode }) {
   return (
     <ScopeAlive>
       <ServerConnections />
-      <ServerClock host={server.url} />
+      {/* The tab reaches its own server where it was left, which can differ from the saved address. */}
+      <ServerClock host={server.key === current?.key ? host : server.url} />
       <ServerScope server={server.key}>
         <ErrorDialogsProvider>
           <SwitcherProvider>

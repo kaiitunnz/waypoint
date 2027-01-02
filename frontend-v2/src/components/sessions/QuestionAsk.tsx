@@ -76,8 +76,8 @@ export function QuestionAsk({ ask, agent, now, openHref }: QuestionAskProps) {
   if (stale) {
     return (
       <AskCard ask={ask} agent={agent} now={now} linked={openHref === undefined}>
-        <div className={styles.review}>
-          <h3 className={styles.headline}>{headline}</h3>
+        <h3 className={styles.headline}>{headline}</h3>
+        <div className={styles.goneRow}>
           <AskGone sessionId={ask.session_id} word={stale} />
         </div>
       </AskCard>

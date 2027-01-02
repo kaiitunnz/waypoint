@@ -239,9 +239,9 @@ export function createServerStore({
     });
   }
 
-  // Takes in a sign-in made by a build that keeps one: this device's before the update, or v1's
-  // since. Only on first use, and never a token an entry holds, so a half-written pair from another
-  // tab cannot file one server's token under another's address.
+  // Takes in the sign-in stored under `waypoint.host` and `waypoint.token`, which v1 and older
+  // builds write. Only on first use, and never a token an entry holds, so a half-written pair from
+  // another tab cannot file one server's token under another's address.
   function adopt(): void {
     if (adopted) return;
     adopted = true;
@@ -365,23 +365,30 @@ export function createServerStore({
     return server;
   }
 
-  // The name to give the server signed in with `token`, answered once.
-  function takeRename(token: string): string | null {
+  // The name to give the server signed in with `token`, answered once. `info` is what it says of
+  // itself: null from one too old to keep a name, which is named on this device alone, and
+  // undefined where it could not be read.
+  function takeRename(token: string, info: ServerInfo | null | undefined): string | null {
     const name = renames.get(token) ?? null;
     renames.delete(token);
-    return name;
+    return info === null || info?.name === name ? null : name;
   }
 
   // What the server signed in with `token` says of itself.
   function identify(token: string, info: ServerInfo): void {
     update((state) => {
-      const server = state.servers.find((entry) => entry.token === token);
-      if (!server) return;
+      const asked = state.servers.find((entry) => entry.token === token);
+      if (!asked) return;
+      // One server, one entry. The one this tab shows stays, else the one a new tab opens on, so
+      // asking another about itself takes neither off the screen.
+      const same = state.servers.filter((entry) => entry === asked || entry.id === info.id);
+      const shown = readTab()?.key;
+      const server = same.find((entry) => entry.key === shown) ?? same.find((entry) => entry.key === state.last) ?? asked;
       server.id = info.id;
       server.name = info.name;
-      // One server, one entry: another that turns out to be it goes.
-      state.servers = state.servers.filter((other) => other === server || other.id !== info.id);
-      if (!state.servers.some((other) => other.key === state.last)) state.last = server.key;
+      server.token ||= token;
+      state.servers = state.servers.filter((entry) => entry === server || !same.includes(entry));
+      if (!state.servers.some((entry) => entry.key === state.last)) state.last = server.key;
     });
     emit();
   }
@@ -390,6 +397,7 @@ export function createServerStore({
   // the sign-in to end on the server too.
   function signOut(key: string): { url: string; token: string } | null {
     let signedOut: SavedServer | null = null;
+    let moved = false;
     update((state) => {
       const server = state.servers.find((entry) => entry.key === key);
       if (!server) return;
@@ -398,11 +406,13 @@ export function createServerStore({
       if (state.last === key) {
         const signedIn = state.servers.filter((entry) => entry.token).sort((a, b) => b.lastUsedAt - a.lastUsedAt);
         state.last = signedIn[0]?.key ?? null;
+        moved = true;
       }
     });
     const server = signedOut as unknown as SavedServer | null;
     if (!server) return null;
     if (server.token && single.token() === server.token) single.clearToken();
+    if (moved) mirror();
     remember({ url: server.url, name: server.name });
     forget(server.url);
     emit();

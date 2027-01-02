@@ -12,6 +12,7 @@ class MemoryStorage extends Fake implements Storage {
 
 const A = "http://100.101.12.7:8787";
 const B = "http://100.84.3.19:8787";
+const C = "http://100.77.40.2:8787";
 const info = (id: string, name = id): ServerInfo => ({ id, name, version: "1" });
 
 // The keys of a single sign-in, as the builds without the list keep them.
@@ -92,8 +93,9 @@ describe("the sign-in of a build that keeps one", () => {
     const store = tab();
     signIn(store, A, "ta", info("a"));
     signIn(store, B, "tb", info("b"));
-    // Another tab has written A's address and not yet its token.
-    keys.host = A;
+    // Another tab has written B's address and not yet its token, which is still A's.
+    keys.host = B;
+    keys.token = "ta";
 
     const snapshot = tab().getSnapshot();
 
@@ -101,6 +103,21 @@ describe("the sign-in of a build that keeps one", () => {
       [A, "ta"],
       [B, "tb"],
     ]);
+  });
+
+  it("is not taken back once its entry has gone into another", () => {
+    const { tab, keys } = device();
+    const first = tab();
+    const old = signIn(first, A, "ta");
+    signIn(tab(), B, "tb", info("a"));
+
+    // The tab on the old entry learns it is the server last signed in to.
+    first.identify("ta", info("a"));
+
+    expect(keys).toEqual({ host: B, token: "tb" });
+    const next = tab().getSnapshot();
+    expect(next.servers.map((server) => server.url)).toEqual([A]);
+    expect(next.current?.key).toBe(old.key);
   });
 });
 
@@ -192,6 +209,43 @@ describe("one server, one entry", () => {
     expect(onDropped.getSnapshot()).toMatchObject({ current: null, gone: true, token: "" });
   });
 
+  it("keeps the entry on screen when another turns out to be the same server", () => {
+    const { tab } = device();
+    const store = tab();
+    signIn(store, A, "ta");
+    const shown = signIn(store, B, "tb", info("a"));
+
+    // A check of the entry not on screen, once that server can say who it is.
+    store.identify("ta", info("a", "studio-mac"));
+
+    const snapshot = store.getSnapshot();
+    expect(snapshot).toMatchObject({ host: B, token: "tb", gone: false });
+    expect(snapshot.servers.map((server) => [server.key, server.name])).toEqual([[shown.key, "studio-mac"]]);
+  });
+
+  it("gives the entry it keeps the other's sign-in where its own ran out", () => {
+    const { tab } = device();
+    const store = tab();
+    signIn(store, A, "ta");
+    signIn(store, B, "tb", info("a"));
+    store.refused("tb");
+
+    store.identify("ta", info("a"));
+
+    expect(store.getSnapshot()).toMatchObject({ host: B, token: "ta", gone: false });
+  });
+
+  it("keeps its place in the list when signed in to again", () => {
+    const { tab } = device();
+    const store = tab();
+    signIn(store, A, "ta", info("a"));
+    signIn(store, B, "tb", info("b"));
+
+    signIn(store, A, "tc", info("a"));
+
+    expect(store.getSnapshot().servers.map((server) => server.url)).toEqual([A, B]);
+  });
+
   it("keeps its id through a sign-in that could not read one", () => {
     const { tab } = device();
     const store = tab();
@@ -217,15 +271,24 @@ describe("a name given at sign-in", () => {
     store.signedIn({ url: A, token: "ta", info: info("a", "studio-mac"), name: "host", typed: "desk" });
 
     expect(store.getSnapshot().current?.name).toBe("studio-mac");
-    expect(store.takeRename("ta")).toBe("desk");
-    expect(store.takeRename("ta")).toBeNull();
+    expect(store.takeRename("ta", info("a", "studio-mac"))).toBe("desk");
+    expect(store.takeRename("ta", info("a", "studio-mac"))).toBeNull();
+  });
+
+  it("is still asked where the server could not be read, and not of one too old to keep it", () => {
+    const store = device().tab();
+    store.signedIn({ url: A, token: "ta", info: null, name: "host", typed: "desk" });
+    store.signedIn({ url: B, token: "tb", info: null, name: "host", typed: "desk" });
+
+    expect(store.takeRename("ta", undefined)).toBe("desk");
+    expect(store.takeRename("tb", null)).toBeNull();
   });
 
   it("is not asked where the server has it already", () => {
     const store = device().tab();
     store.signedIn({ url: A, token: "ta", info: info("a", "desk"), name: "host", typed: "desk" });
 
-    expect(store.takeRename("ta")).toBeNull();
+    expect(store.takeRename("ta", info("a", "desk"))).toBeNull();
   });
 
   it("names a server too old to keep one, on this device", () => {
@@ -267,6 +330,22 @@ describe("signing out", () => {
     expect(store.getSnapshot()).toMatchObject({ host: B, token: "tb" });
     expect(other.getSnapshot()).toMatchObject({ current: null, gone: true });
     expect(tab().getSnapshot().host).toBe(B);
+  });
+
+  it("leaves a new tab, and the other builds, on the server used last of those signed in", () => {
+    const { tab, keys } = device();
+    const store = tab();
+    const a = signIn(store, A, "ta", info("a"));
+    signIn(store, B, "tb", info("b"));
+    const c = signIn(store, C, "tc", info("c"));
+    // A is added before B and used after it.
+    store.switchTo(a.key);
+    store.switchTo(c.key);
+
+    store.signOut(c.key);
+
+    expect(tab().getSnapshot().current?.key).toBe(a.key);
+    expect(keys).toEqual({ host: A, token: "ta" });
   });
 
   it("does nothing for an entry already gone", () => {

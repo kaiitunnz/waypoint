@@ -111,8 +111,8 @@ function tokenRefused(token: string): void {
   for (const listener of tokenRefusedListeners) listener(token);
 }
 
-// Every call to a server goes through here, so a refused sign-in is reported with the token
-// it used, whichever screen asked and whichever server is on screen by then.
+// The API calls go through here, so a refused sign-in is reported with the token it used,
+// whichever screen asked and whichever server is on screen by then.
 export async function request(input: string, init?: RequestInit): Promise<Response> {
   const response = await fetch(input, init);
   if (response.status === 401) {

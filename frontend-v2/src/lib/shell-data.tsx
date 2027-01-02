@@ -102,9 +102,8 @@ function useServerInfo(host: string, token: string): [ServerInfo | null, (server
       .catch(() => undefined)
       .then((info) => {
         if (active && info) record(info);
-        const typed = serverStore.takeRename(token);
-        // A server too old to keep a name (null) is named on this device alone.
-        if (typed && info !== null && info?.name !== typed) void give(typed);
+        const typed = serverStore.takeRename(token, info);
+        if (typed) void give(typed);
       });
     return () => {
       active = false;

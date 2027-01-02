@@ -1,6 +1,19 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { ApiError, deleteThread, fetchAttachmentPreview, forkSession, getForkOptions, isRestartRequired, runShell, sendInput, setSessionModel } from "./api";
+import {
+  ApiError,
+  connectSessionsSocket,
+  connectTerminalSocket,
+  deleteThread,
+  fetchAttachmentPreview,
+  forkSession,
+  getForkOptions,
+  isRestartRequired,
+  onTokenRefused,
+  runShell,
+  sendInput,
+  setSessionModel,
+} from "./api";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -111,5 +124,35 @@ describe("deleteThread", () => {
     respond(500, "Internal Server Error");
     const failed = await deleteThread("h", "t", "codex", "a").catch((error) => error);
     expect([failed.message, failed.sessionId]).toEqual(["The server couldn't delete it. Try again.", null]);
+  });
+});
+
+describe("a socket the server closes", () => {
+  const closeWith = (code: number) => {
+    const sockets: { onclose?: (event: { code: number }) => void }[] = [];
+    vi.stubGlobal(
+      "WebSocket",
+      class {
+        onclose?: (event: { code: number }) => void;
+        constructor() {
+          sockets.push(this);
+        }
+      },
+    );
+    const refused: string[] = [];
+    const stop = onTokenRefused((token) => refused.push(token));
+    connectSessionsSocket("http://h", "list", () => {});
+    connectTerminalSocket("http://h", "terminal", "s1", { onChunk: () => {} });
+    for (const socket of sockets) socket.onclose?.({ code });
+    stop();
+    return refused;
+  };
+
+  it("for its sign-in reports the token it was opened with", () => {
+    expect(closeWith(4401)).toEqual(["list", "terminal"]);
+  });
+
+  it("for any other reason reports nothing", () => {
+    expect(closeWith(1006)).toEqual([]);
   });
 });

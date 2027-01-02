@@ -253,7 +253,8 @@ describe("the server button", () => {
   it("says how many servers are shown", () => {
     const all = serversButton([up("a"), up("b"), up("c")], 3);
     expect(all).toMatchObject({ label: "All servers", lamp: false, unavailable: 0, spoken: "All servers" });
-    expect(serversButton([up("a"), up("b")], 3).label).toBe("2 of 3 servers");
+    expect(serversButton([up("a"), up("b")], 3)).toMatchObject({ label: "2 of 3 servers", short: "2 of 3" });
+    expect(serversButton([up("a")], 3).short).toBe("a");
     expect(serversButton([up("a")], 3)).toMatchObject({ label: "a", lamp: true, spoken: "a" });
   });
 

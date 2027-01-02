@@ -240,6 +240,8 @@ export interface ShownServer {
 export interface ServersButton {
   // "All servers", "2 of 3 servers", or the one shown, by its name.
   label: string;
+  // The label where a phone has no room for it beside the sign: "2 of 3".
+  short: string;
   // One server shown alone and heard from, whose lamp the button carries.
   lamp: boolean;
   // Shown servers whose rows are old.
@@ -252,11 +254,13 @@ export interface ServersButton {
 // The button of a list over several servers, of the `saved` ones the device keeps.
 export function serversButton(shown: readonly ShownServer[], saved: number): ServersButton {
   const alone = shown.length === 1 ? shown[0] : null;
-  const label = alone ? alone.name : shown.length === saved ? "All servers" : `${shown.length} of ${saved} servers`;
+  const some = alone || shown.length === saved ? null : `${shown.length} of ${saved}`;
+  const label = alone ? alone.name : some ? `${some} servers` : "All servers";
   const unavailable = shown.filter((server) => standingStale(server.standing)).length;
   const word = alone ? staleWord(alone.standing)?.toLowerCase() : unavailable > 0 ? `${unavailable} unavailable` : null;
   return {
     label,
+    short: some ?? label,
     lamp: alone !== null && unavailable === 0,
     unavailable,
     counted: alone === null,

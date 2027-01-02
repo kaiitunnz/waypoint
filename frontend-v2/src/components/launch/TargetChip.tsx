@@ -139,7 +139,7 @@ export function TargetChip({ activeId, onSelect, disabled, onPickServer }: Targe
                       role="option"
                       aria-selected={row.selected}
                       disabled={row.disabled}
-                      className={cx(styles.row, row.selected && styles.selected)}
+                      className={cx(styles.row, row.detail === null && styles.single, row.selected && styles.selected)}
                       onClick={() => press(row)}
                     >
                       <span className={styles.lamp}>

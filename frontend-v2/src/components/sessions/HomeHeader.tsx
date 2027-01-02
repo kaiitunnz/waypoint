@@ -70,8 +70,8 @@ export function HomeHeader({
         <HostSwitcher lists />
         {phone ? (
           <>
-            <span className={styles.grow} />
             <IconButton
+              className={styles.end}
               label={searchOpen ? "Close search" : "Search sessions"}
               onClick={() => {
                 if (searchOpen) onQuery("");

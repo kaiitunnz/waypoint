@@ -67,6 +67,16 @@
   color: var(--text-strong);
 }
 
+.single {
+  align-items: center;
+  min-height: 44px;
+  padding-block: 4px;
+}
+
+.single .lamp {
+  margin-top: 0;
+}
+
 .selected {
   background: var(--fill-quiet);
 }

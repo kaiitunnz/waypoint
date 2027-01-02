@@ -9,6 +9,7 @@ import { ServerScope } from "@/components/shell/ServerScope";
 import { Flyout } from "@/components/ui/Flyout";
 import { Icon } from "@/components/ui/Icon";
 import { StatusLamp, type LampState } from "@/components/ui/StatusLamp";
+import { usePhoneLayout } from "@/lib/layout";
 import { useListedServers, useSavedServers } from "@/lib/listed-servers";
 import { useDefaultServer } from "@/lib/server-connections";
 import { useShellData } from "@/lib/shell-data";
@@ -50,6 +51,7 @@ export function HostSwitcher({ lists = false, ...props }: HostSwitcherProps) {
 
 function Switcher({ lists = false, page = false, onSwitched }: HostSwitcherProps) {
   const shell = useShellData();
+  const phone = usePhoneLayout();
   const { connection, launchTargets } = shell;
   const saved = useSavedServers();
   const listed = useListedServers();
@@ -58,7 +60,7 @@ function Switcher({ lists = false, page = false, onSwitched }: HostSwitcherProps
   const [ask, setAsk] = useState<SwitcherAsk | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
 
-  const label = lists ? "Servers" : "Switch server";
+  const title = lists ? "Servers" : "Switch server";
   const activeTarget = page ? null : (launchTargets.targets.find((target) => target.id === launchTargets.activeTargetId) ?? null);
   const sshBlocked = activeTarget?.auth === "password" && !activeTarget.connected;
   const lamp: { state: LampState; label: string } = sshBlocked
@@ -77,8 +79,9 @@ function Switcher({ lists = false, page = false, onSwitched }: HostSwitcherProps
     : null;
   // A button that stands for one server, and it is there, carries its lamp and SSH target.
   const lit = !button || button.lamp;
-  const name = lit ? (activeTarget?.name ?? button?.label ?? shell.saved.name) : (button?.label ?? "");
-  const spoken = button ? `${button.spoken}. ${label}` : `${name}, ${lamp.label}. ${label}`;
+  const label = button && phone && button.unavailable > 0 ? button.short : button?.label;
+  const name = lit ? (activeTarget?.name ?? label ?? shell.saved.name) : (label ?? "");
+  const spoken = button ? `${button.spoken}. ${title}` : `${name}, ${lamp.label}. ${title}`;
 
   const done = () => {
     setAsk(null);
@@ -112,7 +115,7 @@ function Switcher({ lists = false, page = false, onSwitched }: HostSwitcherProps
         ) : null}
         <Icon name="chevron-down" size={15} strokeWidth={2} />
       </button>
-      <Flyout open={open} onClose={() => requestOpen(false)} triggerRef={trigger} title={label} width={380} flush>
+      <Flyout open={open} onClose={() => requestOpen(false)} triggerRef={trigger} title={title} width={380} flush>
         <SwitcherPanel onDone={done} onAsk={setAsk} lists={lists} page={page} onSwitched={onSwitched} />
       </Flyout>
       {ask && askedTarget ? (

@@ -1,3 +1,5 @@
+import { isTextEntry } from "./keyboardInset";
+
 type KeyboardEventLike = Pick<
   globalThis.KeyboardEvent,
   "ctrlKey" | "key" | "metaKey" | "shiftKey"
@@ -48,6 +50,56 @@ export function isSwitcherShortcut(
     !event.shiftKey &&
     !event.altKey &&
     event.key.toLowerCase() === "k"
+  );
+}
+
+// What stands open over the page: a dialog, sheet, drawer, menu or popover. Unlike the switcher's
+// shortcut, which still answers over a side drawer, the message box's leaves every one alone.
+export const OVERLAY_SELECTOR = '[role="dialog"], [role="menu"]';
+
+type FocusComposerKeyEvent = KeyboardEventLike &
+  Pick<globalThis.KeyboardEvent, "altKey" | "repeat" | "defaultPrevented"> & {
+    keyCode?: number;
+  };
+
+export interface ComposerFocusConditions {
+  // A dialog, sheet, drawer, menu or popover is open.
+  overlayOpen: boolean;
+  // The message box is disabled.
+  boxDisabled: boolean;
+}
+
+// A field that takes typing, or the terminal, keeps its own keys.
+function isTypingTarget(target: EventTarget | null): boolean {
+  if (ownsShortcutKeys(target)) return true;
+  const element = target as { tagName?: unknown; type?: unknown; isContentEditable?: unknown } | null;
+  if (typeof element?.tagName !== "string") return false;
+  return isTextEntry({
+    tagName: element.tagName,
+    type: typeof element.type === "string" ? element.type : undefined,
+    isContentEditable: element.isContentEditable === true,
+  });
+}
+
+// A bare `/` moves the focus to the session's message box. Shift is allowed, since `/` is Shift+7
+// on some layouts, so only the key is read and never the code.
+export function isFocusComposerShortcut(
+  event: FocusComposerKeyEvent,
+  target: EventTarget | null,
+  { overlayOpen, boxDisabled }: ComposerFocusConditions,
+): boolean {
+  return (
+    !overlayOpen &&
+    !boxDisabled &&
+    event.key === "/" &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.altKey &&
+    !event.repeat &&
+    !event.defaultPrevented &&
+    !isComposingKeyEvent(event) &&
+    event.keyCode !== 229 &&
+    !isTypingTarget(target)
   );
 }
 

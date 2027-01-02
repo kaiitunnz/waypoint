@@ -1279,6 +1279,10 @@ verification](pending_asks.md#call-verification)):
   that a path resolves through a symlink. An MCP server's description of the
   tool called, a Skill's own description between the dialog's rules, and the
   footer, its "One-time Yes only: …" included, are not notes.
+- Claude blocks some requests by itself after two minutes and counts down above
+  the question. The time is no part of the request: the card, the notification
+  and a reply stay good while it runs, and the note says what Claude will do
+  without the time.
 - Commands, diffs and new files are compared line by line. A run of whitespace
   within a line reads as one space, so its length is not compared, nor is a run
   at a line's end or a command line's indentation. Words are joined across

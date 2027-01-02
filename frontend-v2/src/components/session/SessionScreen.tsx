@@ -48,7 +48,6 @@ import { LoadFailed } from "@/components/ui/LoadFailed";
 import { Icon } from "@/components/ui/Icon";
 import { IconButton } from "@/components/ui/IconButton";
 import { useToast } from "@/components/ui/Toast";
-import { handleAuthFailure } from "@/lib/auth";
 import { cx } from "@/lib/cx";
 import { usePointerUI } from "@/lib/layout";
 import { useLocalSetting } from "@/lib/local-setting";
@@ -124,7 +123,7 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
   const { toast, dismiss } = useToast();
   const catalog = useBackendCatalog(host, token, null);
   const { limit: trimLimit } = useTrimLimit();
-  const stream = useSessionStream(host, token, id, handleAuthFailure, trimLimit, catalog);
+  const stream = useSessionStream(host, token, id, trimLimit, catalog);
   const { session, events, connection, pendingQuestions, hasOlder, loadingOlder, loadOlder, oldestSequence } = stream;
   const scheduled = useSessionScheduledMessages(host, token, id);
   const [filesOpen, setFilesOpen] = useState(false);
@@ -255,7 +254,6 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
     session,
     catalog,
     active: !loadFailed && !redirect && activeView === "terminal",
-    onAuthFailure: handleAuthFailure,
   });
   const terminalView = activeView === "terminal";
   const exited = isExitedSession(session);
@@ -288,7 +286,6 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
     // A trim that cut at a turn's start leaves nothing older to search.
     hasOlder: hasOlder && !stream.headAtTurn,
     running: busy,
-    onAuthFailure: handleAuthFailure,
   });
   const step = useMemo(() => (busy ? workingStep(turns, rendered) : null), [busy, turns, rendered]);
   // The transcript's links call these; the screen shows the explorer where it has room for one.
@@ -657,7 +654,6 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
           active={workspaceActive}
           statusKey={session?.status ?? ""}
           bridgeRef={workspaceBridge}
-          onAuthFailure={handleAuthFailure}
         >
           <PaneWidthProvider wide={paneWide} onSettled={setWorkspacePaneWidth}>
             <div ref={measureScreen} className={cx(styles.screen, railColumn && styles.railOpen, paneColumn && styles.paneOpen)}>

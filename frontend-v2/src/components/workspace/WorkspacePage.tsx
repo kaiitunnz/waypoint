@@ -12,7 +12,6 @@ import type { SessionRecord } from "@waypoint/web-core/types";
 import { PathLabel } from "@/components/session/cards/PathLabel";
 import { SessionContextProvider } from "@/components/session/SessionContext";
 import { Icon } from "@/components/ui/Icon";
-import { handleAuthFailure } from "@/lib/auth";
 import { useShellData } from "@/lib/shell-data";
 
 import { ExplorerLayout } from "./ExplorerLayout";
@@ -72,7 +71,7 @@ export function WorkspacePage({ id, path }: WorkspacePageProps) {
 
   return (
     <SessionContextProvider value={context}>
-      <WorkspaceProvider host={host} token={token} sessionId={id} active statusKey={session?.status ?? ""} bridgeRef={bridgeRef} onAuthFailure={handleAuthFailure}>
+      <WorkspaceProvider host={host} token={token} sessionId={id} active statusKey={session?.status ?? ""} bridgeRef={bridgeRef}>
         <div className={styles.screen}>
           <header className={styles.bar}>
             <Link href={sessionHref(id)} className={styles.back} aria-label="Back to the session">

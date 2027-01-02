@@ -41,14 +41,13 @@ export interface SessionActions {
 type FeedMutations = Pick<SessionsFeed, "upsertSession" | "removeSessions" | "patchSession">;
 
 // Actions on a session. `setPinned`, `rename` and `reattach` report a failure to
-// `onError` as a message, and an expired token to `onAuthFailure`. Each action updates the live list and
+// `onError` as a message, unless the sign-in was refused. Each action updates the live list and
 // the history cache right away, ahead of the server's next list frame.
 export function useSessionActions(
   host: string,
   token: string,
   feed: FeedMutations,
   onError: (message: string) => void,
-  onAuthFailure?: () => void,
   // Where given, reconnecting asks for the host's password when it needs one.
   connected?: Connected,
 ): SessionActions {
@@ -60,10 +59,7 @@ export function useSessionActions(
       } catch (error) {
         onFail?.();
         if (error instanceof ConnectCancelled) return;
-        if (isAuthError(error)) {
-          onAuthFailure?.();
-          return;
-        }
+        if (isAuthError(error)) return;
         onError(error instanceof Error ? error.message : fallback);
       }
     }
@@ -113,5 +109,5 @@ export function useSessionActions(
         invalidateSessionHistory(host);
       },
     };
-  }, [host, token, upsertSession, removeSessions, patchSession, onError, onAuthFailure, connected]);
+  }, [host, token, upsertSession, removeSessions, patchSession, onError, connected]);
 }

@@ -25,7 +25,7 @@ export function useImportModels(
   launchTargetId: string | null,
   accountProfileId: string | null,
   enabled: boolean,
-  onAuthFailure: () => void,
+  onAuthFailure?: () => void,
 ): ImportModels {
   const response = useLaunchModels(host, token, agent, launchTargetId, accountProfileId, onAuthFailure, enabled);
   const [chosen, setChosen] = useState<{ response: BackendModelListResponse | null; id: string | null }>({

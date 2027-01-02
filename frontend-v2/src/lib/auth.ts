@@ -102,10 +102,6 @@ export function signOutServer(key: string) {
   emit();
 }
 
-// The screens' hooks ask to be told of a refused sign-in. There is nothing to do here: the API
-// client reports the token that was refused, and that server alone is signed out.
-export function handleAuthFailure() {}
-
 export function useAuth(): AuthState {
   return useSyncExternalStore(subscribe, getSnapshot, () => SERVER_STATE);
 }

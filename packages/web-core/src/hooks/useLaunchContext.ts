@@ -46,13 +46,11 @@ const NO_OPTIONS: UsageProviderOption[] = [];
 // What launching needs from `/api/me`: the agent catalog, host defaults, saved
 // presets and usage providers, with the launch defaults for the active target.
 // Launch targets and their connect state come from the caller's own feed.
-// `onAuthFailure` must be stable.
 export function useLaunchContext(
   host: string,
   token: string,
   targets: LaunchTargetSummary[],
   activeTargetId: string,
-  onAuthFailure: () => void,
 ): LaunchContext {
   const [me, setMe] = useState<MeResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -67,12 +65,11 @@ export function useLaunchContext(
           setError(null);
         }
       } catch (failure) {
-        if (!isCurrent()) return;
-        if (isAuthError(failure)) onAuthFailure();
-        else setError(failure instanceof Error ? failure.message : "failed to load the launch settings");
+        if (!isCurrent() || isAuthError(failure)) return;
+        setError(failure instanceof Error ? failure.message : "failed to load the launch settings");
       }
     },
-    [host, token, onAuthFailure],
+    [host, token],
   );
   const refresh = useCallback(() => {
     setError(null);

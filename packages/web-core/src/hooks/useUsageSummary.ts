@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 
-import { fetchUsageDashboard, isAuthError, refreshUsageDashboard } from "../api";
+import { fetchUsageDashboard, refreshUsageDashboard } from "../api";
 import type { UsageDashboardBucket, UsageDashboardResponse } from "../types";
 
 export interface UsageSummaryState {
@@ -13,8 +13,7 @@ export interface UsageSummaryState {
 }
 
 // One rate-limit snapshot per account from /api/usage, fetched once; no polling.
-// `onAuthFailure` must be stable.
-export function useUsageSummary(host: string, token: string, onAuthFailure?: () => void): UsageSummaryState {
+export function useUsageSummary(host: string, token: string): UsageSummaryState {
   const [response, setResponse] = useState<UsageDashboardResponse | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -25,27 +24,24 @@ export function useUsageSummary(host: string, token: string, onAuthFailure?: () 
       .then((next) => {
         if (active) setResponse(next);
       })
-      .catch((error) => {
-        if (!active) return;
-        setResponse(null);
-        if (isAuthError(error)) onAuthFailure?.();
+      .catch(() => {
+        if (active) setResponse(null);
       });
     return () => {
       active = false;
       setResponse(null);
     };
-  }, [host, token, onAuthFailure]);
+  }, [host, token]);
 
   const refresh = useCallback(() => {
     if (!host || !token) return;
     setRefreshing(true);
     refreshUsageDashboard(host, token)
       .then(setResponse)
-      .catch((error) => {
-        if (isAuthError(error)) onAuthFailure?.();
-      })
+      // The buckets already shown stay.
+      .catch(() => undefined)
       .finally(() => setRefreshing(false));
-  }, [host, token, onAuthFailure]);
+  }, [host, token]);
 
   return {
     buckets: response?.buckets ?? null,

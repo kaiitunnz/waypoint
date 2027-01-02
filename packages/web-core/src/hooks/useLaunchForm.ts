@@ -40,7 +40,7 @@ export interface UseLaunchFormParams {
   host: string;
   token: string;
   // Must be stable.
-  onAuthFailure: () => void;
+  onAuthFailure?: () => void;
   // False skips the form's reads, for a view that does not show it.
   fetchOptions: boolean;
   launchableBackends: Backend[];

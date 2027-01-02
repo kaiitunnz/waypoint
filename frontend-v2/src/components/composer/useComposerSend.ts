@@ -22,7 +22,6 @@ import { useErrorDialogs } from "@/components/errors/ErrorDialogs";
 import { useSessionContext } from "@/components/session/SessionContext";
 import type { Refusal } from "@/components/ui/ConfirmDialog";
 import { useToast } from "@/components/ui/Toast";
-import { handleAuthFailure } from "@/lib/auth";
 import { useFailureToast } from "@/lib/useFailureToast";
 import { useMountedRef } from "@/lib/useMountedRef";
 
@@ -175,7 +174,6 @@ export function useComposerSend({
   function fail(error: unknown, payload: Payload, origin: Origin, message: UnsentMessage | null, id: string): boolean {
     if (isAuthError(error)) {
       if (message) unsentStore.drop(host, sessionId, message.id);
-      handleAuthFailure();
       return false;
     }
     const lost = sendUnanswered(error);
@@ -350,8 +348,8 @@ export function useComposerSend({
     } catch (error) {
       settle?.(false);
       unsentStore.keep(host, sessionId, message.id);
-      if (isAuthError(error)) handleAuthFailure();
-      else if (!mounted.current) reportAway(error);
+      if (isAuthError(error)) return;
+      if (!mounted.current) reportAway(error);
       else if (!(error instanceof ConnectCancelled)) {
         const what = message.shell ? "Command not run" : "Message not sent";
         notices.failed(error, { title: what, after: `${what}.`, retry: () => void resendRef.current(message) });

@@ -16,8 +16,6 @@ import { serverStore } from "@waypoint/web-core/servers";
 import { visibleSessions } from "@waypoint/web-core/sessionSections";
 import type { ServerInfo, SessionRecord } from "@waypoint/web-core/types";
 
-import { handleAuthFailure } from "@/lib/auth";
-
 export interface ShellData {
   host: string;
   token: string;
@@ -100,16 +98,16 @@ export function ShellDataProvider({
   token: string;
   children: ReactNode;
 }) {
-  const inboxCount = useInboxCount(host, token, handleAuthFailure);
-  const feed = useSessionsFeed(host, token, handleAuthFailure);
-  const launchTargets = useLaunchTargets(host, token, handleAuthFailure);
+  const inboxCount = useInboxCount(host, token);
+  const feed = useSessionsFeed(host, token);
+  const launchTargets = useLaunchTargets(host, token);
   const catalog = useBackendCatalog(host, token, null);
   const [server, setServer] = useServerInfo(host, token);
   const {
     gates,
     failed: gatesFailed,
     retry: retryGates,
-  } = useBoardGates(host, token, feed.boardRevision + feed.inboxRevision, handleAuthFailure);
+  } = useBoardGates(host, token, feed.boardRevision + feed.inboxRevision);
   const asks = pendingAsksCount(feed.pendingAsks);
   const waiting = useMemo(() => needsCounts(asks, inboxCount, gates ?? []), [asks, inboxCount, gates]);
   const { connection } = feed;

@@ -17,7 +17,6 @@ import type { SessionRecord } from "@waypoint/web-core/types";
 
 import { ActionChip } from "@/components/ui/ActionChip";
 import { Dialog } from "@/components/ui/Dialog";
-import { handleAuthFailure } from "@/lib/auth";
 import { useServerRouter } from "@/lib/server-router";
 import { useShowExited } from "@/lib/show-exited";
 import { usePointerUI } from "@/lib/layout";
@@ -51,7 +50,6 @@ export function SessionSwitcher({ onClose }: { onClose: () => void }) {
     query,
     revision: feed.historyRevision,
     excludeSources: HOME_HIDDEN_SOURCES,
-    onAuthError: handleAuthFailure,
   };
   // The count loads always; the Exited rows load when the group is shown.
   const counted = useSessionHistory({ ...historyOptions, withItems: false });

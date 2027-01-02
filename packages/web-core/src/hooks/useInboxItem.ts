@@ -12,7 +12,7 @@ interface InboxItemOptions {
   token: string;
   itemId: string;
   // Must be stable: a new one re-reads the item and restarts its socket.
-  onAuthFailure: () => void;
+  onAuthFailure?: () => void;
 }
 
 export interface InboxItemState {
@@ -54,7 +54,7 @@ export function useInboxItem({
       .catch((reason) => {
         if (!active) return;
         if (isAuthError(reason)) {
-          onAuthFailure();
+          onAuthFailure?.();
           return;
         }
         setError(reason instanceof Error ? reason.message : "failed to load item");
@@ -87,7 +87,7 @@ export function useInboxItem({
           if (update.item) setItem(update.item);
         },
         () => {
-          if (active) onAuthFailure();
+          if (active) onAuthFailure?.();
         },
         {
           onOpen: () => {
@@ -117,7 +117,7 @@ export function useInboxItem({
       deleteInboxItem(host, token, itemId)
         .then(() => true)
         .catch((reason) => {
-          if (isAuthError(reason)) onAuthFailure();
+          if (isAuthError(reason)) onAuthFailure?.();
           else if (options?.throws) throw reason;
           else setError(reason instanceof Error ? reason.message : "failed to delete");
           return false;

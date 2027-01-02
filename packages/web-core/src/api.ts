@@ -113,7 +113,7 @@ function tokenRefused(token: string): void {
 
 // Every call to a server goes through here, so a refused sign-in is reported with the token
 // it used, whichever screen asked and whichever server is on screen by then.
-async function request(input: string, init?: RequestInit): Promise<Response> {
+export async function request(input: string, init?: RequestInit): Promise<Response> {
   const response = await fetch(input, init);
   if (response.status === 401) {
     const bearer = new Headers(init?.headers).get("Authorization");

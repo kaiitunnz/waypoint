@@ -8,7 +8,6 @@ import type { AssistantSettingsSource, SessionRecord } from "@waypoint/web-core/
 
 import { useErrorDialogs } from "@/components/errors/ErrorDialogs";
 import { useToast } from "@/components/ui/Toast";
-import { handleAuthFailure } from "@/lib/auth";
 import { useSessionsData, useShellData } from "@/lib/shell-data";
 
 import { SessionDialogs, type HomeDialog } from "./SessionDialogs";
@@ -41,7 +40,7 @@ export function useSessionMenuActions({ onRemoved, onUpdated, assistant }: Sessi
   const reportError = useCallback((message: string) => toast({ message: errorSentence(message, "Something went wrong"), tone: "error" }), [toast]);
   const { connected } = useErrorDialogs();
   const reconnected = useCallback(<T,>(run: () => Promise<T>) => connected(run, { verb: "reconnect" }), [connected]);
-  const actions = useSessionActions(host, token, feed, reportError, handleAuthFailure, reconnected);
+  const actions = useSessionActions(host, token, feed, reportError, reconnected);
   const [dialog, setDialog] = useState<HomeDialog | null>(null);
 
   const confirmed = useMemo(

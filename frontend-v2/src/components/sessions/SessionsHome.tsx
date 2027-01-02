@@ -22,7 +22,6 @@ import { ScheduledSheet } from "@/components/scheduled/ScheduledSheet";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { List } from "@/components/ui/List";
 import { SectionHeading } from "@/components/ui/SectionHeading";
-import { handleAuthFailure } from "@/lib/auth";
 import { cx } from "@/lib/cx";
 import { usePhoneLayout } from "@/lib/layout";
 import { useShowExited } from "@/lib/show-exited";
@@ -52,13 +51,13 @@ export function SessionsHome() {
   const switcher = useSwitcher();
   const catalog = useBackendCatalog(host, token, null);
   const now = useServerNow(30_000);
-  const usage = useUsageSummary(host, token, handleAuthFailure);
-  const board = useBoardSummary(host, token, feed.boardRevision, handleAuthFailure);
+  const usage = useUsageSummary(host, token);
+  const board = useBoardSummary(host, token, feed.boardRevision);
 
   const [query, setQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   const [showExited, setShowExited] = useShowExited();
-  const launch = useLaunchContext(host, token, launchTargets.targets, launchTargets.activeTargetId, handleAuthFailure);
+  const launch = useLaunchContext(host, token, launchTargets.targets, launchTargets.activeTargetId);
   const [launchRequest, setLaunchRequest] = useState<LaunchRequest | null>(null);
   const [scheduledOpen, setScheduledOpen] = useState(false);
   const { refresh: refreshLaunch } = launch;
@@ -80,7 +79,7 @@ export function SessionsHome() {
   const found = useMemo(() => searchSessions(sessions, query), [sessions, query]);
   const previewed = useMemo(() => [...sections.pinned, ...sections.live], [sections.pinned, sections.live]);
   const [previews] = useConversationPreviews();
-  const activities = useSessionActivity(host, token, previewed, handleAuthFailure, previews);
+  const activities = useSessionActivity(host, token, previewed, previews);
 
   // Exited history is paged from the server, per query; live and pinned sessions
   // arrive over the socket.

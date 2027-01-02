@@ -21,7 +21,6 @@ import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { useToast } from "@/components/ui/Toast";
-import { handleAuthFailure } from "@/lib/auth";
 import { cx } from "@/lib/cx";
 import { useMultiColumn, usePointerUI } from "@/lib/layout";
 import { useServerRouter } from "@/lib/server-router";
@@ -130,7 +129,6 @@ function LaunchSurface({
   const form = useLaunchForm({
     host,
     token,
-    onAuthFailure: handleAuthFailure,
     fetchOptions: mode === "new" || mode === "schedule",
     launchableBackends: defaults.launchableBackends,
     defaultBackend: defaults.defaultBackend,

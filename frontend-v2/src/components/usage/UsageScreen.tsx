@@ -8,7 +8,6 @@ import { buildAccounts } from "@waypoint/web-core/usagePage";
 
 import { PageHeader } from "@/components/ui/PageHeader";
 import { useToast } from "@/components/ui/Toast";
-import { handleAuthFailure } from "@/lib/auth";
 import { useShellData } from "@/lib/shell-data";
 
 import { AccountsSection } from "./AccountsSection";
@@ -17,7 +16,7 @@ import styles from "./UsageScreen.module.css";
 export function UsageScreen() {
   const { host, token, catalog } = useShellData();
   const now = useServerNow(30_000);
-  const usage = useUsagePage(host, token, handleAuthFailure);
+  const usage = useUsagePage(host, token);
   const { toast, dismiss } = useToast();
   const { response, refreshFailed } = usage;
   const accounts = useMemo(() => (response ? buildAccounts(response, catalog, now) : []), [response, catalog, now]);

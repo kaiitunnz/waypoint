@@ -7,14 +7,12 @@ import { approvalRequest, type ApprovalRequest, type RequestRead } from "../pend
 import type { AskSession } from "../session/wholeRequest";
 import type { PendingApprovalAsk, PendingPlanAsk } from "../types";
 
-// A pending approval's request, read from the session's transcript. `onAuthFailure`
-// must be stable.
+// A pending approval's request, read from the session's transcript.
 export function useApprovalRequest(
   host: string,
   token: string,
   ask: PendingApprovalAsk | PendingPlanAsk,
   session: AskSession,
-  onAuthFailure: () => void,
 ): { request: ApprovalRequest; retry: () => void } {
   const sessionId = ask.session_id;
   const requestId =
@@ -40,14 +38,13 @@ export function useApprovalRequest(
         if (active) setResult({ key, read: event ?? "missing" });
       })
       .catch((error) => {
-        if (!active) return;
-        if (isAuthError(error)) onAuthFailure();
-        else setResult({ key, read: "failed" });
+        if (!active || isAuthError(error)) return;
+        setResult({ key, read: "failed" });
       });
     return () => {
       active = false;
     };
-  }, [host, token, sessionId, requestId, sequence, key, attempt, onAuthFailure]);
+  }, [host, token, sessionId, requestId, sequence, key, attempt]);
 
   const retry = useCallback(() => {
     setResult(null);

@@ -12,7 +12,6 @@ import type { TerminalConnectionState } from "@waypoint/web-core/session/termina
 import { submitTerminalMessage } from "@waypoint/web-core/sessionDelivery";
 import type { SessionRecord } from "@waypoint/web-core/types";
 
-import { handleAuthFailure } from "@/lib/auth";
 import { cx } from "@/lib/cx";
 import { usePointerUI } from "@/lib/layout";
 import { useServerRouter } from "@/lib/server-router";
@@ -131,8 +130,7 @@ export function TerminalCompose({
       completions.reset();
       if (openSessionId) router.push(`/session/${openSessionId}`);
     } catch (error) {
-      if (isAuthError(error)) handleAuthFailure();
-      else reportError(error instanceof Error ? error.message : "failed to send input");
+      if (!isAuthError(error)) reportError(error instanceof Error ? error.message : "failed to send input");
     } finally {
       setSending(false);
       releaseDraft(delivered, "");

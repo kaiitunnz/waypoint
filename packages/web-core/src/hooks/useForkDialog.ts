@@ -27,20 +27,16 @@ export interface ForkSource {
 }
 
 // What the fork dialog lists for a session: its choices and its newest messages, older ones on
-// request. ``onAuthFailure`` must keep its identity.
-export function useForkDialog(host: string, token: string, sessionId: string, onAuthFailure: () => void): ForkSource {
+// request.
+export function useForkDialog(host: string, token: string, sessionId: string): ForkSource {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [reading, setReading] = useState(false);
   const [attempt, setAttempt] = useState(0);
 
-  const report = useCallback(
-    (error: unknown, fallback: string) => {
-      if (isAuthError(error)) onAuthFailure();
-      else setFailed(error instanceof Error ? error.message : fallback);
-    },
-    [onAuthFailure],
-  );
+  const report = useCallback((error: unknown, fallback: string) => {
+    if (!isAuthError(error)) setFailed(error instanceof Error ? error.message : fallback);
+  }, []);
 
   useEffect(() => {
     let stale = false;

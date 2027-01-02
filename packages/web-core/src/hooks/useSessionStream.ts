@@ -31,7 +31,7 @@ export interface SessionStream extends StreamState {
 // One session's record, its events and its socket: the tail page loads first,
 // older pages on request, and live events arrive batched per animation frame
 // (per second while the page is hidden).
-// A reconnect fetches whatever the socket missed. `onAuthFailure` must be stable.
+// A reconnect fetches whatever the socket missed.
 // Past `trimLimit` loaded events the oldest turns are dropped while the view follows the end
 // with no older page loaded by hand, or once the tab has been hidden long; null keeps them all.
 // A trim keeps the approvals and plan the screen offers a decision on, which `catalog` decides.
@@ -39,7 +39,6 @@ export function useSessionStream(
   host: string,
   token: string,
   sessionId: string,
-  onAuthFailure: () => void,
   trimLimit: number | null,
   catalog: BackendCatalog,
 ): SessionStream {
@@ -70,11 +69,7 @@ export function useSessionStream(
     dispatch({ type: "reset" });
 
     const fail = (error: unknown, fallback: string) => {
-      if (!active) return;
-      if (isAuthError(error)) {
-        onAuthFailure();
-        return;
-      }
+      if (!active || isAuthError(error)) return;
       dispatch({
         type: "error",
         message: error instanceof Error ? error.message : fallback,
@@ -211,13 +206,9 @@ export function useSessionStream(
               replace: !questionsHydrated,
             });
             questionsHydrated = true;
-          } else if (message.type === "auth_revoked") {
-            onAuthFailure();
           }
         },
-        () => {
-          if (active) onAuthFailure();
-        },
+        undefined,
         {
           onOpen: () => {
             dispatch({ type: "connection", connection: "open" });
@@ -246,7 +237,7 @@ export function useSessionStream(
       pending = [];
       socket?.close();
     };
-  }, [host, token, sessionId, onAuthFailure, loads]);
+  }, [host, token, sessionId, loads]);
 
   useEffect(() => watchHiddenLong((hiddenLong) => dispatch({ type: "hiddenLong", hiddenLong })), []);
   useEffect(() => dispatch({ type: "trimLimit", limit: trimLimit }), [trimLimit]);
@@ -270,14 +261,13 @@ export function useSessionStream(
         (page) => dispatch({ type: "older", page, before }),
         (error) => {
           dispatch({ type: "olderFailed" });
-          if (isAuthError(error)) onAuthFailure();
-          else dispatch({ type: "error", message: error instanceof Error ? error.message : "failed to load older messages" });
+          if (!isAuthError(error)) dispatch({ type: "error", message: error instanceof Error ? error.message : "failed to load older messages" });
         },
       )
       .finally(() => {
         olderInFlight.current = false;
       });
-  }, [host, token, sessionId, onAuthFailure]);
+  }, [host, token, sessionId]);
 
   const setSession = useCallback((session: SessionRecord) => dispatch({ type: "session", session }), []);
   const setFollowing = useCallback((following: boolean) => dispatch({ type: "following", following }), []);

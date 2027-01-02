@@ -16,7 +16,6 @@ import type { ScheduledMessages } from "@/components/session/attention/useQueueH
 import { useSessionContext } from "@/components/session/SessionContext";
 import { Toggle } from "@/components/ui/Toggle";
 import { useWorkspace } from "@/components/workspace/WorkspaceProvider";
-import { handleAuthFailure } from "@/lib/auth";
 import { cx } from "@/lib/cx";
 import { useShellData } from "@/lib/shell-data";
 
@@ -72,7 +71,7 @@ export function Inspector({
   const { host, token } = useSessionContext();
   const { launchTargets, catalog } = useShellData();
   const sheet = surface === "sheet";
-  const { modelOptions } = useSessionModels(host, token, session, handleAuthFailure);
+  const { modelOptions } = useSessionModels(host, token, session);
   const { explorer } = useWorkspace();
   const changes = useMemo(() => summarizeChanges(explorer.git), [explorer.git]);
   const progress = useMemo(() => summarizeTodos(readTodoEntries(currentTodoEvent(events, latestTodo))), [events, latestTodo]);

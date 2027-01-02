@@ -1,3 +1,5 @@
+import { request } from "./api";
+
 export interface TailnetPeer {
   name: string;
   dns_name: string | null;
@@ -78,7 +80,7 @@ export async function fetchBackendTailnetSnapshot(
   token: string,
   signal?: AbortSignal,
 ): Promise<TailnetSnapshot> {
-  const response = await fetch(`${host}/api/tailnet/peers`, {
+  const response = await request(`${host}/api/tailnet/peers`, {
     headers: { Authorization: `Bearer ${token}` },
     cache: "no-store",
     signal,

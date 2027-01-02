@@ -46,7 +46,7 @@ export class AssistantStore implements AssistantThreadCalls {
   constructor(
     private readonly host: string,
     private readonly token: string,
-    private readonly onAuthFailure: () => void,
+    private readonly onAuthFailure?: () => void,
   ) {}
 
   getState = (): AssistantState => this.state;
@@ -93,7 +93,7 @@ export class AssistantStore implements AssistantThreadCalls {
     } catch (error) {
       if (stale()) return;
       if (isAuthError(error)) {
-        this.onAuthFailure();
+        this.onAuthFailure?.();
         return;
       }
       if (!quiet) this.set({ ...this.state, load: "error" });
@@ -117,7 +117,7 @@ export class AssistantStore implements AssistantThreadCalls {
   }
 
   private signedOut() {
-    if (!this.closed) this.onAuthFailure();
+    if (!this.closed) this.onAuthFailure?.();
   }
 
   // Adopts the summary a lifecycle call returns. An auth failure answers null; any other is thrown, as is a

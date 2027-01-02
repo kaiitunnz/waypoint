@@ -8,7 +8,6 @@ import { updatedToday, type InboxStatusFilter } from "@waypoint/web-core/inbox";
 import { buildQueue, type SourceFilter } from "@waypoint/web-core/needsYou";
 import type { InboxItem, PendingAsk } from "@waypoint/web-core/types";
 
-import { handleAuthFailure } from "@/lib/auth";
 import { useSessionsData, useShellData } from "@/lib/shell-data";
 
 const NO_ASKS: PendingAsk[] = [];
@@ -26,7 +25,6 @@ export function useQueue(status: InboxStatusFilter, source: SourceFilter, q: str
     token,
     status,
     q,
-    onAuthFailure: handleAuthFailure,
     subscribe: subscribeInbox,
   });
   const resolved = useInboxList({
@@ -34,7 +32,6 @@ export function useQueue(status: InboxStatusFilter, source: SourceFilter, q: str
     token,
     status: "resolved",
     q: "",
-    onAuthFailure: handleAuthFailure,
     subscribe: subscribeInbox,
     enabled: status === "open",
   });

@@ -25,8 +25,6 @@ import {
 } from "@waypoint/web-core/launch/threads";
 import type { Backend, SessionRecord, SessionTransport } from "@waypoint/web-core/types";
 
-import { handleAuthFailure } from "@/lib/auth";
-
 const THREAD_PAGE = 8;
 
 // The deletes in flight, by thread and where it is held. Outside the hook, so a form opened again
@@ -106,7 +104,6 @@ export function useResume({
     scopeAccountProfileId: scopeProfile,
     enabled,
     revision,
-    onAuthFailure: handleAuthFailure,
   });
 
   const [chosenFilter, setFilterState] = useState<ThreadFilter>(() => initialThreadFilter(backends));
@@ -144,7 +141,6 @@ export function useResume({
     launchTargetId || null,
     scopeProfile,
     enabled && showModel,
-    handleAuthFailure,
   );
 
   const all = useMemo(() => mergeThreads(threadsByBackend, backends), [threadsByBackend, backends]);

@@ -18,7 +18,6 @@ import { LoadFailed } from "@/components/ui/LoadFailed";
 import { MenuButton } from "@/components/ui/MenuButton";
 import { SwitchRow } from "@/components/ui/Settings";
 import { useToast } from "@/components/ui/Toast";
-import { handleAuthFailure } from "@/lib/auth";
 import { cx } from "@/lib/cx";
 import { usePointerUI } from "@/lib/layout";
 
@@ -61,10 +60,7 @@ export function ResumePane({ resume, catalog, targetLabel, busy, onOpenSession }
     try {
       await resume.remove(thread);
     } catch (error) {
-      if (isAuthError(error)) {
-        handleAuthFailure();
-        return true;
-      }
+      if (isAuthError(error)) return true;
       // The dialog offers another try for a delete that did not get through.
       if (!refusalKind(error) && asking.current === threadKey(thread)) throw error;
       const kept = keptThread(error);

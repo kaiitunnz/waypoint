@@ -5,7 +5,6 @@ import { useCallback, type MutableRefObject } from "react";
 import { useWorkspaceOpenRequests } from "@waypoint/web-core/hooks/useWorkspaceOpenRequests";
 
 import { useToast } from "@/components/ui/Toast";
-import { handleAuthFailure } from "@/lib/auth";
 
 import type { WorkspaceBridge } from "./WorkspaceProvider";
 
@@ -31,7 +30,6 @@ export function useWorkspaceOpener({ host, token, sessionId, bridgeRef, onShow }
       if (event.kind === "root") return;
       bridgeRef.current?.open({ kind: event.kind, path: event.path, mode: event.mode });
     },
-    onAuthFailure: handleAuthFailure,
     onUnresolved: (_href, { fromBareText }) => {
       if (!fromBareText) toast({ message: "Not in the workspace", tone: "error", key: "workspace-open" });
     },

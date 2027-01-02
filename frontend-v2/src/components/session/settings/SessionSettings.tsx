@@ -14,7 +14,6 @@ import { useFormFailure } from "@/components/errors/useFormFailure";
 import { SwitchBackDialog } from "@/components/session/SwitchBackDialog";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { LoadFailed } from "@/components/ui/LoadFailed";
-import { handleAuthFailure } from "@/lib/auth";
 import { useLatestCallback } from "@/lib/useLatestCallback";
 import { useShellData } from "@/lib/shell-data";
 
@@ -58,7 +57,6 @@ export function SessionSettings({ session, assistant, onApplied, onDone, stayOpe
     session,
     catalog,
     onApplied,
-    onAuthFailure: handleAuthFailure,
     isAssistant: Boolean(assistant),
     assistantControls,
     endedWord: "exited",

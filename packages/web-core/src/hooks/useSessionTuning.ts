@@ -29,7 +29,7 @@ export interface SessionTuningOptions {
   onSession: (session: SessionRecord) => void;
   // Called with "" as a change starts, to clear the last failure.
   onError: (message: string) => void;
-  onAuthFailure: () => void;
+  onAuthFailure?: () => void;
   // Without one, only a `confirmed` change may interrupt a turn.
   confirmInterrupt?: (field: string) => boolean | Promise<boolean>;
   // Asks the person the restart question when a switch back turns out to need a restart. Without
@@ -80,7 +80,7 @@ export function useSessionTuning({
         if (updated) onSession(updated);
       } catch (error) {
         if (isAuthError(error)) {
-          onAuthFailure();
+          onAuthFailure?.();
           return;
         }
         onError(error instanceof Error ? error.message : fallback);

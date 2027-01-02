@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { withConnection } from "@waypoint/web-core/errors";
 
@@ -56,7 +56,8 @@ export function ErrorDialogsProvider({ children }: { children: ReactNode }) {
   const succeeded = useRef(false);
   // One dialog for a target, however many calls wait on it.
   const waiting = useRef<{ serverKey: string; targetId: string; answer: Promise<boolean> } | null>(null);
-  const launchTargets = useServerData(asking?.serverKey ?? null)?.shell.launchTargets;
+  const server = useServerData(asking?.serverKey ?? null)?.shell;
+  const launchTargets = server?.launchTargets;
 
   const ask = useCallback(function next(serverKey: string, targetId: string, verb: string): Promise<boolean> {
     const current = waiting.current;
@@ -71,6 +72,17 @@ export function ErrorDialogsProvider({ children }: { children: ReactNode }) {
     waiting.current = { serverKey, targetId, answer };
     return answer;
   }, []);
+
+  const finish = useCallback((asked: Asking, connected: boolean) => {
+    waiting.current = null;
+    setAsking(null);
+    asked.done(connected);
+  }, []);
+  // A server that has left, or whose sign-in ran out, is asked for nothing more.
+  const left = asking !== null && (!server || server.standing === "signed-out");
+  useEffect(() => {
+    if (asking && left) finish(asking, false);
+  }, [asking, left, finish]);
 
   const value = useMemo<Dialogs>(
     () => ({
@@ -90,7 +102,7 @@ export function ErrorDialogsProvider({ children }: { children: ReactNode }) {
   return (
     <ErrorDialogsContext.Provider value={value}>
       {children}
-      {asking && launchTargets ? (
+      {asking && !left && launchTargets ? (
         <SshConnectDialog
           key={`${asking.serverKey} ${asking.targetId}`}
           targetName={target?.name ?? asking.targetId}
@@ -100,11 +112,7 @@ export function ErrorDialogsProvider({ children }: { children: ReactNode }) {
             succeeded.current = outcome.connected;
             return outcome;
           }}
-          onClose={() => {
-            waiting.current = null;
-            setAsking(null);
-            asking.done(succeeded.current);
-          }}
+          onClose={() => finish(asking, succeeded.current)}
         />
       ) : null}
       {refusal ? <RefusalDialog refusal={refusal} onClose={() => setRefusal(null)} /> : null}

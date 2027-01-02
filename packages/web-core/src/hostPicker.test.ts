@@ -387,9 +387,8 @@ describe("pageDevice", () => {
 });
 
 describe("describeHost", () => {
-  it("prefers the SSH target, then the sign-in name", () => {
+  it("prefers the sign-in name", () => {
     const recents = [recent("http://100.83.12.4:8787", 1, "studio")];
-    expect(describeHost("http://100.83.12.4:8787", { targetName: "gpu-ssh", recents })).toBe("gpu-ssh");
     expect(describeHost("http://100.83.12.4:8787", { recents })).toBe("studio");
   });
 
@@ -451,7 +450,6 @@ describe("a saved server's row", () => {
   });
 
   it("shows what the tailnet saw until it has been asked", () => {
-    expect(serverRowState(true, "checking", "online").lamp).toBe("online");
     expect(serverRowState(true, undefined, "unknown").lamp).toBe("unknown");
   });
 

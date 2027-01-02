@@ -13,7 +13,7 @@ import { useSessionsFeed, type SessionsFeed } from "@waypoint/web-core/hooks/use
 import type { ConnectionState } from "@waypoint/web-core/session/connection";
 import { needsCounts, type NeedsCounts } from "@waypoint/web-core/needsYou";
 import { pendingAsksCount } from "@waypoint/web-core/pendingAsks";
-import { serverStore } from "@waypoint/web-core/servers";
+import { serverStore, type SavedServer } from "@waypoint/web-core/servers";
 import { visibleSessions } from "@waypoint/web-core/sessionSections";
 import type { ServerInfo, SessionRecord } from "@waypoint/web-core/types";
 
@@ -22,6 +22,8 @@ import { useToast } from "@/components/ui/Toast";
 export interface ShellData {
   host: string;
   token: string;
+  // This device's entry for the server on screen.
+  saved: SavedServer;
   // Pending asks, open inbox items and board gates: everything waiting on the human.
   waiting: NeedsCounts;
   // Null until first read.
@@ -79,7 +81,7 @@ function useServerInfo(host: string, token: string): [ServerInfo | null, (server
   const { toast } = useToast();
   // Gives the server the name typed at sign-in.
   const give = useCallback(
-    async function rename(name: string) {
+    async function give(name: string) {
       try {
         record(await renameServer(host, token, name));
       } catch (error) {
@@ -89,7 +91,7 @@ function useServerInfo(host: string, token: string): [ServerInfo | null, (server
           key: "server-name",
           message: titledSentence(title, errorSentence(error, title)),
           tone: "error",
-          action: { label: "Retry", onSelect: () => void rename(name) },
+          action: { label: "Retry", onSelect: () => void give(name) },
         });
       }
     },
@@ -116,10 +118,12 @@ function useServerInfo(host: string, token: string): [ServerInfo | null, (server
 export function ShellDataProvider({
   host,
   token,
+  saved,
   children,
 }: {
   host: string;
   token: string;
+  saved: SavedServer;
   children: ReactNode;
 }) {
   const inboxCount = useInboxCount(host, token);
@@ -137,8 +141,8 @@ export function ShellDataProvider({
   const { connection } = feed;
 
   const shell = useMemo(
-    () => ({ host, token, waiting, gates, gatesFailed, retryGates, connection, launchTargets, catalog, server, setServer }),
-    [host, token, waiting, gates, gatesFailed, retryGates, connection, launchTargets, catalog, server, setServer],
+    () => ({ host, token, saved, waiting, gates, gatesFailed, retryGates, connection, launchTargets, catalog, server, setServer }),
+    [host, token, saved, waiting, gates, gatesFailed, retryGates, connection, launchTargets, catalog, server, setServer],
   );
   const sessions = useMemo<SessionsData>(
     () => ({

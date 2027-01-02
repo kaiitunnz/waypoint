@@ -2,7 +2,7 @@ type ReadableStorage = Pick<Storage, "getItem">;
 type WritableStorage = Pick<Storage, "removeItem" | "setItem">;
 
 // A key's stored string; null where there is none or storage cannot be read.
-function readItem(storage: ReadableStorage | null, key: string): string | null {
+export function readItem(storage: ReadableStorage | null, key: string): string | null {
   try {
     return storage?.getItem(key) ?? null;
   } catch {
@@ -12,7 +12,7 @@ function readItem(storage: ReadableStorage | null, key: string): string | null {
 
 // Stores `value`, or removes the key for null. Says whether storage took it; storage can be
 // unavailable (private windows, a full quota).
-function writeItem(storage: WritableStorage | null, key: string, value: string | null): boolean {
+export function writeItem(storage: WritableStorage | null, key: string, value: string | null): boolean {
   if (!storage) return false;
   try {
     if (value === null) storage.removeItem(key);

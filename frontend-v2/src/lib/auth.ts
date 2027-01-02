@@ -5,7 +5,6 @@
 import { useSyncExternalStore } from "react";
 
 import { fetchServerInfo, login, onTokenRefused, signOutToken } from "@waypoint/web-core/api";
-import { writeRecentHost } from "@waypoint/web-core/recentHosts";
 import { serverStore, type SavedServer, type ServersSnapshot } from "@waypoint/web-core/servers";
 import { readSavedHost } from "@waypoint/web-core/store";
 
@@ -79,8 +78,12 @@ export async function connectServer({ url, password, name, typed, left }: Connec
     void signOutToken(url, token);
     return;
   }
-  writeRecentHost({ url, name: info?.name ?? (typed || name) });
   serverStore.signedIn({ url, token, info, name, typed });
+}
+
+// The saved server as it stands now, for a caller that has waited since it rendered.
+export function savedServer(key: string): SavedServer | undefined {
+  return serverStore.getSnapshot().servers.find((server) => server.key === key);
 }
 
 export function switchServer(key: string) {

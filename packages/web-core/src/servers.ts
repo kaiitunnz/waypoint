@@ -1,20 +1,21 @@
 "use client";
 
-// The servers this device is signed in to, each with its own sign-in. The list is shared by every
-// tab; which one a tab shows, and at what address, is the tab's own.
+// The servers saved on this device, each with its own sign-in. The list is shared by every tab;
+// which one a tab shows, and at what address, is the tab's own.
 
+import { sameOrigin } from "./backendAddress";
 import { describeHost } from "./hostPicker";
 import { readRecentHosts, writeRecentHost, type RecentHost } from "./recentHosts";
 import { clearSessionHistory } from "./sessionHistory";
 import { clearToken, readSavedHost, readToken, writeHost, writeToken } from "./store";
-import { browserStorage, windowStorage } from "./storedFlag";
+import { browserStorage, readItem, windowStorage, writeItem } from "./storedFlag";
 import type { ServerInfo } from "./types";
 
 const SERVERS_KEY = "waypoint.servers";
 const TAB_KEY = "waypoint.server";
 
 export interface SavedServer {
-  // This device's name for the entry, which never changes.
+  // Identifies the entry on this device; it never changes.
   key: string;
   // The server's own id; null where it is too old to say one.
   id: string | null;
@@ -31,7 +32,7 @@ interface State {
   servers: SavedServer[];
   // The one a new tab opens on.
   last: string | null;
-  // The token last written to the keys of one sign-in, which other builds read and write.
+  // The token last written to or taken from `waypoint.token`, which is never taken in again.
   mirrored: string;
 }
 
@@ -47,7 +48,7 @@ export interface ServersSnapshot {
   // The address this tab reaches it at, kept until the tab itself changes it; "" with none.
   host: string;
   token: string;
-  // The tab's server has been signed out since it was shown.
+  // The server this tab showed has left the list.
   gone: boolean;
 }
 
@@ -67,7 +68,7 @@ export interface ServerStoreOptions {
   newKey?: () => string;
   recents?: () => RecentHost[];
   remember?: (entry: { url: string; name: string }) => void;
-  // A server's cached data is no longer this device's to show.
+  // Drops what is cached for an address, once it may be another server's or is signed out of.
   forget?: (url: string) => void;
 }
 
@@ -105,15 +106,6 @@ const singleSignIn: SingleSignIn = {
 };
 
 const empty = (): State => ({ v: 1, servers: [], last: null, mirrored: "" });
-
-// The same address: scheme, host and port.
-export function sameOrigin(a: string, b: string): boolean {
-  try {
-    return new URL(a).origin === new URL(b).origin;
-  } catch {
-    return a === b;
-  }
-}
 
 function parseServer(raw: unknown): SavedServer | null {
   if (typeof raw !== "object" || raw === null) return null;
@@ -182,50 +174,23 @@ export function createServerStore({
     for (const listener of listeners) listener();
   };
 
-  function readRaw(): string | null {
-    if (unsaved !== null) return unsaved;
-    try {
-      return local()?.getItem(SERVERS_KEY) ?? null;
-    } catch {
-      return null;
-    }
-  }
+  const readRaw = () => unsaved ?? readItem(local(), SERVERS_KEY);
 
   // Every change starts from what is stored now, so a tab that has slept undoes nothing.
-  function update(change: (state: State) => void): void {
+  function update<T>(change: (state: State) => T): T {
     const state = parseState(readRaw());
     const before = JSON.stringify(state);
-    change(state);
+    const result = change(state);
     const after = JSON.stringify(state);
-    if (after === before) return;
-    try {
-      const storage = local();
-      if (!storage) throw new Error("no storage");
-      storage.setItem(SERVERS_KEY, after);
-      unsaved = null;
-    } catch {
-      unsaved = after;
-    }
+    if (after !== before) unsaved = writeItem(local(), SERVERS_KEY, after) ? null : after;
+    return result;
   }
 
-  function readTab(): Tab | null {
-    try {
-      return parseTab(unsavedTab ?? session()?.getItem(TAB_KEY) ?? null);
-    } catch {
-      return parseTab(unsavedTab);
-    }
-  }
+  const readTab = () => parseTab(unsavedTab ?? readItem(session(), TAB_KEY));
 
   function writeTab(tab: Tab): void {
     const raw = JSON.stringify(tab);
-    try {
-      const storage = session();
-      if (!storage) throw new Error("no storage");
-      storage.setItem(TAB_KEY, raw);
-      unsavedTab = null;
-    } catch {
-      unsavedTab = raw;
-    }
+    unsavedTab = writeItem(session(), TAB_KEY, raw) ? null : raw;
   }
 
   // Writes the server a new tab opens on to the keys of a single sign-in, for the other builds on
@@ -239,9 +204,9 @@ export function createServerStore({
     });
   }
 
-  // Takes in the sign-in stored under `waypoint.host` and `waypoint.token`, which v1 and older
-  // builds write. Only on first use, and never a token an entry holds, so a half-written pair from
-  // another tab cannot file one server's token under another's address.
+  // Takes in the sign-in v1 and older builds keep under `waypoint.host` and `waypoint.token`, once
+  // per page load. A token an entry holds is skipped, so a half-written pair from another tab cannot
+  // file one server's token under another's address.
   function adopt(): void {
     if (adopted) return;
     adopted = true;
@@ -268,7 +233,7 @@ export function createServerStore({
     const raw = readRaw();
     const state = parseState(raw);
     let tab = readTab();
-    // A tab takes the last server used once, and then keeps its own.
+    // A new tab starts on the last server used, then keeps its own.
     if (!tab) {
       const last = state.servers.find((server) => server.key === state.last);
       if (last) {
@@ -299,16 +264,14 @@ export function createServerStore({
     };
   }
 
-  // Shows the server `key` in this tab.
   function switchTo(key: string): void {
     adopt();
-    let url = "";
-    update((state) => {
+    const url = update((state) => {
       const server = state.servers.find((entry) => entry.key === key);
-      if (!server) return;
+      if (!server) return "";
       server.lastUsedAt = now();
       state.last = key;
-      url = server.url;
+      return server.url;
     });
     if (!url) return;
     writeTab({ key, url });
@@ -316,9 +279,9 @@ export function createServerStore({
     emit();
   }
 
-  // A sign-in that succeeded: the server's own id makes one entry of all its addresses, and an
-  // address belongs to the server last signed in to there. `name` is what to call a server too old
-  // to say, and `typed` the name the person gave it there. The tab shows it.
+  // Records a sign-in and shows the server in this tab. One server id is one entry, and an address
+  // belongs to the server last signed in to there. `name` names a server too old to say its own;
+  // `typed` is the name the person entered.
   function signedIn({
     url,
     token,
@@ -333,10 +296,10 @@ export function createServerStore({
     typed?: string;
   }): SavedServer {
     adopt();
-    // The server keeps its own name until it is told; one too old to have it is named here alone.
+    // `typed` is given to the server after the sign-in; one too old to keep a name takes it on this
+    // device only.
     if (typed && typed !== info?.name) renames.set(token, typed);
-    let saved: SavedServer | null = null;
-    update((state) => {
+    const { server, stayed } = update((state) => {
       const known =
         (info ? state.servers.find((server) => server.id === info.id) : undefined) ??
         state.servers.find((server) => sameOrigin(server.url, url) && (!info || !server.id || server.id === info.id));
@@ -352,13 +315,13 @@ export function createServerStore({
         other.key === server.key || sameOrigin(other.url, url) || (info !== null && other.id === info.id);
       const place = state.servers.findIndex((other) => other.key === server.key);
       const kept = state.servers.filter((other) => !replaced(other));
-      kept.splice(place < 0 ? kept.length : Math.min(place, kept.length), 0, server);
+      kept.splice(place < 0 ? kept.length : place, 0, server);
       state.servers = kept;
       state.last = server.key;
-      saved = server;
+      return { server, stayed: known !== undefined && sameOrigin(known.url, url) };
     });
-    const server = saved as unknown as SavedServer;
-    forget(url);
+    if (!stayed) forget(url);
+    remember({ url, name: server.name });
     writeTab({ key: server.key, url });
     mirror();
     emit();
@@ -374,7 +337,7 @@ export function createServerStore({
     return info === null || info?.name === name ? null : name;
   }
 
-  // What the server signed in with `token` says of itself.
+  // Records what the server signed in with `token` says of itself.
   function identify(token: string, info: ServerInfo): void {
     update((state) => {
       const asked = state.servers.find((entry) => entry.token === token);
@@ -396,23 +359,21 @@ export function createServerStore({
   // Signs out on this device: the server leaves the list and stays an ordinary recent host. Returns
   // the sign-in to end on the server too.
   function signOut(key: string): { url: string; token: string } | null {
-    let signedOut: SavedServer | null = null;
-    let moved = false;
-    update((state) => {
+    const signedOut = update((state) => {
       const server = state.servers.find((entry) => entry.key === key);
-      if (!server) return;
-      signedOut = server;
+      if (!server) return null;
+      const wasLast = state.last === key;
       state.servers = state.servers.filter((entry) => entry !== server);
-      if (state.last === key) {
-        const signedIn = state.servers.filter((entry) => entry.token).sort((a, b) => b.lastUsedAt - a.lastUsedAt);
-        state.last = signedIn[0]?.key ?? null;
-        moved = true;
+      if (wasLast) {
+        const remaining = state.servers.filter((entry) => entry.token).sort((a, b) => b.lastUsedAt - a.lastUsedAt);
+        state.last = remaining[0]?.key ?? null;
       }
+      return { server, wasLast };
     });
-    const server = signedOut as unknown as SavedServer | null;
-    if (!server) return null;
+    if (!signedOut) return null;
+    const { server, wasLast } = signedOut;
     if (server.token && single.token() === server.token) single.clearToken();
-    if (moved) mirror();
+    if (wasLast) mirror();
     remember({ url: server.url, name: server.name });
     forget(server.url);
     emit();
@@ -433,7 +394,5 @@ export function createServerStore({
 
   return { getSnapshot, subscribe, switchTo, signedIn, takeRename, identify, signOut, refused };
 }
-
-export type ServerStore = ReturnType<typeof createServerStore>;
 
 export const serverStore = createServerStore();

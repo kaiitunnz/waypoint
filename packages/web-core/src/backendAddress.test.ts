@@ -177,7 +177,7 @@ describe("the add-server form's address", () => {
     expect(addressUrl(text, protocol, usual)).toBe(url);
   });
 
-  it.each(["", "100.84", "a b", "ftp://build-box", "build-box:0"])("waits for more than %j", (text) => {
+  it.each(["", "100.84", "300.1.1.1", "a b", "ftp://build-box", "build-box:0"])("waits for more than %j", (text) => {
     expect(addressUrl(text, "http", usual)).toBeNull();
   });
 

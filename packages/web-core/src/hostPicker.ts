@@ -62,13 +62,12 @@ export interface SavedHost {
 }
 
 // What asking a saved server found.
-export type ServerReach = "checking" | "reachable" | "unreachable" | "needs-https";
+export type ServerReach = "reachable" | "unreachable" | "needs-https";
 
 export interface ServerRowState {
   lamp: HostOnline;
   // The word beside the name of a server that cannot be reached.
   note: "Unreachable" | "Needs https" | null;
-  // What a press on the row does.
   press: "switch" | "sign-in" | "explain";
 }
 
@@ -153,6 +152,14 @@ function peerMatching(snapshot: TailnetSnapshot | null, hostname: string): Tailn
   );
 }
 
+// A row's state and search words from the tailnet's view of its machine, where it has one.
+function seenAs(peer: TailnetPeer | null): { online: HostOnline; extraSearch: (string | null)[] } {
+  if (!peer) return { online: "unknown", extraSearch: [] };
+  return { online: peer.online ? "online" : "offline", extraSearch: [peer.dns_name, peer.ip, peer.os] };
+}
+
+const peerAt = (peer: TailnetPeer, port: number) => `${peer.ip}:${port}`;
+
 // Groups for the picker, top to bottom: the saved servers, This device, Recent (newest
 // first), Online (alphabetical), Offline. A host appears once, in its highest group.
 export function buildHostGroups({
@@ -205,14 +212,13 @@ export function buildHostGroups({
     if (!address) continue;
     const peer = peerMatching(snapshot, address.hostname);
     const row = makeRow({
+      ...seenAs(peer),
       name: server.name,
       url: server.url,
-      online: peer ? (peer.online ? "online" : "offline") : "unknown",
       lastUsedAt: null,
       serverKey: server.key,
-      extraSearch: peer ? [peer.dns_name, peer.ip, peer.os] : [],
     });
-    if (peer) savedPeerPorts.add(`${peer.ip}:${address.port}`);
+    if (peer) savedPeerPorts.add(peerAt(peer, address.port));
     if (onThisDevice(address)) deviceSaved = true;
     claimed.add(row.key);
     kept.push(row);
@@ -228,16 +234,15 @@ export function buildHostGroups({
       continue;
     }
     const peer = peerMatching(snapshot, address.hostname);
-    if (peer && savedPeerPorts.has(`${peer.ip}:${address.port}`)) continue;
+    if (peer && savedPeerPorts.has(peerAt(peer, address.port))) continue;
     const row = makeRow({
+      ...seenAs(peer),
       name: entry.name,
       url: entry.url,
-      online: peer ? (peer.online ? "online" : "offline") : "unknown",
       lastUsedAt: entry.lastUsedAt,
-      extraSearch: peer ? [peer.dns_name, peer.ip, peer.os] : [],
     });
     if (claimed.has(row.key)) continue;
-    if (peer) claimedPeerPorts.add(`${peer.ip}:${address.port}`);
+    if (peer) claimedPeerPorts.add(peerAt(peer, address.port));
     claimed.add(row.key);
     recent.push(row);
   }
@@ -258,13 +263,12 @@ export function buildHostGroups({
     // A certificate names a machine by its tailnet name, never by its address.
     const hostname = protocol === "https" ? (peer.dns_name ?? peer.ip) : peer.ip;
     const row = makeRow({
+      ...seenAs(peer),
       name: peer.name,
       url: buildBackendUrl({ protocol, hostname, port }),
-      online: peer.online ? "online" : "offline",
       lastUsedAt: null,
-      extraSearch: [peer.dns_name, peer.ip, peer.os],
     });
-    const at = `${peer.ip}:${port}`;
+    const at = peerAt(peer, port);
     if (claimed.has(row.key) || claimedPeerPorts.has(at) || savedPeerPorts.has(at)) continue;
     claimed.add(row.key);
     (peer.online ? online : offline).push(row);
@@ -343,15 +347,9 @@ export function formatLastUsed(timestamp: number, now: number = Date.now()): str
   return date.toLocaleDateString("en-US", { month: "short", day: "numeric" });
 }
 
-// The host chip's label: the SSH target's name, the name recorded at sign-in,
-// "Local" for loopback, the whole hostname for an IP, else the first DNS label.
-export function describeHost(
-  url: string,
-  options: { targetName?: string | null; recents?: RecentHost[] } = {},
-): string {
-  if (options.targetName) {
-    return options.targetName;
-  }
+// What to call an address: the name recorded at sign-in, "Local" for loopback, the whole
+// hostname for an IP, else the first DNS label.
+export function describeHost(url: string, options: { recents?: RecentHost[] } = {}): string {
   const recent = options.recents?.find((entry) => sameBackendUrl(entry.url, url));
   if (recent?.name) {
     return recent.name;

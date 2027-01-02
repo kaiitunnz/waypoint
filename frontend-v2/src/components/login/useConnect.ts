@@ -10,28 +10,23 @@ import { isServerName, SERVER_NAME_RULE } from "@waypoint/web-core/serverName";
 import { useToast } from "@/components/ui/Toast";
 import { connectServer } from "@/lib/auth";
 
-export interface ConnectRequest {
-  url: string;
-  password: string;
-  // What the picker called the server.
-  name: string;
-  // The Name field, and what it was filled with.
-  typed: string;
-  prefill: string;
-}
-
-// A sign-in form's Connect. A refusal is said at its field, and an address no server answers at in
-// a toast. An attempt the person leaves, by closing the form or through `abandon`, moves nothing;
-// `onConnected` runs where the form is still on screen after signing in.
-export function useConnect(onConnected?: () => void) {
+// A sign-in form's Name, Password and Connect. The Name field shows `prefill` until edited. A
+// refusal is said at its field, and an address no server answers at in a toast. An attempt the
+// person leaves, by closing the form or through `abandon`, moves nothing; `onConnected` runs where
+// the form is still on screen after signing in.
+export function useConnect(prefill: string, onConnected?: () => void) {
   const { toast, dismiss } = useToast();
+  // Null until edited.
+  const [typedName, setTypedName] = useState<string | null>(null);
+  const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [nameError, setNameError] = useState("");
   const [passwordError, setPasswordError] = useState("");
   const attempt = useRef<AbortController | null>(null);
   useEffect(() => () => attempt.current?.abort(), []);
+  const serverName = typedName ?? prefill;
 
-  function clear() {
+  function clearErrors() {
     setNameError("");
     setPasswordError("");
   }
@@ -41,12 +36,21 @@ export function useConnect(onConnected?: () => void) {
     setBusy(false);
   }
 
-  async function connect({ url, password, name, typed, prefill }: ConnectRequest) {
-    const wanted = typed.trim();
-    // A field left as it was filled asks nothing of the server's name.
-    const asked = wanted === prefill ? "" : wanted;
-    clear();
-    if (asked && !isServerName(asked)) {
+  // Starts the form over for another address.
+  function reset({ keepPassword = false }: { keepPassword?: boolean } = {}) {
+    abandon();
+    clearErrors();
+    setTypedName(null);
+    if (!keepPassword) setPassword("");
+  }
+
+  // `name` is what the picker called the server.
+  async function connect(url: string, name: string) {
+    const wanted = serverName.trim();
+    // A name left as it was filled in asks for no rename.
+    const typed = wanted === prefill ? "" : wanted;
+    clearErrors();
+    if (typed && !isServerName(typed)) {
       setNameError(SERVER_NAME_RULE);
       return;
     }
@@ -55,7 +59,7 @@ export function useConnect(onConnected?: () => void) {
     const leaving = new AbortController();
     attempt.current = leaving;
     try {
-      await connectServer({ url, password, name, typed: asked, left: leaving.signal });
+      await connectServer({ url, password, name, typed, left: leaving.signal });
       if (!leaving.signal.aborted) onConnected?.();
     } catch (failure) {
       if (leaving.signal.aborted) return;
@@ -72,5 +76,21 @@ export function useConnect(onConnected?: () => void) {
     }
   }
 
-  return { connect, clear, abandon, busy, nameError, passwordError };
+  const fields = {
+    serverName,
+    onServerNameChange: (value: string) => {
+      setTypedName(value);
+      clearErrors();
+    },
+    nameError,
+    password,
+    onPasswordChange: (value: string) => {
+      setPassword(value);
+      clearErrors();
+    },
+    passwordError,
+    busy,
+  };
+
+  return { fields, connect, abandon, clearErrors, reset };
 }

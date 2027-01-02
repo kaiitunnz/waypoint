@@ -5,6 +5,7 @@ import type { SavedServer } from "@waypoint/web-core/servers";
 
 import { Icon } from "@/components/ui/Icon";
 import { MenuButton } from "@/components/ui/MenuButton";
+import { signOutServer } from "@/lib/auth";
 
 import styles from "./HostPicker.module.css";
 import { PickerRow, type PickerRowEnd } from "./PickerRow";
@@ -21,11 +22,10 @@ interface ServerRowsProps {
   // The address a sign-in form beside the list is for.
   selectedKey?: string | null;
   onPress: (server: SavedServer, press: ServerRowState["press"]) => void;
-  onSignOut: (server: SavedServer) => void;
   headingLevel?: "h2" | "h3";
 }
 
-// The servers this device keeps a sign-in for, each signed out from its own menu.
+// The servers this device keeps a sign-in for. A signed-in one signs out from its row's menu.
 export function ServerRows({
   rows,
   servers,
@@ -34,7 +34,6 @@ export function ServerRows({
   checked = true,
   selectedKey,
   onPress,
-  onSignOut,
   headingLevel: Heading = "h3",
 }: ServerRowsProps) {
   if (rows.length === 0) return null;
@@ -61,7 +60,7 @@ export function ServerRows({
                         title={server.name}
                         size="sm"
                         items={[{ id: "sign-out", label: "Sign out" }]}
-                        onSelect={() => onSignOut(server)}
+                        onSelect={() => signOutServer(server.key)}
                       />
                     </>
                   ),

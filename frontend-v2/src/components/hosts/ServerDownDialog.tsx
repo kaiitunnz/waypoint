@@ -3,6 +3,8 @@
 import { useState } from "react";
 
 import { NEEDS_HTTPS_SENTENCE } from "@waypoint/web-core/backendAddress";
+import type { ServerChecks } from "@waypoint/web-core/hooks/useServerChecks";
+import type { SavedServer } from "@waypoint/web-core/servers";
 
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Dialog";
@@ -16,6 +18,18 @@ interface ServerDownDialogProps {
   // Runs where a retry reached it and the dialog is still open.
   onReached: () => void;
   onClose: () => void;
+}
+
+// What the dialog says of one server, and does for it.
+export type ServerDown = Omit<ServerDownDialogProps, "onClose">;
+
+export function serverDown(server: SavedServer, { reach, recheck }: ServerChecks, onReached: () => void): ServerDown {
+  return {
+    name: server.name,
+    needsHttps: reach.get(server.key) === "needs-https",
+    onRetry: async () => (await recheck(server)) === "reachable",
+    onReached,
+  };
 }
 
 // Why a saved server cannot be switched to.

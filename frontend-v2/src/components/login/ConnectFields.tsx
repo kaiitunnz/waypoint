@@ -8,7 +8,7 @@ import { Field, PasswordInput, TextInput } from "@/components/ui/Field";
 import styles from "./ConnectFields.module.css";
 
 interface ConnectFieldsProps {
-  // The server's own name, as the person would have it.
+  // The Name field's text.
   serverName: string;
   onServerNameChange: (name: string) => void;
   nameError: string;
@@ -19,9 +19,11 @@ interface ConnectFieldsProps {
   busy: boolean;
   // There is an address to sign in to.
   canConnect: boolean;
+  // Set for a saved server whose sign-in ran out.
+  onRemove?: () => void;
 }
 
-// The end of a sign-in form, under the address: Name, Password and Connect.
+// The end of a sign-in form, under the address: Name, Password, Connect and Remove from list.
 export function ConnectFields({
   serverName,
   onServerNameChange,
@@ -32,6 +34,7 @@ export function ConnectFields({
   autoFocusPassword,
   busy,
   canConnect,
+  onRemove,
 }: ConnectFieldsProps) {
   const nameId = useId();
   const passwordId = useId();
@@ -74,6 +77,11 @@ export function ConnectFields({
       <Button variant="primary" block type="submit" busy={busy} disabled={!password || !canConnect}>
         {busy ? "Connecting" : "Connect"}
       </Button>
+      {onRemove ? (
+        <Button variant="text" size="sm" onClick={onRemove}>
+          Remove from list
+        </Button>
+      ) : null}
     </>
   );
 }

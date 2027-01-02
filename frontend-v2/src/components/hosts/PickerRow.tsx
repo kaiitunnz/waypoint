@@ -28,11 +28,14 @@ interface PickerRowProps extends PickerRowEnd {
 // One server or target of a picker's list. Every row ends in a cell of one width, so the
 // addresses share a right edge.
 export function PickerRow({ lamp, name, note, address, selected, dim, onPress, mark, controls }: PickerRowProps) {
+  // Controls are buttons of their own, so they stand outside the row's.
+  const beside = controls != null;
+  const end = <span className={styles.end}>{beside ? controls : (mark ?? <Icon name="chevron-right" size={14} strokeWidth={2} />)}</span>;
   return (
     <li className={cx(styles.item, dim && styles.offline, selected && styles.selected)}>
       <button
         type="button"
-        className={cx(styles.row, controls != null && styles.beside)}
+        className={cx(styles.row, beside && styles.beside)}
         aria-current={selected ? "true" : undefined}
         onClick={onPress}
       >
@@ -42,9 +45,9 @@ export function PickerRow({ lamp, name, note, address, selected, dim, onPress, m
           {note ? <small>{note}</small> : null}
         </span>
         <Cut className={cx(styles.address, "mono")} text={address} mono />
-        {controls == null ? <span className={styles.end}>{mark ?? <Icon name="chevron-right" size={14} strokeWidth={2} />}</span> : null}
+        {beside ? null : end}
       </button>
-      {controls != null ? <span className={styles.end}>{controls}</span> : null}
+      {beside ? end : null}
     </li>
   );
 }

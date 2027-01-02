@@ -27,8 +27,6 @@ interface SignInFormProps {
   probe: ProbeStatus;
   fields: ComponentProps<typeof ConnectFields>;
   onSubmit: () => void;
-  // Set for a saved server whose sign-in ran out.
-  onRemove?: () => void;
 }
 
 const PROBE_LAMP: Record<ProbeStatus, LampState> = {
@@ -50,7 +48,6 @@ export function SignInForm({
   probe,
   fields,
   onSubmit,
-  onRemove,
 }: SignInFormProps) {
   const portId = useId();
 
@@ -91,11 +88,6 @@ export function SignInForm({
         </span>
       </div>
       <ConnectFields {...fields} />
-      {onRemove ? (
-        <Button variant="text" size="sm" onClick={onRemove}>
-          Remove from list
-        </Button>
-      ) : null}
     </form>
   );
 }

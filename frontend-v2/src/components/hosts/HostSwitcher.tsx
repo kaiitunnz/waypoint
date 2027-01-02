@@ -2,13 +2,11 @@
 
 import { useRef, useState } from "react";
 
-import { describeHost } from "@waypoint/web-core/hostPicker";
 import { readRecentHosts } from "@waypoint/web-core/recentHosts";
 
 import { Flyout } from "@/components/ui/Flyout";
 import { Icon } from "@/components/ui/Icon";
 import { StatusLamp, type LampState } from "@/components/ui/StatusLamp";
-import { signOutServer, useAuth } from "@/lib/auth";
 import { useShellData } from "@/lib/shell-data";
 import { sshLamp } from "@/lib/ssh";
 
@@ -21,8 +19,7 @@ import { SwitcherPanel, type SwitcherAsk } from "./SwitcherPanel";
 const LABEL = "Switch server";
 
 export function HostSwitcher() {
-  const { host, connection, launchTargets } = useShellData();
-  const { current } = useAuth();
+  const { connection, launchTargets, saved } = useShellData();
   const [open, setOpen] = useState(false);
   const [recents, setRecents] = useState(readRecentHosts);
   // A dialog over the open popover or sheet, which stays put underneath it and does not dismiss.
@@ -37,7 +34,7 @@ export function HostSwitcher() {
       ? // The lamp stands beside a chosen SSH target's name, so it answers for the target.
         { state: activeTarget ? sshLamp(activeTarget) : "online", label: "Live" }
       : { state: "working", label: "Connecting" };
-  const name = activeTarget?.name ?? current?.name ?? describeHost(host, { recents });
+  const name = activeTarget?.name ?? saved.name;
 
   const done = () => {
     setAsk(null);
@@ -83,25 +80,9 @@ export function HostSwitcher() {
         />
       ) : null}
       {ask?.kind === "sign-in" ? (
-        <AddServerDialog
-          start={ask.start}
-          onClose={() => setAsk(null)}
-          onConnected={done}
-          onRemove={(serverKey) => {
-            signOutServer(serverKey);
-            setAsk(null);
-          }}
-        />
+        <AddServerDialog start={ask.start} onClose={() => setAsk(null)} onConnected={done} />
       ) : null}
-      {ask?.kind === "down" ? (
-        <ServerDownDialog
-          name={ask.name}
-          needsHttps={ask.needsHttps}
-          onRetry={ask.retry}
-          onReached={ask.show}
-          onClose={() => setAsk(null)}
-        />
-      ) : null}
+      {ask?.kind === "down" ? <ServerDownDialog {...ask.down} onClose={() => setAsk(null)} /> : null}
     </>
   );
 }

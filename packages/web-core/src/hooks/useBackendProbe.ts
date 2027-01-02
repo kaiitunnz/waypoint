@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 
 import { probeBackend } from "../api";
 import { needsHttps } from "../backendAddress";
+import { pageDevice } from "../hostPicker";
 
 // A host that never answers (a dropped route) reads as unreachable after this long.
 const PROBE_TIMEOUT_MS = 6000;
@@ -42,5 +43,5 @@ export function useBackendProbe(url: string | null): ProbeStatus {
   if (!url) return "idle";
   if (result?.url !== url) return "checking";
   if (result.ok) return "reachable";
-  return needsHttps(url, window.location.protocol === "https:" ? "https" : "http") ? "needs-https" : "unreachable";
+  return needsHttps(url, pageDevice().protocol) ? "needs-https" : "unreachable";
 }

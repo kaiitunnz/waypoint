@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 
+import { sameOrigin } from "@waypoint/web-core/backendAddress";
 import { useServerChecks } from "@waypoint/web-core/hooks/useServerChecks";
 import { useTailnetSnapshot } from "@waypoint/web-core/hooks/useTailnetSnapshot";
 import {
@@ -22,7 +23,7 @@ import { Icon } from "@/components/ui/Icon";
 import { MenuButton } from "@/components/ui/MenuButton";
 import { LinkRow, SettingsSection } from "@/components/ui/Settings";
 import { useToast } from "@/components/ui/Toast";
-import { signOutServer, switchServer, useAuth } from "@/lib/auth";
+import { savedServer, switchServer, useAuth } from "@/lib/auth";
 import { usePointerUI } from "@/lib/layout";
 import { useShellData } from "@/lib/shell-data";
 import { sshLamp } from "@/lib/ssh";
@@ -30,6 +31,7 @@ import { sshLamp } from "@/lib/ssh";
 import type { SignInStart } from "./AddServerDialog";
 import { HostPicker } from "./HostPicker";
 import type { PickerRowEnd } from "./PickerRow";
+import { serverDown, type ServerDown } from "./ServerDownDialog";
 import { ServerRows } from "./ServerRows";
 import styles from "./SwitcherPanel.module.css";
 
@@ -37,7 +39,7 @@ import styles from "./SwitcherPanel.module.css";
 export type SwitcherAsk =
   | { kind: "ssh"; targetId: string }
   | { kind: "sign-in"; start: SignInStart }
-  | { kind: "down"; name: string; needsHttps: boolean; retry: () => Promise<boolean>; show: () => void };
+  | { kind: "down"; down: ServerDown };
 
 interface SwitcherPanelProps {
   recents: RecentHost[];
@@ -46,11 +48,11 @@ interface SwitcherPanelProps {
 }
 
 export function SwitcherPanel({ recents, onDone, onAsk }: SwitcherPanelProps) {
-  const { host, token, launchTargets } = useShellData();
-  const { servers, current } = useAuth();
+  const { host, token, saved, launchTargets } = useShellData();
+  const { servers } = useAuth();
   const pointer = usePointerUI();
   const { snapshot } = useTailnetSnapshot({ kind: "backend", host, token });
-  const { reach, recheck } = useServerChecks(servers);
+  const checks = useServerChecks(servers);
   const [query, setQuery] = useState("");
   const { toast } = useToast();
 
@@ -64,7 +66,7 @@ export function SwitcherPanel({ recents, onDone, onAsk }: SwitcherPanelProps) {
       snapshot,
       selfIsPageHost: isPageDeviceBackend(host, device.pageHost),
       recents,
-      saved: servers.map(({ key, name, url }) => ({ key, name, url })),
+      saved: servers,
       query,
     });
   }, [host, snapshot, recents, servers, query]);
@@ -77,32 +79,31 @@ export function SwitcherPanel({ recents, onDone, onAsk }: SwitcherPanelProps) {
     [launchTargets.targets, query],
   );
 
-  // The server on screen, on its own rather than through one of its SSH targets.
+  // Shows the server on screen itself, leaving any SSH target.
   const stay = () => {
     launchTargets.selectTarget("");
     onDone();
   };
-  const show = (server: SavedServer) => {
-    if (server.key === current?.key) {
+  const signIn = (server: SavedServer) =>
+    onAsk({ kind: "sign-in", start: { url: server.url, name: server.name, serverKey: server.key } });
+  const show = (pressed: SavedServer) => {
+    // A retry can have found the sign-in refused since the press.
+    const server = savedServer(pressed.key) ?? pressed;
+    if (!server.token) {
+      signIn(server);
+    } else if (server.key === saved.key && sameOrigin(server.url, host)) {
       stay();
-      return;
+    } else {
+      // Also the server on screen, once another tab has signed in to it at a new address.
+      switchServer(server.key);
+      onDone();
     }
-    switchServer(server.key);
-    onDone();
   };
 
   const press = (server: SavedServer, action: ServerRowState["press"]) => {
     if (action === "switch") show(server);
-    else if (action === "sign-in") onAsk({ kind: "sign-in", start: { url: server.url, name: server.name, serverKey: server.key } });
-    else {
-      onAsk({
-        kind: "down",
-        name: server.name,
-        needsHttps: reach.get(server.key) === "needs-https",
-        retry: async () => (await recheck(server)) === "reachable",
-        show: () => show(server),
-      });
-    }
+    else if (action === "sign-in") signIn(server);
+    else onAsk({ kind: "down", down: serverDown(server, checks, () => show(server)) });
   };
 
   const select = (row: HostRow) => {
@@ -155,11 +156,10 @@ export function SwitcherPanel({ recents, onDone, onAsk }: SwitcherPanelProps) {
           <ServerRows
             rows={groups.saved}
             servers={servers}
-            reach={reach}
-            currentKey={current?.key ?? null}
+            reach={checks.reach}
+            currentKey={saved.key}
             checked={!activeId}
             onPress={press}
-            onSignOut={(server) => signOutServer(server.key)}
           />
         }
         endFor={endFor}

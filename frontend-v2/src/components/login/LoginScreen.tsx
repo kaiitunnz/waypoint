@@ -9,6 +9,7 @@ import {
   buildBackendUrl,
   isCompleteHost,
   parsePort,
+  sameOrigin,
   splitBackendUrl,
   type TypedAddress,
 } from "@waypoint/web-core/backendAddress";
@@ -21,11 +22,11 @@ import {
   type ServerRowState,
 } from "@waypoint/web-core/hostPicker";
 import { readRecentHosts } from "@waypoint/web-core/recentHosts";
-import { sameOrigin, type SavedServer } from "@waypoint/web-core/servers";
+import type { SavedServer } from "@waypoint/web-core/servers";
 import { DEFAULT_BACKEND_PORT, tailnetSummary, type TailnetSnapshot } from "@waypoint/web-core/tailnet";
 
 import { HostPicker } from "@/components/hosts/HostPicker";
-import { ServerDownDialog } from "@/components/hosts/ServerDownDialog";
+import { ServerDownDialog, serverDown, type ServerDown } from "@/components/hosts/ServerDownDialog";
 import { ServerRows } from "@/components/hosts/ServerRows";
 import { ThemeToggle } from "@/components/shell/ThemeToggle";
 import { Button } from "@/components/ui/Button";
@@ -58,20 +59,13 @@ function TailscaleSummary({ snapshot }: { snapshot: TailnetSnapshot | null }) {
   ) : null;
 }
 
-interface Down {
-  name: string;
-  needsHttps: boolean;
-  retry: () => Promise<boolean>;
-  show: () => void;
-}
-
 export function LoginScreen() {
   const { host: defaultHost, notice, gone, servers, current } = useAuth();
   const multiColumn = useMultiColumn();
   const pointer = usePointerUI();
   const [recents] = useState(readRecentHosts);
   const { snapshot, loading, refresh } = useTailnetSnapshot({ kind: "local" });
-  const { reach, recheck } = useServerChecks(servers);
+  const checks = useServerChecks(servers);
   const [query, setQuery] = useState("");
   const [start] = useState(() => choiceFromUrl(defaultHost, current?.name || describeHost(defaultHost, { recents })));
   const [choice, setChoice] = useState(start?.choice ?? null);
@@ -81,12 +75,8 @@ export function LoginScreen() {
   const [step, setStep] = useState<"hosts" | "password">(notice && !gone && choice ? "password" : "hosts");
   // Typing a host remounts the sign-in card, whose autofocus would pull focus off the host field.
   const [addressTyped, setAddressTyped] = useState(false);
-  const [password, setPassword] = useState("");
-  // Null until edited, so the Name field shows what the chosen saved server is called.
-  const [typedName, setTypedName] = useState<string | null>(null);
-  const [down, setDown] = useState<Down | null>(null);
+  const [down, setDown] = useState<ServerDown | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
-  const { connect, clear, abandon, busy, nameError, passwordError } = useConnect();
 
   const groups = useMemo(
     () =>
@@ -94,7 +84,7 @@ export function LoginScreen() {
         ...pageDevice(),
         snapshot,
         recents,
-        saved: servers.map(({ key, name, url }) => ({ key, name, url })),
+        saved: servers,
         query,
       }),
     [snapshot, recents, servers, query],
@@ -106,22 +96,18 @@ export function LoginScreen() {
   // The notice is about the server the screen opened for: another one's password step drops it.
   const elsewhere =
     choice !== null && (choice.hostname !== start?.choice.hostname || (port !== null && String(port) !== start.portText));
-  // The only probe: the chosen host and port, once its sign-in form is on screen.
+  // Probes the chosen host and port once its sign-in form is on screen.
   const probe = useBackendProbe(multiColumn || step === "password" ? url : null);
   const saved = url ? servers.find((server) => sameOrigin(server.url, url)) : undefined;
   // Only a saved server's own name is filled in: a tailnet name would rename the server.
-  const prefill = saved?.name ?? "";
-  const serverName = typedName ?? prefill;
+  const { fields, connect, abandon, reset } = useConnect(saved?.name ?? "");
 
   const choose = (address: string, name: string) => {
     const next = choiceFromUrl(address, name);
     if (!next) return;
-    abandon();
+    reset();
     setChoice(next.choice);
     setPortText(next.portText);
-    setPassword("");
-    setTypedName(null);
-    clear();
     setStep("password");
   };
 
@@ -131,26 +117,16 @@ export function LoginScreen() {
     abandon();
     if (action === "switch") switchServer(server.key);
     else if (action === "sign-in") choose(server.url, server.name);
-    else {
-      setDown({
-        name: server.name,
-        needsHttps: reach.get(server.key) === "needs-https",
-        retry: async () => (await recheck(server)) === "reachable",
-        show: () => switchServer(server.key),
-      });
-    }
+    else setDown(serverDown(server, checks, () => switchServer(server.key)));
   };
 
   const typed = (address: TypedAddress | null) => {
-    abandon();
+    reset({ keepPassword: !address || address.hostname === choice?.hostname });
     setAddressTyped(true);
-    setTypedName(null);
-    clear();
     if (!address) {
       setChoice(null);
       return;
     }
-    if (address.hostname !== choice?.hostname) setPassword("");
     setChoice({ name: address.hostname, protocol: address.protocol, hostname: address.hostname });
     setPortText(address.portText);
     if (!multiColumn) setStep("password");
@@ -171,7 +147,7 @@ export function LoginScreen() {
   };
 
   const submit = () => {
-    if (choice && url) void connect({ url, password, name: choice.name, typed: serverName, prefill });
+    if (choice && url) void connect(url, choice.name);
   };
 
   const picker = (
@@ -181,11 +157,10 @@ export function LoginScreen() {
         <ServerRows
           rows={groups.saved}
           servers={servers}
-          reach={reach}
+          reach={checks.reach}
           currentKey={null}
           selectedKey={multiColumn && url ? rowKeyFor(groups, url) : null}
           onPress={press}
-          onSignOut={(server) => signOutServer(server.key)}
           headingLevel="h2"
         />
       }
@@ -212,32 +187,19 @@ export function LoginScreen() {
       onChangeHost={changeHost}
       probe={probe}
       fields={{
-        serverName,
-        onServerNameChange: (value) => {
-          setTypedName(value);
-          clear();
-        },
-        nameError,
-        password,
-        onPasswordChange: (value) => {
-          setPassword(value);
-          clear();
-        },
-        passwordError,
+        ...fields,
         // Beside the host list, only a pointer takes the focus unasked: on touch it raises the keyboard.
         autoFocusPassword: !multiColumn || (pointer && !addressTyped),
-        busy,
         canConnect: url !== null,
+        onRemove:
+          saved && !saved.token
+            ? () => {
+                abandon();
+                signOutServer(saved.key);
+              }
+            : undefined,
       }}
       onSubmit={submit}
-      onRemove={
-        saved && !saved.token
-          ? () => {
-              abandon();
-              signOutServer(saved.key);
-            }
-          : undefined
-      }
     />
   ) : null;
   const noticeLine = notice ? (
@@ -246,13 +208,7 @@ export function LoginScreen() {
     </p>
   ) : null;
   const downDialog = down ? (
-    <ServerDownDialog
-      name={down.name}
-      needsHttps={down.needsHttps}
-      onRetry={down.retry}
-      onReached={down.show}
-      onClose={() => setDown(null)}
-    />
+    <ServerDownDialog {...down} onClose={() => setDown(null)} />
   ) : null;
 
   if (multiColumn) {

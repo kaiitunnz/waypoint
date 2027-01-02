@@ -28,7 +28,6 @@ function protocolDefaultPort(protocol: BackendProtocol): number {
 
 export const NEEDS_HTTPS_SENTENCE = "This page is on https, so this server needs https too.";
 
-// A name or address that is this computer to the browser.
 export function isLoopbackHost(hostname: string): boolean {
   return /^(localhost|127(\.\d{1,3}){3}|\[::1\]|.+\.localhost)$/i.test(hostname);
 }
@@ -46,7 +45,9 @@ export function addressUrl(text: string, pageProtocol: BackendProtocol, portFor:
   const parsed = parseAddress(text);
   if (!parsed || !isCompleteHost(parsed.hostname)) return null;
   const { hostname } = parsed;
-  return buildBackendUrl({ protocol: parsed.protocol ?? pageProtocol, hostname, port: parsed.port ?? portFor(hostname) });
+  const url = buildBackendUrl({ protocol: parsed.protocol ?? pageProtocol, hostname, port: parsed.port ?? portFor(hostname) });
+  // A host can look finished and still be none, as 300.1.1.1 is.
+  return splitBackendUrl(url) ? url : null;
 }
 
 // The shortest text `addressUrl` reads back as `url`, for a field filled from a known address.
@@ -77,6 +78,15 @@ export function splitBackendUrl(url: string): BackendAddress | null {
     };
   } catch {
     return null;
+  }
+}
+
+// Whether two URLs share a scheme, host and port.
+export function sameOrigin(a: string, b: string): boolean {
+  try {
+    return new URL(a).origin === new URL(b).origin;
+  } catch {
+    return a === b;
   }
 }
 
@@ -143,8 +153,7 @@ export interface TypedAddress {
   portText: string;
 }
 
-// The scheme in the text wins, else `pageProtocol` (an https page cannot reach an
-// http backend).
+// The scheme in the text wins, else `pageProtocol`.
 export function resolveTypedAddress(
   hostText: string,
   portText: string,

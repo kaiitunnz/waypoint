@@ -41,11 +41,9 @@ export function useServerChecks(servers: SavedServer[]): ServerChecks {
   const asked = useRef(new Set<string>());
 
   const recheck = useCallback(async (server: SavedServer) => {
-    const say = (value: ServerReach) => setReach((current) => new Map(current).set(server.key, value));
-    say("checking");
     const found = await checkServer(server, pageDevice().protocol, AbortSignal.timeout(CHECK_TIMEOUT_MS));
     if (found.info) serverStore.identify(server.token, found.info);
-    say(found.reach);
+    setReach((current) => new Map(current).set(server.key, found.reach));
     return found.reach;
   }, []);
 

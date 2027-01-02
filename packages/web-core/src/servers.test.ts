@@ -256,12 +256,34 @@ describe("one server, one entry", () => {
     expect(store.getSnapshot().current).toMatchObject({ id: "a", name: "studio-mac", token: "tb" });
   });
 
-  it("drops a server's cached data when signed in to it", () => {
+  it("drops what is cached only at an address that changes hands", () => {
     const { tab, forgotten } = device();
+    const store = tab();
 
-    signIn(tab(), A, "ta", info("a"));
+    signIn(store, A, "ta", info("a"));
+    signIn(store, A, "again", info("a"));
 
     expect(forgotten).toEqual([A]);
+    signIn(store, A, "tz", info("z"));
+    expect(forgotten).toEqual([A, A]);
+  });
+
+  it("keeps the entry of a server updated since it was too old to say its id", () => {
+    const store = device().tab();
+    const old = signIn(store, A, "ta");
+
+    const updated = signIn(store, A, "tb", info("a"));
+
+    expect(updated.key).toBe(old.key);
+    expect(store.getSnapshot().servers).toHaveLength(1);
+  });
+
+  it("notes the address among the recent hosts, under the server's name", () => {
+    const { tab, remembered } = device();
+
+    signIn(tab(), A, "ta", info("a", "studio-mac"));
+
+    expect(remembered).toEqual([{ url: A, name: "studio-mac" }]);
   });
 });
 
@@ -305,6 +327,7 @@ describe("signing out", () => {
     const { tab, keys, remembered, forgotten } = device();
     const store = tab();
     const a = signIn(store, A, "ta", info("a", "studio-mac"));
+    remembered.length = 0;
 
     const ended = store.signOut(a.key);
 
@@ -396,13 +419,13 @@ describe("a refused sign-in", () => {
 });
 
 describe("storage that fails", () => {
-  const broken = () => {
-    throw new Error("blocked");
+  const refuse = () => {
+    throw new Error("full");
   };
 
   it("keeps the list in memory for the page's life", () => {
     const { tab } = device();
-    const store = tab(new MemoryStorage(), { local: broken, session: broken });
+    const store = tab(new MemoryStorage(), { local: () => null, session: () => null });
 
     const a = signIn(store, A, "ta", info("a"));
     signIn(store, B, "tb", info("b"));
@@ -412,11 +435,11 @@ describe("storage that fails", () => {
     expect(store.getSnapshot().servers).toHaveLength(2);
   });
 
-  it("keeps what it cannot write over what is stored", () => {
+  it("prefers what it could not write to what is stored", () => {
     const { tab, local } = device();
     const store = tab();
     signIn(store, A, "ta", info("a"));
-    local.setItem = broken;
+    local.setItem = refuse;
 
     signIn(store, B, "tb", info("b"));
 
@@ -424,7 +447,7 @@ describe("storage that fails", () => {
     expect(store.getSnapshot().servers).toHaveLength(2);
   });
 
-  it("reads a corrupt list as none, and today's sign-in still moves in", () => {
+  it("reads a corrupt list as none, and the single stored sign-in still moves in", () => {
     const { tab, local } = device({ host: A, token: "ta" });
     local.setItem("waypoint.servers", "{not json");
 

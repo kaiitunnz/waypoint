@@ -47,22 +47,22 @@ export function LimitsStrip({
     <>
       {heading}
       <Link href="/telemetry" className={styles.strip} onNavigate={onLeave}>
-      {top.source === null ? (
-        <span className={styles.who}>{top.accountLabel}</span>
-      ) : (
-        <>
-          <span className={styles.whoName}>{top.accountLabel}</span>
-          <span className={styles.whoSource}>{top.source}</span>
-        </>
-      )}
-      <span className={styles.stripWindow}>{top.label}</span>
-      <Meter value={top.percent} tone={METER_TONE[top.tone]} label={`${spoken} ${top.label} used`} className={styles.stripMeter} />
-      <span className={`${styles.stripPercent} ${pressure(top.tone)}`}>{top.percent}%</span>
-      {top.resetsIn ? <span className={`${styles.faint} ${styles.stripReset}`}>resets in {top.resetsIn}</span> : null}
-      <span className={styles.chevron}>
-        <Icon name="chevron-right" size={16} strokeWidth={2} />
-      </span>
-    </Link>
+        {top.source === null ? (
+          <span className={styles.who}>{top.accountLabel}</span>
+        ) : (
+          <>
+            <span className={styles.whoName}>{top.accountLabel}</span>
+            <span className={styles.whoSource}>{top.source}</span>
+          </>
+        )}
+        <span className={styles.stripWindow}>{top.label}</span>
+        <Meter value={top.percent} tone={METER_TONE[top.tone]} label={`${spoken} ${top.label} used`} className={styles.stripMeter} />
+        <span className={`${styles.stripPercent} ${pressure(top.tone)}`}>{top.percent}%</span>
+        {top.resetsIn ? <span className={`${styles.faint} ${styles.stripReset}`}>resets in {top.resetsIn}</span> : null}
+        <span className={styles.chevron}>
+          <Icon name="chevron-right" size={16} strokeWidth={2} />
+        </span>
+      </Link>
     </>
   );
 }

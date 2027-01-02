@@ -12,8 +12,7 @@ import { RailItem } from "@/components/sessions/RailItem";
 import { ActionChip } from "@/components/ui/ActionChip";
 import { Icon } from "@/components/ui/Icon";
 import { cx } from "@/lib/cx";
-import { useSessionsData } from "@/lib/shell-data";
-import { useShellData } from "@/lib/shell-data";
+import { useSessionsData, useShellData } from "@/lib/shell-data";
 
 import { CardHeading } from "./CardHeading";
 import styles from "./AccountSessions.module.css";

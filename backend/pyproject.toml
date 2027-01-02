@@ -34,7 +34,7 @@ dev = [
   "pytest>=9.2.0",
   "pytest-asyncio>=1.5.0",
   "ruff>=0.17.6",
-  "types-croniter>=6.2.4.20261122",
+  "types-croniter>=8.0.1.20261223",
   "types-PyYAML>=6.0.0",
   "types-regex>=2026.11.25.20261127",
 ]

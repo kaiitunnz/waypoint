@@ -104,7 +104,8 @@ export function LoginScreen() {
   // Set only for a finished host and a valid port: the one address Connect signs in to.
   const url = choice && port !== null && isCompleteHost(choice.hostname) ? buildBackendUrl({ ...choice, port }) : null;
   // The notice is about the server the screen opened for: another one's password step drops it.
-  const elsewhere = url !== null && !sameOrigin(url, defaultHost);
+  const elsewhere =
+    choice !== null && (choice.hostname !== start?.choice.hostname || (port !== null && String(port) !== start.portText));
   // The only probe: the chosen host and port, once its sign-in form is on screen.
   const probe = useBackendProbe(multiColumn || step === "password" ? url : null);
   const saved = url ? servers.find((server) => sameOrigin(server.url, url)) : undefined;
@@ -127,6 +128,7 @@ export function LoginScreen() {
   const select = (row: HostRow) => choose(row.url, row.name);
 
   const press = (server: SavedServer, action: ServerRowState["press"]) => {
+    abandon();
     if (action === "switch") switchServer(server.key);
     else if (action === "sign-in") choose(server.url, server.name);
     else {
@@ -228,7 +230,14 @@ export function LoginScreen() {
         canConnect: url !== null,
       }}
       onSubmit={submit}
-      onSignOut={saved && !saved.token ? () => signOutServer(saved.key) : undefined}
+      onSignOut={
+        saved && !saved.token
+          ? () => {
+              abandon();
+              signOutServer(saved.key);
+            }
+          : undefined
+      }
     />
   ) : null;
   const noticeLine = notice ? (

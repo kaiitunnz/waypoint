@@ -70,7 +70,7 @@ export function rowsByRecency(a: SessionRow, b: SessionRow): number {
 }
 
 export function rowsByPin(a: SessionRow, b: SessionRow): number {
-  return b.pinnedAt - a.pinnedAt || a.server.key.localeCompare(b.server.key);
+  return b.pinnedAt - a.pinnedAt || rowsByRecency(a, b);
 }
 
 // `asks` holds the row keys of the sessions a pending ask shows under Needs you.

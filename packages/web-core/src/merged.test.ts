@@ -148,6 +148,12 @@ describe("merged exited sessions", () => {
     ]);
   });
 
+  it("ranks unpinned exited rows newest first, whichever server holds them", () => {
+    const rows = [exited(A, "older", -30), exited(B, "newer", -5), exited(A, "newest", -1)];
+
+    expect(names(rankRows(rows, new Set(), "").map((entry) => entry.item))).toEqual(["a:newest", "b:newer", "a:older"]);
+  });
+
   it("holds nothing back for a server not yet read", () => {
     const merged = mergeExited([{ rows: [exited(A, "a1", -1)], total: 1 }, { rows: [], total: 0 }], 10);
 

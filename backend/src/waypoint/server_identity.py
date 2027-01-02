@@ -11,6 +11,8 @@ SERVER_NAME_PATTERN = re.compile(
     rf"[A-Za-z0-9][A-Za-z0-9._-]{{0,{MAX_SERVER_NAME_LENGTH - 1}}}"
 )
 FALLBACK_SERVER_NAME = "waypoint"
+# The key under which `/health` says the id, without a sign-in.
+SERVER_ID_HEALTH_KEY = "server_id"
 SERVER_NAME_RULE = (
     f"a server name is 1 to {MAX_SERVER_NAME_LENGTH} letters, digits, -, _ or ., "
     "starting with a letter or digit"

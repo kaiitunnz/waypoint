@@ -168,6 +168,7 @@ from waypoint.served_files import (
     served_file_headers,
     stays_at_token_address,
 )
+from waypoint.server_identity import SERVER_ID_HEALTH_KEY
 from waypoint.session_search import SearchBudgetExceeded
 from waypoint.settings import Settings, load_settings
 from waypoint.storage import (
@@ -407,10 +408,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         return wrapper
 
+    # Made once and never changed.
+    server_id = context.storage.server_identity().id
+
     @app.get("/health")
     async def health() -> dict[str, Any]:
+        # A client reads the id to know a server before it sends that server's sign-in.
         return {
             "status": "ok",
+            SERVER_ID_HEALTH_KEY: server_id,
             MERGES_ITEMS_HEALTH_KEY: True,
             KEEPS_TOOL_PICTURES_HEALTH_KEY: True,
         }

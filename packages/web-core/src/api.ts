@@ -18,6 +18,7 @@ import {
   InboxQuestionAnswer,
   InboxStatus,
   LaunchSettingsUpdate,
+  LinkGrants,
   LinksResponse,
   LinkView,
   ServerRef,
@@ -94,6 +95,7 @@ export type LinkRefusalCode =
   | "link-unknown-server"
   | "link-unreachable"
   | "link-unsupported"
+  | "link-untrusted"
   | "link-wrong-server";
 
 // What a refusal names beside its detail.
@@ -153,13 +155,24 @@ export async function probeBackend(host: string, signal?: AbortSignal): Promise<
   }
 }
 
-// The id of the server at `host`, which it says without a sign-in; null from one too old to say it.
-// Throws where no server answers.
-export async function fetchServerId(host: string, signal?: AbortSignal): Promise<string | null> {
+export interface ServerHealth {
+  // Null from a server too old to say one.
+  id: string | null;
+  // Whether it can be linked with another.
+  links: boolean;
+}
+
+// What the server at `host` says without a sign-in. Throws where no server answers.
+export async function fetchServerHealth(host: string, signal?: AbortSignal): Promise<ServerHealth> {
   const response = await fetch(`${host}/health`, { cache: "no-store", signal });
   await ensureOk(response, "failed to reach the server");
-  const { server_id: id } = (await response.json()) as { server_id?: unknown };
-  return typeof id === "string" && id ? id : null;
+  const { server_id: id, links } = (await response.json()) as { server_id?: unknown; links?: unknown };
+  return { id: typeof id === "string" && id ? id : null, links: links === true };
+}
+
+// The id of the server at `host`; null from one too old to say it. Throws where no server answers.
+export async function fetchServerId(host: string, signal?: AbortSignal): Promise<string | null> {
+  return (await fetchServerHealth(host, signal)).id;
 }
 
 // Whether `host` takes the sign-in `token`. Past `request`: an address tried for a saved server is
@@ -255,20 +268,20 @@ export async function probeLink(host: string, token: string, server: ServerRef, 
   await ensureOk(response, "failed to reach the server");
 }
 
-// A key for `server` to link with, which may read conversations where `read` says so.
-export async function inviteLink(host: string, token: string, server: ServerRef, read: boolean): Promise<string> {
-  const response = await request(`${host}/api/links/invites`, linkRequest(token, "POST", { server, read }));
+// A key for `server` to link with, which allows what `grants` says.
+export async function inviteLink(host: string, token: string, server: ServerRef, grants: LinkGrants): Promise<string> {
+  const response = await request(`${host}/api/links/invites`, linkRequest(token, "POST", { server, ...grants }));
   await ensureOk(response, "failed to link the servers");
   return ((await response.json()) as { key: string }).key;
 }
 
-export interface LinkRequestBody {
+// The grants are those of the way back.
+export interface LinkRequestBody extends LinkGrants {
   server: ServerRef;
   address: string;
   key: string;
   // Where `server` is to call this one; null for one way.
   back: string | null;
-  read: boolean;
 }
 
 export async function createLink(host: string, token: string, body: LinkRequestBody): Promise<LinkView> {
@@ -281,7 +294,7 @@ export async function updateLink(
   host: string,
   token: string,
   serverId: string,
-  change: { read?: boolean; address?: string },
+  change: Partial<LinkGrants> & { address?: string },
 ): Promise<LinkView> {
   const response = await request(`${host}/api/links/${serverId}`, linkRequest(token, "PATCH", change));
   await ensureOk(response, "failed to change the link");

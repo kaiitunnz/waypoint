@@ -2,19 +2,22 @@ import { describe, expect, it } from "vitest";
 
 import { ApiError } from "./api";
 import {
-  changeDirection,
-  directionLabel,
-  directionSentence,
-  directionSteps,
-  linkDirection,
+  draftWays,
+  linkAgo,
   type LinkCalls,
   type LinkEnd,
+  LinkNameTaken,
+  linkNotice,
+  linkRow,
   linkState,
-  linkSummary,
+  linkWayView,
   makeLink,
+  NEW_LINK_DRAFT,
   parsePeerSender,
   peerSenderAddress,
   peerSenderLabel,
+  removeLinkWays,
+  setLinkGrant,
   unreachedAddress,
 } from "./links";
 import type { LinkView } from "./types";
@@ -36,50 +39,73 @@ function link(parts: Partial<LinkView> = {}): LinkView {
   };
 }
 
-const way = (used: string | null = null) => ({ read: true, since: ago(600), used_at: used });
+const way = (used: string | null = null) => ({ read: true, reopen: true, since: ago(600), used_at: used });
 const out = (used: string | null = null) => ({ ...way(used), address: "http://100.84.3.19:8787" });
 
-describe("a link's words", () => {
-  it("names the ways by the servers", () => {
-    expect(directionLabel("both", "studio-mac", "build-box")).toBe("Both ways");
-    expect(directionLabel("outgoing", "studio-mac", "build-box")).toBe("studio-mac to build-box");
-    expect(directionLabel("incoming", "studio-mac", "build-box")).toBe("build-box to studio-mac");
+describe("a link's row", () => {
+  it("says which ways and when last used", () => {
+    expect(linkRow(link({ outgoing: out(ago(5)), incoming: way(ago(120)) }), NOW)).toEqual({
+      icon: "both",
+      text: "Both ways",
+      time: "5 min ago",
+      needsYou: false,
+    });
+    expect(linkRow(link({ outgoing: out() }), NOW)).toMatchObject({ icon: "out", text: "To build-box only", time: "Never used" });
+    expect(linkRow(link({ incoming: way(ago(4320)) }), NOW)).toMatchObject({
+      icon: "in",
+      text: "From build-box only",
+      time: "3 days ago",
+    });
   });
 
-  it("follows the direction in its sentence", () => {
-    expect(directionSentence("both", "studio-mac", "build-box")).toBe(
-      "Agents on each server can see the other’s sessions and send them messages.",
-    );
-    expect(directionSentence("outgoing", "studio-mac", "build-box")).toBe(
-      "Agents on studio-mac can see build-box’s sessions and send them messages.",
-    );
-    expect(directionSentence("incoming", "studio-mac", "build-box")).toBe(
-      "Agents on build-box can see studio-mac’s sessions and send them messages.",
-    );
-  });
-
-  it("reads the direction off the ways", () => {
-    expect(linkDirection(link({ outgoing: out(), incoming: way() }))).toBe("both");
-    expect(linkDirection(link({ outgoing: out() }))).toBe("outgoing");
-    expect(linkDirection(link({ incoming: way() }))).toBe("incoming");
-    expect(linkDirection(link())).toBeNull();
-  });
-
-  it("says which way and when last used", () => {
-    expect(linkSummary(link({ outgoing: out(ago(5)), incoming: way(ago(120)) }), NOW)).toBe("Both ways · 5m ago");
-    expect(linkSummary(link({ outgoing: out() }), NOW)).toBe("To build-box only");
-    expect(linkSummary(link({ incoming: way(ago(2880)) }), NOW)).toBe("From build-box only · 2d ago");
-  });
-
-  it("says what is left of a link with no way", () => {
+  it("says what is left of a link that does not work", () => {
     expect(linkState(link({ ended_at: ago(1) }))).toBe("ended");
-    expect(linkSummary(link({ ended_at: ago(1) }), NOW)).toBe("Ended on build-box");
-    expect(linkSummary(link({ unheard: true }), NOW)).toBe("Removed");
-    expect(linkSummary(link({ unfinished: true }), NOW)).toBe("Not finished");
+    expect(linkRow(link({ ended_at: ago(1) }), NOW)).toEqual({ icon: "broken", text: "Link ended", time: null, needsYou: false });
+    expect(linkRow(link({ unheard: true }), NOW).text).toBe("Removal pending");
+    expect(linkRow(link({ unfinished: true }), NOW)).toMatchObject({ text: "Link unfinished", needsYou: true });
   });
 
   it("keeps showing a way that is left while its other end is unheard", () => {
-    expect(linkSummary(link({ outgoing: out(), unheard: true }), NOW)).toBe("To build-box only");
+    expect(linkRow(link({ outgoing: out(), unheard: true }), NOW).text).toBe("To build-box only");
+  });
+
+  it("says in one sentence why a link does not work", () => {
+    expect(linkNotice(link({ outgoing: out() }), "studio-mac")).toBeNull();
+    expect(linkNotice(link({ unfinished: true }), "studio-mac")).toBe("build-box stopped responding during setup.");
+    expect(linkNotice(link({ unheard: true }), "studio-mac")).toBe(
+      "The link ended on studio-mac. build-box will be told when it answers.",
+    );
+    expect(linkNotice(link({ ended_at: ago(1) }), "studio-mac")).toBe("build-box ended the link with studio-mac.");
+  });
+
+  it("counts the time since in words", () => {
+    expect(linkAgo(ago(0), NOW)).toBe("just now");
+    expect(linkAgo(ago(180), NOW)).toBe("3 h ago");
+    expect(linkAgo(ago(1440), NOW)).toBe("1 day ago");
+    expect(linkAgo(ago(20160), NOW)).toBe("2 weeks ago");
+    expect(linkAgo("never", NOW)).toBeNull();
+  });
+});
+
+describe("a way of a link", () => {
+  const both = link({ outgoing: out(), incoming: { ...way(), read: false } });
+
+  it("can be changed wherever the server it reaches can be told", () => {
+    expect(linkWayView(both, "outgoing", true)).toEqual({ on: true, read: true, reopen: true, switchable: true, grantable: true });
+    expect(linkWayView(both, "incoming", true)).toMatchObject({ read: false, reopen: true, grantable: true });
+  });
+
+  it("can only be turned off, and this server's own grants changed, without the other sign-in", () => {
+    expect(linkWayView(both, "outgoing", false)).toMatchObject({ switchable: true, grantable: false });
+    expect(linkWayView(both, "incoming", false)).toMatchObject({ switchable: true, grantable: true });
+    expect(linkWayView(link({ outgoing: out() }), "incoming", false)).toEqual({
+      on: false,
+      read: false,
+      reopen: false,
+      switchable: false,
+      grantable: false,
+    });
+    expect(linkWayView(link({ outgoing: out() }), "incoming", true).switchable).toBe(true);
   });
 });
 
@@ -109,75 +135,139 @@ describe("the mark", () => {
 const STUDIO: LinkEnd = { host: "studio", token: "s", ref: { id: "aaaaaaaa", name: "studio-mac" } };
 const BUILD: LinkEnd = { host: "build", token: "b", ref: { id: "bbbbbbbb", name: "build-box" } };
 const ADDRESSES = { thereAt: "http://build:1", hereAt: "http://studio:1" };
+const ALL = { read: true, reopen: true };
 
+// `refuse` is what a call throws, by its name and the server asked.
 function recorder(refuse: Record<string, ApiError> = {}) {
   const calls: unknown[][] = [];
+  const call = (name: string, host: string, ...rest: unknown[]) => {
+    calls.push([name, host, ...rest]);
+    const refusal = refuse[`${name} ${host}`];
+    if (refusal) throw refusal;
+  };
   const api: LinkCalls = {
-    probe: async (host, _token, server, address) => {
-      calls.push(["probe", host, server.name, address]);
-      if (refuse[address]) throw refuse[address];
-    },
-    invite: async (host, _token, server, read) => {
-      calls.push(["invite", host, server.name, read]);
+    probe: async (host, _token, server, address) => call("probe", host, server.name, address),
+    invite: async (host, _token, server, grants) => {
+      call("invite", host, server.name, grants);
       return `key-of-${host}`;
     },
     create: async (host, _token, body) => {
-      calls.push(["create", host, body.server.name, body.address, body.key, body.back, body.read]);
+      const { server, address, key, back, read, reopen } = body;
+      call("create", host, server.name, address, key, back, { read, reopen });
       return link();
     },
-    remove: async (host, _token, serverId, which) => {
-      calls.push(["remove", host, serverId, which]);
+    remove: async (host, _token, serverId, which) => call("remove", host, serverId, which),
+    update: async (host, _token, serverId, change) => {
+      call("update", host, serverId, change);
+      return link();
+    },
+    check: async (host) => {
+      call("check", host);
+      return { server: STUDIO.ref, links: [] };
     },
   };
   return { calls, api };
 }
 
-describe("making and changing a link", () => {
+const refusal = (code: "link-unreachable" | "link-untrusted" | "link-name-taken") => new ApiError("refused", 409, null, { code });
+
+describe("making a link", () => {
+  it("starts with both ways allowing everything, and keeps a way's choices while it is off", () => {
+    expect(draftWays(NEW_LINK_DRAFT)).toEqual({ outgoing: ALL, incoming: ALL });
+    const draft = { ...NEW_LINK_DRAFT, incoming: { on: false, read: false, reopen: true } };
+    expect(draftWays(draft)).toEqual({ outgoing: ALL });
+    expect(draftWays({ ...draft, incoming: { ...draft.incoming, on: true } }).incoming).toEqual({ read: false, reopen: true });
+  });
+
   it("takes the other server's key, and asks for the way back with it", async () => {
     const { calls, api } = recorder();
-    await makeLink(STUDIO, BUILD, "both", true, ADDRESSES, api);
+    await makeLink(STUDIO, BUILD, { outgoing: { read: false, reopen: true }, incoming: { read: true, reopen: false } }, ADDRESSES, api);
     expect(calls).toEqual([
-      ["invite", "build", "studio-mac", true],
-      ["create", "studio", "build-box", "http://build:1", "key-of-build", "http://studio:1", true],
+      ["invite", "build", "studio-mac", { read: false, reopen: true }],
+      ["create", "studio", "build-box", "http://build:1", "key-of-build", "http://studio:1", { read: true, reopen: false }],
     ]);
+  });
+
+  it("asks for no way back for one way out", async () => {
+    const { calls, api } = recorder();
+    await makeLink(STUDIO, BUILD, { outgoing: ALL }, ADDRESSES, api);
+    expect(calls[1]).toEqual(["create", "studio", "build-box", "http://build:1", "key-of-build", null, ALL]);
   });
 
   it("swaps the two servers for the way to this one alone", async () => {
     const { calls, api } = recorder();
-    await makeLink(STUDIO, BUILD, "incoming", false, ADDRESSES, api);
+    await makeLink(STUDIO, BUILD, { incoming: { read: false, reopen: false } }, ADDRESSES, api);
     expect(calls).toEqual([
-      ["invite", "studio", "build-box", false],
-      ["create", "build", "studio-mac", "http://studio:1", "key-of-studio", null, false],
+      ["invite", "studio", "build-box", { read: false, reopen: false }],
+      ["create", "build", "studio-mac", "http://studio:1", "key-of-studio", null, ALL],
     ]);
   });
 
-  it("makes before it removes", async () => {
-    expect(directionSteps("outgoing", "incoming")).toEqual({ add: ["incoming"], remove: ["outgoing"] });
-    expect(directionSteps("both", "outgoing")).toEqual({ add: [], remove: ["incoming"] });
-    expect(directionSteps(null, "both")).toEqual({ add: ["outgoing", "incoming"], remove: [] });
-
+  it("checks one way after the other and says how far it is", async () => {
     const { calls, api } = recorder();
-    await changeDirection(STUDIO, BUILD, "outgoing", "incoming", true, ADDRESSES, api);
-    expect(calls.map((call) => call[0])).toEqual(["invite", "create", "remove"]);
-    expect(calls[2]).toEqual(["remove", "studio", "bbbbbbbb", "out"]);
-  });
-
-  it("names the address a server cannot reach the other at", async () => {
-    const away = new ApiError("build-box cannot reach studio-mac at http://studio:1", 409, null, {
-      code: "link-unreachable",
-    });
-    const { calls, api } = recorder({ "http://studio:1": away });
-    expect(await unreachedAddress(STUDIO, BUILD, "both", ADDRESSES, api)).toEqual({ at: "hereAt", error: away });
+    const steps: string[] = [];
+    expect(
+      await unreachedAddress(STUDIO, BUILD, ["incoming", "outgoing"], ADDRESSES, (name, step) => steps.push(`${name} ${step}`), api),
+    ).toBeNull();
+    expect(steps).toEqual(["outgoing checking", "outgoing reached", "incoming checking", "incoming reached"]);
     expect(calls).toEqual([
       ["probe", "studio", "build-box", "http://build:1"],
       ["probe", "build", "studio-mac", "http://studio:1"],
     ]);
-    expect(await unreachedAddress(STUDIO, BUILD, "outgoing", ADDRESSES, api)).toBeNull();
   });
 
-  it("throws any other refusal of a probe", async () => {
-    const taken = new ApiError("Rename one first", 409, null, { code: "link-name-taken" });
-    const { api } = recorder({ "http://build:1": taken });
-    await expect(unreachedAddress(STUDIO, BUILD, "both", ADDRESSES, api)).rejects.toBe(taken);
+  it("names the way and the address a server cannot reach the other at", async () => {
+    const away = refusal("link-unreachable");
+    const { api } = recorder({ "probe build": away });
+    expect(await unreachedAddress(STUDIO, BUILD, ["outgoing", "incoming"], ADDRESSES, undefined, api)).toEqual({
+      way: "incoming",
+      address: "http://studio:1",
+      error: away,
+    });
+    expect(await unreachedAddress(STUDIO, BUILD, ["outgoing"], ADDRESSES, undefined, api)).toBeNull();
+    const untrusted = recorder({ "probe studio": refusal("link-untrusted") });
+    expect(await unreachedAddress(STUDIO, BUILD, ["outgoing"], ADDRESSES, undefined, untrusted.api)).toMatchObject({
+      way: "outgoing",
+    });
+  });
+
+  it("says whose name was refused", async () => {
+    const refused = async (at: string, run: (api: LinkCalls) => Promise<unknown>) => {
+      const error = refusal("link-name-taken");
+      const caught = await run(recorder({ [at]: error }).api).then(
+        () => null,
+        (thrown: unknown) => thrown,
+      );
+      expect(caught).toBeInstanceOf(LinkNameTaken);
+      return (caught as LinkNameTaken).end;
+    };
+    const probe = (api: LinkCalls) => unreachedAddress(STUDIO, BUILD, ["outgoing", "incoming"], ADDRESSES, undefined, api);
+    const make = (api: LinkCalls) => makeLink(STUDIO, BUILD, { outgoing: ALL }, ADDRESSES, api);
+    expect(await refused("probe studio", probe)).toBe("there");
+    expect(await refused("probe build", probe)).toBe("here");
+    expect(await refused("invite build", make)).toBe("here");
+    expect(await refused("create studio", make)).toBe("there");
+  });
+});
+
+describe("changing a link", () => {
+  it("ends a way on this server alone", async () => {
+    const { calls, api } = recorder();
+    await removeLinkWays(STUDIO, "bbbbbbbb", "outgoing", api);
+    await removeLinkWays(STUDIO, "bbbbbbbb", "incoming", api);
+    await removeLinkWays(STUDIO, "bbbbbbbb", "both", api);
+    expect(calls.map((call) => call[3])).toEqual(["out", "in", "both"]);
+  });
+
+  it("changes what a way allows on the server it reaches", async () => {
+    const { calls, api } = recorder();
+    await setLinkGrant(STUDIO, BUILD, "bbbbbbbb", "incoming", { read: false }, api);
+    await setLinkGrant(STUDIO, BUILD, "bbbbbbbb", "outgoing", { reopen: false }, api);
+    expect(calls).toEqual([
+      ["update", "studio", "bbbbbbbb", { read: false }],
+      ["update", "build", "aaaaaaaa", { reopen: false }],
+      ["check", "studio"],
+    ]);
+    await expect(setLinkGrant(STUDIO, null, "bbbbbbbb", "outgoing", { read: true }, api)).rejects.toThrow("Sign in");
   });
 });

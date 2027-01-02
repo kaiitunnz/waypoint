@@ -1,49 +1,41 @@
 // Links between servers: the words for one, and the calls that make and change it in order.
 // A link has up to two ways. `outgoing` is the shown server's way to the other one and
-// `incoming` the other's way to it.
-import { ApiError, createLink, inviteLink, probeLink, removeLink } from "./api";
-import { agoShort } from "./session/contextWatch";
-import type { LinkView, PeerSender, ServerRef } from "./types";
+// `incoming` the other's way to it. What a way allows is kept by the server it reaches.
+import { ageOf, MONTH_DAY } from "./age";
+import { ApiError, checkLinks, createLink, inviteLink, probeLink, removeLink, updateLink } from "./api";
+import type { LinkGrants, LinkView, PeerSender, ServerRef } from "./types";
 
 export type LinkWayName = "outgoing" | "incoming";
 
-export type LinkDirection = "both" | LinkWayName;
+// The order the two ways are made, checked and shown in.
+export const LINK_WAYS: readonly LinkWayName[] = ["outgoing", "incoming"];
 
-function waysOf(direction: LinkDirection | null): LinkWayName[] {
-  if (direction === null) return [];
-  return direction === "both" ? ["outgoing", "incoming"] : [direction];
-}
+const EVERYTHING: LinkGrants = { read: true, reopen: true };
 
-export function linkDirection(link: LinkView): LinkDirection | null {
-  if (link.outgoing && link.incoming) return "both";
-  if (link.outgoing) return "outgoing";
-  return link.incoming ? "incoming" : null;
-}
+// What a new link is to be: which ways, and what each allows.
+export type LinkDraft = Record<LinkWayName, LinkGrants & { on: boolean }>;
 
-export function directionLabel(direction: LinkDirection, here: string, there: string): string {
-  if (direction === "both") return "Both ways";
-  return direction === "outgoing" ? `${here} to ${there}` : `${there} to ${here}`;
-}
+export const NEW_LINK_DRAFT: LinkDraft = {
+  outgoing: { on: true, ...EVERYTHING },
+  incoming: { on: true, ...EVERYTHING },
+};
 
-export function directionOptions(here: string, there: string): { value: LinkDirection; label: string }[] {
-  return (["both", "outgoing", "incoming"] as const).map((value) => ({
-    value,
-    label: directionLabel(value, here, there),
-  }));
-}
+export type LinkWays = Partial<Record<LinkWayName, LinkGrants>>;
 
-// What the direction lets the agents do.
-export function directionSentence(direction: LinkDirection, here: string, there: string): string {
-  if (direction === "both") return "Agents on each server can see the other’s sessions and send them messages.";
-  const [from, to] = direction === "outgoing" ? [here, there] : [there, here];
-  return `Agents on ${from} can see ${to}’s sessions and send them messages.`;
+export function draftWays(draft: LinkDraft): LinkWays {
+  const ways: LinkWays = {};
+  for (const way of LINK_WAYS) {
+    const { on, read, reopen } = draft[way];
+    if (on) ways[way] = { read, reopen };
+  }
+  return ways;
 }
 
 export type LinkState = "linked" | "unfinished" | "ended" | "removed";
 
 export function linkState(link: LinkView): LinkState {
   if (link.unfinished) return "unfinished";
-  if (linkDirection(link)) return "linked";
+  if (link.outgoing || link.incoming) return "linked";
   // With no way left, the row stays only until the other server hears of the removal, or
   // after that server ended the link.
   return link.unheard ? "removed" : "ended";
@@ -54,37 +46,87 @@ export function linkLastUsed(link: LinkView): string | null {
   return used.sort((a, b) => Date.parse(b) - Date.parse(a))[0] ?? null;
 }
 
-// The value of a linked server's row.
-export function linkSummary(link: LinkView, now: number): string {
+// "just now", "5 min ago", "3 h ago", "1 day ago", "2 weeks ago", then the date.
+export function linkAgo(iso: string, now: number): string | null {
+  const at = Date.parse(iso);
+  if (!Number.isFinite(at)) return null;
+  const age = ageOf(Math.round((now - at) / 1000));
+  switch (age.unit) {
+    case "now":
+      return "just now";
+    case "minute":
+      return `${age.count} min ago`;
+    case "hour":
+      return `${age.count} h ago`;
+    case "day":
+    case "week":
+      return `${age.count} ${age.unit}${age.count === 1 ? "" : "s"} ago`;
+    case "date":
+      return MONTH_DAY.format(at);
+  }
+}
+
+export interface LinkRow {
+  icon: "both" | "out" | "in" | "broken";
+  text: string;
+  // When the link was last used; null where that says nothing.
+  time: string | null;
+  needsYou: boolean;
+}
+
+export function linkRow(link: LinkView, now: number): LinkRow {
   switch (linkState(link)) {
     case "unfinished":
-      return "Not finished";
+      return { icon: "broken", text: "Link unfinished", time: null, needsYou: true };
     case "removed":
-      return "Removed";
+      return { icon: "broken", text: "Removal pending", time: null, needsYou: false };
     case "ended":
-      return `Ended on ${link.name}`;
+      return { icon: "broken", text: "Link ended", time: null, needsYou: false };
     case "linked": {
-      const direction = linkDirection(link);
-      const ways =
-        direction === "both" ? "Both ways" : direction === "outgoing" ? `To ${link.name} only` : `From ${link.name} only`;
       const used = linkLastUsed(link);
-      const ago = used ? agoShort(used, now) : null;
-      return ago ? `${ways} · ${ago}` : ways;
+      const time = (used && linkAgo(used, now)) || "Never used";
+      if (link.outgoing && link.incoming) return { icon: "both", text: "Both ways", time, needsYou: false };
+      return link.outgoing
+        ? { icon: "out", text: `To ${link.name} only`, time, needsYou: false }
+        : { icon: "in", text: `From ${link.name} only`, time, needsYou: false };
     }
   }
 }
 
-export interface DirectionSteps {
-  add: LinkWayName[];
-  remove: LinkWayName[];
+// The one sentence under a link that is not working; null for one that is.
+export function linkNotice(link: LinkView, here: string): string | null {
+  switch (linkState(link)) {
+    case "unfinished":
+      return `${link.name} stopped responding during setup.`;
+    case "removed":
+      return `The link ended on ${here}. ${link.name} will be told when it answers.`;
+    case "ended":
+      return `${link.name} ended the link with ${here}.`;
+    case "linked":
+      return null;
+  }
 }
 
-// The ways to make and to remove so a link runs in `to`. Making comes first, so a failure
-// leaves no less than there was.
-export function directionSteps(from: LinkDirection | null, to: LinkDirection): DirectionSteps {
-  const has = waysOf(from);
-  const wanted = waysOf(to);
-  return { add: wanted.filter((way) => !has.includes(way)), remove: has.filter((way) => !wanted.includes(way)) };
+export interface LinkWayView extends LinkGrants {
+  on: boolean;
+  // Whether the way can be turned the other way. Turning it off needs only this server, and
+  // turning it on both.
+  switchable: boolean;
+  // Whether what it allows can be changed, which the server it reaches has to hear.
+  grantable: boolean;
+}
+
+// `signedIn` says whether the app is signed in to the other server.
+export function linkWayView(link: LinkView, way: LinkWayName, signedIn: boolean): LinkWayView {
+  const held = link[way];
+  const on = held !== null;
+  return {
+    on,
+    read: held?.read ?? false,
+    reopen: held?.reopen ?? false,
+    switchable: on || signedIn,
+    grantable: on && (way === "incoming" || signedIn),
+  };
 }
 
 // A server the app is signed in to.
@@ -106,74 +148,139 @@ export interface LinkCalls {
   invite: typeof inviteLink;
   create: typeof createLink;
   remove: typeof removeLink;
+  update: typeof updateLink;
+  check: typeof checkLinks;
 }
 
-const CALLS: LinkCalls = { probe: probeLink, invite: inviteLink, create: createLink, remove: removeLink };
+const CALLS: LinkCalls = {
+  probe: probeLink,
+  invite: inviteLink,
+  create: createLink,
+  remove: removeLink,
+  update: updateLink,
+  check: checkLinks,
+};
 
-const ADDRESS_REFUSALS: ReadonlySet<string> = new Set(["link-unreachable", "link-wrong-server"]);
+// A server refused to link because of the name of the server `end` is.
+export class LinkNameTaken extends Error {
+  constructor(
+    readonly end: "here" | "there",
+    readonly cause: ApiError,
+  ) {
+    super(cause.message);
+    this.name = "LinkNameTaken";
+  }
+}
+
+async function naming<T>(end: "here" | "there", call: Promise<T>): Promise<T> {
+  try {
+    return await call;
+  } catch (error) {
+    throw error instanceof ApiError && error.code === "link-name-taken" ? new LinkNameTaken(end, error) : error;
+  }
+}
+
+const ADDRESS_REFUSALS: ReadonlySet<string> = new Set(["link-unreachable", "link-untrusted", "link-wrong-server"]);
+
+export function isAddressRefusal(error: unknown): error is ApiError {
+  return error instanceof ApiError && Boolean(error.code && ADDRESS_REFUSALS.has(error.code));
+}
 
 export interface UnreachedAddress {
-  at: keyof LinkAddresses;
+  // The way that cannot be made, and the address its calling server was given.
+  way: LinkWayName;
+  address: string;
   error: ApiError;
 }
 
-// The first address of those `direction` needs that the calling server does not find the
-// other one at; null with none. Any other refusal is thrown.
+// The servers of a way: the one that calls, the one it reaches, and which of the two that is.
+function wayEnds(way: LinkWayName, here: LinkEnd, there: LinkEnd) {
+  return way === "outgoing"
+    ? ({ caller: here, reached: there, at: "thereAt", callerEnd: "here", reachedEnd: "there" } as const)
+    : ({ caller: there, reached: here, at: "hereAt", callerEnd: "there", reachedEnd: "here" } as const);
+}
+
+// Asks the calling server of each way whether it finds the other one at the address, one way
+// after the other, saying how far it is through `progress`. The first address that fails is
+// returned, null with none; any other refusal is thrown.
 export async function unreachedAddress(
   here: LinkEnd,
   there: LinkEnd,
-  direction: LinkDirection,
+  ways: readonly LinkWayName[],
   addresses: LinkAddresses,
+  progress?: (way: LinkWayName, step: "checking" | "reached") => void,
   calls: LinkCalls = CALLS,
 ): Promise<UnreachedAddress | null> {
-  for (const way of waysOf(direction)) {
-    const [caller, reached, at] =
-      way === "outgoing" ? ([here, there, "thereAt"] as const) : ([there, here, "hereAt"] as const);
+  for (const way of LINK_WAYS.filter((candidate) => ways.includes(candidate))) {
+    const { caller, reached, at, reachedEnd } = wayEnds(way, here, there);
+    progress?.(way, "checking");
     try {
-      await calls.probe(caller.host, caller.token, reached.ref, addresses[at]);
+      await naming(reachedEnd, calls.probe(caller.host, caller.token, reached.ref, addresses[at]));
     } catch (error) {
-      if (error instanceof ApiError && error.code && ADDRESS_REFUSALS.has(error.code)) return { at, error };
+      if (isAddressRefusal(error)) return { way, address: addresses[at], error };
       throw error;
     }
+    progress?.(way, "reached");
   }
   return null;
 }
 
-// Makes the ways of `direction`, adding to whatever link there is. `read` says whether they
-// may read conversations.
+// Makes the ways named, adding to whatever link there is.
 export async function makeLink(
   here: LinkEnd,
   there: LinkEnd,
-  direction: LinkDirection,
-  read: boolean,
+  ways: LinkWays,
   addresses: LinkAddresses,
   calls: LinkCalls = CALLS,
 ): Promise<void> {
+  const { outgoing, incoming } = ways;
+  const grants = outgoing ?? incoming;
+  if (!grants) return;
   // The server that coordinates takes the way to the other one, so the other mints the key.
-  const [caller, reached, address, back] =
-    direction === "incoming"
-      ? [there, here, addresses.hereAt, null]
-      : [here, there, addresses.thereAt, direction === "both" ? addresses.hereAt : null];
-  const key = await calls.invite(reached.host, reached.token, caller.ref, read);
-  await calls.create(caller.host, caller.token, { server: reached.ref, address, key, back, read });
+  const { caller, reached, at, callerEnd, reachedEnd } = wayEnds(outgoing ? "outgoing" : "incoming", here, there);
+  const wayBack = outgoing && incoming ? incoming : null;
+  const key = await naming(callerEnd, calls.invite(reached.host, reached.token, caller.ref, grants));
+  await naming(
+    reachedEnd,
+    calls.create(caller.host, caller.token, {
+      server: reached.ref,
+      address: addresses[at],
+      key,
+      back: wayBack ? addresses.hereAt : null,
+      // The grants of the way back, which go unused without one.
+      ...(wayBack ?? EVERYTHING),
+    }),
+  );
 }
 
-// Takes a link from its direction to `to`. Removing needs only `here`; `there` is the other
-// server's sign-in, which making a way needs.
-export async function changeDirection(
+// Ends one way, or the link. Only `here` is needed.
+export async function removeLinkWays(
   here: LinkEnd,
-  there: LinkEnd,
-  from: LinkDirection,
-  to: LinkDirection,
-  read: boolean,
-  addresses: LinkAddresses,
+  serverId: string,
+  ways: LinkWayName | "both",
   calls: LinkCalls = CALLS,
 ): Promise<void> {
-  const { add, remove } = directionSteps(from, to);
-  for (const way of add) await makeLink(here, there, way, read, addresses, calls);
-  for (const way of remove) {
-    await calls.remove(here.host, here.token, there.ref.id, way === "outgoing" ? "out" : "in");
+  await calls.remove(here.host, here.token, serverId, ways === "outgoing" ? "out" : ways === "incoming" ? "in" : "both");
+}
+
+// Changes what a way allows, on the server it reaches. An outgoing way reaches the other server,
+// so it needs `there`.
+export async function setLinkGrant(
+  here: LinkEnd,
+  there: LinkEnd | null,
+  serverId: string,
+  way: LinkWayName,
+  change: Partial<LinkGrants>,
+  calls: LinkCalls = CALLS,
+): Promise<void> {
+  if (way === "incoming") {
+    await calls.update(here.host, here.token, serverId, change);
+    return;
   }
+  if (!there) throw new Error("Sign in to the other server to change this");
+  await calls.update(there.host, there.token, here.ref.id, change);
+  // This server keeps what it last heard the way allows.
+  await calls.check(here.host, here.token);
 }
 
 // `<what> @ <server>`, as a server is named beside anything else.

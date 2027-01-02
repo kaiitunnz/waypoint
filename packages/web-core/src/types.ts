@@ -572,9 +572,15 @@ export interface ServerRef {
   name: string;
 }
 
-export interface IncomingWay {
-  // Whether the key's holder may read conversations.
+// What a way of a link allows beyond listing sessions and sending them messages.
+export interface LinkGrants {
+  // Read conversations.
   read: boolean;
+  // Reopen an ended session by sending it a message.
+  reopen: boolean;
+}
+
+export interface IncomingWay extends LinkGrants {
   since: string;
   used_at: string | null;
 }

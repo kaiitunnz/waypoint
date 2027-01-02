@@ -4,8 +4,9 @@ still holds what was typed.
 The composer's first row starts at the left edge with ``›``, or ``!`` in shell
 mode, and the rows below are indented. A submitted message echoes above it with
 the same glyph, so the composer is the bottom-most such row and those that
-follow it, down to the rule or the footer under it. An empty composer shows a *rotating* ghost suggestion rather than a fixed
-placeholder, so submission is keyed on the sent text no longer being there.
+follow it, down to the rule or the footer under it. An empty composer shows a
+*rotating* ghost suggestion rather than a fixed placeholder, so submission is
+keyed on the sent text no longer being there.
 """
 
 from waypoint.backends.base import InputBox, PaneView

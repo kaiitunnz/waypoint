@@ -51,8 +51,8 @@ agent keeps its pane-output status. While a dialog is open, `resume` fails
 (HTTP 409, exit 1). Answer an approval with `sessions approve` or a plan with
 `approve-plan`. A claude_tty session accepts its folder-trust prompt by itself
 within a few seconds, so retry then; on a generic tmux pane the human answers
-it in the terminal. Codex and OpenCode panes can't be read for dialogs, so
-resume presses Enter on them regardless.
+it in the terminal. A generic tmux Codex or OpenCode pane counts as on a dialog
+whenever the agent's message box is not up.
 
 ## Find exited sessions
 

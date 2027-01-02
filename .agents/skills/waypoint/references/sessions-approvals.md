@@ -17,6 +17,9 @@ full metadata, exact event ordering, duplicate diagnosis, or per-chunk metadata.
 Do not approve destructive, privileged, or unclear requests without user
 confirmation.
 
+On a generic tmux Codex or OpenCode session the human answers in the Terminal
+view: `approve` and `reject` fail with a `409` while its dialog is open.
+
 ## Plans
 
 A plan-mode session (backends with `supports_plan_approval`, e.g. codex) ends

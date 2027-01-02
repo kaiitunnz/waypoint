@@ -798,20 +798,19 @@ def pane_composer_holds_input(self, pane_text: str) -> bool: ...
 ```
 
 Resume on a tmux or `claude_tty` pane presses Enter; when the pre-Enter
-snapshot holds a typed message, the runtime marks the session `running`. Resume
-refuses with `InputBlockedError` (409) while the snapshot shows a blocking
-dialog, or, for an agent that reads its [input box](#pane-input-box-optional),
-no message box. On tmux the agent plugin says both things
-(`pane_composer_holds_input`, `pane_shows_blocking_dialog`), and without the
-former resume leaves the status to the transport. Claude implements both.
-`claude_tty` has its own resume, which reads the Claude pane directly and also
-refuses while the composer is not drawn.
+snapshot holds a typed message, the runtime marks the session `running`. On tmux
+the agent plugin reads the snapshot: `pane_composer_holds_input` for a typed
+message and `pane_shows_blocking_dialog` for a dialog. Without the former, resume
+leaves the status to the transport. Claude implements both. Resume refuses with
+`InputBlockedError` (409) while the snapshot shows a blocking dialog, or, for an
+agent that reads its [input box](#pane-input-box-optional), while the pane shows
+no message box. `claude_tty` has its own resume, which reads the Claude pane
+directly and also refuses while the composer is not drawn.
 
 ### Pane input box (optional)
 
-An agent whose terminal dialogs are not recognised one by one says where its
-input box is instead, with the `PaneInputBoxReading` protocol from
-[`base.py`](../backend/src/waypoint/backends/base.py):
+An agent says where its terminal input box is with the `PaneInputBoxReading`
+protocol from [`base.py`](../backend/src/waypoint/backends/base.py):
 
 ```python
 def pane_input_box(self, view: PaneView) -> InputBox | None: ...
@@ -823,9 +822,12 @@ terminal cursor. The tmux transport types into such a pane, and presses `Enter`,
 only while `pane_input_box` returns the message box (or the shell box, for the
 `Enter` that submits a `!` command). Anything else counts as a dialog: a send, an
 approval decision and a resume raise `InputBlockedError` with nothing typed, and
-a held message waits. A screen of one line at most is an agent still launching,
-and the transport gives it 15 seconds to draw the box. Codex and OpenCode
-implement the protocol;
+a held message waits.
+
+A send that finds no box keeps looking. A drawn screen that hides the cursor
+counts as a dialog after about a second. A screen that shows the cursor, as a
+dialog's text field does, and a screen of at most one line, as a launching agent
+draws, get 15 seconds to show the box. Codex and OpenCode implement the protocol;
 [`codex/pane.py`](../backend/src/waypoint/backends/codex/pane.py) and
 [`opencode/pane.py`](../backend/src/waypoint/backends/opencode/pane.py) say what
 each reads, and `backend/tests/fixtures/pane_input/` holds their screens.
@@ -1076,11 +1078,12 @@ How each agent takes a command:
   not arrive within 15 s the request keeps running and the transport raises
   `ShellOutputUnavailable`.
 
-`claude_cli` and `tmux` do not offer it: a `!` there is text. No transport
-supports stdin to the command. A command sent to an idle Codex session is the
-turn the server opened, so interrupting the session stops it; the other
-transports have no stop control. Usage telemetry leaves out `UserShell` pairs and
-the marked `!command` message.
+`claude_cli` and `tmux` do not offer it: a leading `!` goes with the rest of the
+message, and in a tmux pane the agent's own UI may run it. No transport supports
+stdin to the command. A command sent to an idle Codex session is the turn the
+server opened, so interrupting the session stops it; the other transports have no
+stop control. Usage telemetry leaves out `UserShell` pairs and the marked
+`!command` message.
 
 ### In-place switch back (optional)
 
@@ -1138,8 +1141,10 @@ from the transcript.
 The generic tmux transport presses `Enter` until the agent's confirmer reports the
 message gone, a dialog opens or its attempts run out. For Codex and OpenCode it
 raises `InputNotSubmittedError` with `LEFT` when a dialog opens before the first
-`Enter`. It raises nothing else: their confirmers look for only the message's
-first 24 characters.
+`Enter`, and refuses later sends while that text is in the box, one repeating it
+with the base error and `ALREADY_THERE`. A backend restart forgets the text. The
+confirmers look for only the message's first 24 characters, so a send whose
+`Enter` went in raises nothing.
 
 ## Token & context usage
 

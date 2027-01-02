@@ -2,7 +2,7 @@
 
 import { useRef, useState } from "react";
 
-import { serverTrouble } from "@waypoint/web-core/merged";
+import { serverSuffix, serverTrouble } from "@waypoint/web-core/merged";
 import type { LaunchTargetSummary } from "@waypoint/web-core/types";
 
 import { SshConnectDialog } from "@/components/hosts/SshConnectDialog";
@@ -112,7 +112,7 @@ export function TargetChip({ activeId, onSelect, disabled, onPickServer }: Targe
           className={styles.chip}
           aria-haspopup="dialog"
           aria-expanded={open}
-          aria-label={`Launch on ${active ? (many ? `${active.name} @ ${saved.name}` : active.name) : saved.name}, ${lamp.label}. Change`}
+          aria-label={`Launch on ${active ? (many ? `${active.name}${serverSuffix(saved.name, true)}` : active.name) : saved.name}, ${lamp.label}. Change`}
           disabled={disabled}
           onClick={() => setOpen((value) => !value)}
         >

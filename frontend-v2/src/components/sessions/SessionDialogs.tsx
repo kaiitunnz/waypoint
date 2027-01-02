@@ -5,8 +5,8 @@ import type { AssistantSettingsSource, SessionRecord } from "@waypoint/web-core/
 
 import { ForkDialog } from "@/components/session/fork/ForkDialog";
 import { SessionSettingsDialog } from "@/components/session/settings/SessionSettingsDialog";
-import { useShowsServer } from "@/components/shell/ShowsServer";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { useAuth } from "@/lib/auth";
 import { useShellData } from "@/lib/shell-data";
 
 import { RenameDialog } from "./RenameDialog";
@@ -59,7 +59,7 @@ interface SessionDialogsProps {
 
 export function SessionDialogs({ dialog, actions, onClose, assistant }: SessionDialogsProps) {
   const { saved } = useShellData();
-  const shows = useShowsServer();
+  const { servers } = useAuth();
   if (!dialog) return null;
   if (dialog.kind === "rename") {
     return (
@@ -76,6 +76,6 @@ export function SessionDialogs({ dialog, actions, onClose, assistant }: SessionD
   if (dialog.kind === "settings") {
     return <SessionSettingsDialog session={dialog.session} assistant={assistant} onApplied={actions.recordUpdate} onClose={onClose} />;
   }
-  const { run, ...text } = confirmation(dialog, actions, shows ? saved.name : null);
+  const { run, ...text } = confirmation(dialog, actions, servers.length > 1 ? saved.name : null);
   return <ConfirmDialog open {...text} onConfirm={run} onClose={onClose} />;
 }

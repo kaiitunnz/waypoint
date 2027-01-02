@@ -567,6 +567,53 @@ export interface ServerInfo {
   version: string;
 }
 
+export interface ServerRef {
+  id: string;
+  name: string;
+}
+
+export interface IncomingWay {
+  // Whether the key's holder may read conversations.
+  read: boolean;
+  since: string;
+  used_at: string | null;
+}
+
+export interface OutgoingWay extends IncomingWay {
+  address: string;
+}
+
+// One linked server, as `GET /api/links` says it. `outgoing` is this server's way to it and
+// `incoming` its way to this server.
+export interface LinkView {
+  server_id: string;
+  name: string;
+  outgoing: OutgoingWay | null;
+  incoming: IncomingWay | null;
+  // The other server ended the link.
+  ended_at: string | null;
+  // A linking whose answer is not in.
+  unfinished: boolean;
+  // The other server has not heard of an ending made here.
+  unheard: boolean;
+  // Messages from it that wait in this server's queues.
+  waiting: number;
+}
+
+export interface LinksResponse {
+  server: ServerRef;
+  links: LinkView[];
+}
+
+// Who a message from a linked server is from.
+export interface PeerSender {
+  server_id: string;
+  server_name: string;
+  // Absent where no session sent it.
+  session_id?: string | null;
+  session_title?: string | null;
+}
+
 export interface MeResponse {
   authenticated: boolean;
   default_backend: Backend;
@@ -1162,6 +1209,8 @@ export interface HeldMessage {
   origin: HeldMessageOrigin;
   sender_session_id?: string | null;
   sender_title?: string | null;
+  // Set on a message from a linked server.
+  peer_sender?: PeerSender | null;
   // `text` is a shell command to run.
   shell?: boolean;
   text: string;

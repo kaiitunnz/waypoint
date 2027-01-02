@@ -18,6 +18,9 @@ import {
   InboxQuestionAnswer,
   InboxStatus,
   LaunchSettingsUpdate,
+  LinksResponse,
+  LinkView,
+  ServerRef,
   ManagerStateResponse,
   ManagerSummary,
   ManagerTicketListQuery,
@@ -72,7 +75,26 @@ export class AuthError extends Error {
 }
 
 // What the server says can be done about a refusal.
-export type RefusalCode = "ssh-master-required" | "request-closed" | "request-in-terminal" | "waiting-on-dialog";
+export type RefusalCode =
+  | "ssh-master-required"
+  | "request-closed"
+  | "request-in-terminal"
+  | "waiting-on-dialog"
+  | LinkRefusalCode;
+
+// The refusals of a linking, whose detail is the sentence for a person.
+export type LinkRefusalCode =
+  | "link-busy"
+  | "link-ended"
+  | "link-name-taken"
+  | "link-no-way"
+  | "link-refused"
+  | "link-self"
+  | "link-unfinished"
+  | "link-unknown-server"
+  | "link-unreachable"
+  | "link-unsupported"
+  | "link-wrong-server";
 
 // What a refusal names beside its detail.
 export interface RefusalNames {
@@ -204,6 +226,71 @@ export async function renameServer(host: string, token: string, name: string): P
   });
   await ensureOk(response, "failed to rename the server");
   return (await response.json()) as ServerInfo;
+}
+
+function linkRequest(token: string, method: string, body?: unknown): RequestInit {
+  const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  return { method, headers, cache: "no-store", body: body === undefined ? undefined : JSON.stringify(body) };
+}
+
+// The server's links; null from a server that knows none.
+export async function fetchLinks(host: string, token: string, signal?: AbortSignal): Promise<LinksResponse | null> {
+  const response = await request(`${host}/api/links`, { ...linkRequest(token, "GET"), signal });
+  if (response.status === 404) return null;
+  await ensureOk(response, "failed to read the linked servers");
+  return (await response.json()) as LinksResponse;
+}
+
+// Settles what is unfinished and asks each linked server what it allows.
+export async function checkLinks(host: string, token: string): Promise<LinksResponse> {
+  const response = await request(`${host}/api/links/check`, linkRequest(token, "POST"));
+  await ensureOk(response, "failed to check the linked servers");
+  return (await response.json()) as LinksResponse;
+}
+
+// Refused unless the server at `host` reaches `server` at `address`.
+export async function probeLink(host: string, token: string, server: ServerRef, address: string): Promise<void> {
+  const response = await request(`${host}/api/links/probe`, linkRequest(token, "POST", { server, address }));
+  await ensureOk(response, "failed to reach the server");
+}
+
+// A key for `server` to link with, which may read conversations where `read` says so.
+export async function inviteLink(host: string, token: string, server: ServerRef, read: boolean): Promise<string> {
+  const response = await request(`${host}/api/links/invites`, linkRequest(token, "POST", { server, read }));
+  await ensureOk(response, "failed to link the servers");
+  return ((await response.json()) as { key: string }).key;
+}
+
+export interface LinkRequestBody {
+  server: ServerRef;
+  address: string;
+  key: string;
+  // Where `server` is to call this one; null for one way.
+  back: string | null;
+  read: boolean;
+}
+
+export async function createLink(host: string, token: string, body: LinkRequestBody): Promise<LinkView> {
+  const response = await request(`${host}/api/links`, linkRequest(token, "POST", body));
+  await ensureOk(response, "failed to link the servers");
+  return (await response.json()) as LinkView;
+}
+
+export async function updateLink(
+  host: string,
+  token: string,
+  serverId: string,
+  change: { read?: boolean; address?: string },
+): Promise<LinkView> {
+  const response = await request(`${host}/api/links/${serverId}`, linkRequest(token, "PATCH", change));
+  await ensureOk(response, "failed to change the link");
+  return (await response.json()) as LinkView;
+}
+
+export async function removeLink(host: string, token: string, serverId: string, way: "out" | "in" | "both"): Promise<void> {
+  const response = await request(`${host}/api/links/${serverId}?way=${way}`, linkRequest(token, "DELETE"));
+  await ensureOk(response, "failed to remove the link");
 }
 
 export interface LiveSessionList {

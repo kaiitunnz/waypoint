@@ -3,6 +3,7 @@
 import {
   ApiError,
   CWD_NOT_FOUND_DETAIL,
+  type LinkRefusalCode,
   type RefusalCode,
   RESTART_REQUIRED_DETAIL,
   SSH_MASTER_REQUIRED_DETAIL,
@@ -22,7 +23,7 @@ export function isAgentNotReady(error: unknown): boolean {
   return error instanceof ApiError && error.status === 409 && NOT_READY_DETAIL.test(error.message);
 }
 
-const CODE_SENTENCES: Record<RefusalCode, string> = {
+const CODE_SENTENCES: Record<Exclude<RefusalCode, LinkRefusalCode>, string> = {
   "ssh-master-required": "Connect to the SSH host first.",
   "request-closed": "The agent no longer waits for this request.",
   "request-in-terminal": "This request can only be answered in the terminal.",
@@ -57,7 +58,7 @@ export function errorSentence(error: unknown, fallback: string): string {
   if (error instanceof ApiError && error.code) {
     const detail = error.message.trim();
     if (TELLING.has(error.code) && detail && !TOKEN.test(detail)) return sentence(detail);
-    return CODE_SENTENCES[error.code] ?? sentence(detail);
+    return (CODE_SENTENCES as Partial<Record<RefusalCode, string>>)[error.code] ?? sentence(detail);
   }
   const text = typeof error === "string" ? error.trim() : error instanceof Error ? error.message.trim() : "";
   if (CONNECTION_TEXT.test(text)) return OFFLINE_MESSAGE;

@@ -27,6 +27,8 @@ export interface ExitedRead {
   count: number;
   // The first of them, up to the limit asked.
   items: SessionRecord[];
+  // The rows in hand, shown or not: all there are to show where no more can be read.
+  held: number;
   total: number;
   loading: boolean;
   failed: boolean;
@@ -72,6 +74,7 @@ export function useExitedPage({ query, countQuery = "", live, lead, enabled, lim
     // History holds no pinned session, so the leading rows add to the count.
     count: lead.length + live.length + (counted.total ?? 0),
     items: useStableList(listed.items),
+    held: lead.length + live.length + rest.length,
     total: listed.total,
     loading: history.pending || listed.filling,
     failed: Boolean(history.error),

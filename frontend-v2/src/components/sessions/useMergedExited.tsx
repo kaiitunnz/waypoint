@@ -73,6 +73,11 @@ export function useMergedExited({ servers, query, countQuery, live, lead, leadOr
     return read ? [read] : [];
   });
   const countOf = (server: string) => reads.get(server)?.count ?? 0;
+  // A server not heard from has no more to show than the rows in hand.
+  const reachable = servers.reduce((sum, { saved, stale }) => {
+    const read = reads.get(saved.key);
+    return sum + (read ? (stale ? read.held : read.total) : 0);
+  }, 0);
 
   return {
     readers: (
@@ -99,7 +104,7 @@ export function useMergedExited({ servers, query, countQuery, live, lead, leadOr
       loading: heard.some((read) => read.loading),
       failed: heard.some((read) => read.failed),
       onRetry: () => heard.filter((read) => read.failed).forEach((read) => read.retry()),
-      hasMore: merged.rows.length < merged.total,
+      hasMore: merged.rows.length < reachable,
       onMore: () => {
         if (remember) remembered = limit + EXITED_PAGE_SIZE;
         setPaged({ query, limit: limit + EXITED_PAGE_SIZE });

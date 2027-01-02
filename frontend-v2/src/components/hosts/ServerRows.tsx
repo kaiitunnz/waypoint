@@ -49,7 +49,7 @@ export function ServerRows({
         {rows.map((row) => {
           const server = servers.find((entry) => entry.key === row.serverKey);
           if (!server) return null;
-          const state = serverRowState(Boolean(server.token), reach.get(server.key), row.online);
+          const state = serverRowState(Boolean(server.token), reach.get(server.url), row.online);
           const current = server.key === currentKey;
           const end: PickerRowEnd =
             state.press === "sign-in"

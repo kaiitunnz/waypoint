@@ -3,6 +3,7 @@
 import { useMemo, useRef, useState } from "react";
 
 import { useBackendProbe } from "@waypoint/web-core/hooks/useBackendProbe";
+import { useRecentHosts } from "@waypoint/web-core/hooks/useRecentHosts";
 import { useServerChecks } from "@waypoint/web-core/hooks/useServerChecks";
 import { useTailnetSnapshot } from "@waypoint/web-core/hooks/useTailnetSnapshot";
 import {
@@ -21,7 +22,6 @@ import {
   type HostRow,
   type ServerRowState,
 } from "@waypoint/web-core/hostPicker";
-import { readRecentHosts } from "@waypoint/web-core/recentHosts";
 import type { SavedServer } from "@waypoint/web-core/servers";
 import { DEFAULT_BACKEND_PORT, tailnetSummary, type TailnetSnapshot } from "@waypoint/web-core/tailnet";
 
@@ -64,7 +64,7 @@ export function LoginScreen() {
   const { host: defaultHost, notice, gone, servers, current } = useAuth();
   const multiColumn = useMultiColumn();
   const pointer = usePointerUI();
-  const [recents] = useState(readRecentHosts);
+  const recents = useRecentHosts(servers);
   const { snapshot, loading, refresh } = useTailnetSnapshot({ kind: "local" });
   const checks = useServerChecks(servers);
   const [query, setQuery] = useState("");

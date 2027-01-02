@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 
 import { sameOrigin } from "@waypoint/web-core/backendAddress";
+import { useRecentHosts } from "@waypoint/web-core/hooks/useRecentHosts";
 import { useServerChecks } from "@waypoint/web-core/hooks/useServerChecks";
 import { useTailnetSnapshot } from "@waypoint/web-core/hooks/useTailnetSnapshot";
 import {
@@ -14,7 +15,6 @@ import {
   type HostRow,
   type ServerRowState,
 } from "@waypoint/web-core/hostPicker";
-import type { RecentHost } from "@waypoint/web-core/recentHosts";
 import type { SavedServer } from "@waypoint/web-core/servers";
 import { SETTINGS_HREF } from "@waypoint/web-core/shellNav";
 
@@ -43,17 +43,17 @@ export type SwitcherAsk =
   | { kind: "down"; down: ServerDown };
 
 interface SwitcherPanelProps {
-  recents: RecentHost[];
   onDone: () => void;
   onAsk: (ask: SwitcherAsk) => void;
 }
 
-export function SwitcherPanel({ recents, onDone, onAsk }: SwitcherPanelProps) {
+export function SwitcherPanel({ onDone, onAsk }: SwitcherPanelProps) {
   const { host, token, saved, launchTargets } = useShellData();
   const { servers } = useAuth();
   const pointer = usePointerUI();
   const { snapshot } = useTailnetSnapshot({ kind: "backend", host, token });
   const checks = useServerChecks(servers);
+  const recents = useRecentHosts(servers);
   const [query, setQuery] = useState("");
   const { toast } = useToast();
 

@@ -31,7 +31,7 @@ export function serverDown(
 ): ServerDown {
   return {
     name: server.name,
-    needsHttps: reach.get(server.key) === "needs-https",
+    needsHttps: reach.get(server.url) === "needs-https",
     onRetry: async () => (await recheck(server)) === "reachable",
     onReached,
     onEdit,

@@ -30,12 +30,13 @@ export async function checkServer(
 }
 
 export interface ServerChecks {
-  // By the entry's key; none for a server not asked.
+  // By the server's address, so one that moves is asked again; none for an address not asked.
   reach: ReadonlyMap<string, ServerReach>;
   recheck: (server: SavedServer) => Promise<ServerReach>;
 }
 
-// Asks each signed-in server once while this is mounted, and brings its name up to date.
+// Asks each signed-in server once at each address while this is mounted, and brings its name up to
+// date.
 export function useServerChecks(servers: SavedServer[]): ServerChecks {
   const [reach, setReach] = useState<ReadonlyMap<string, ServerReach>>(new Map());
   const asked = useRef(new Set<string>());
@@ -43,13 +44,13 @@ export function useServerChecks(servers: SavedServer[]): ServerChecks {
   const recheck = useCallback(async (server: SavedServer) => {
     const found = await checkServer(server, pageDevice().protocol, AbortSignal.timeout(CHECK_TIMEOUT_MS));
     if (found.info) serverStore.identify(server.token, found.info);
-    setReach((current) => new Map(current).set(server.key, found.reach));
+    setReach((current) => new Map(current).set(server.url, found.reach));
     return found.reach;
   }, []);
 
   useEffect(() => {
     for (const server of servers) {
-      const sign = `${server.key} ${server.token}`;
+      const sign = `${server.url} ${server.token}`;
       if (!server.token || asked.current.has(sign)) continue;
       asked.current.add(sign);
       void recheck(server);

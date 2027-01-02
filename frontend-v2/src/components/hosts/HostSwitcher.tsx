@@ -2,8 +2,6 @@
 
 import { useRef, useState } from "react";
 
-import { readRecentHosts } from "@waypoint/web-core/recentHosts";
-
 import { Flyout } from "@/components/ui/Flyout";
 import { Icon } from "@/components/ui/Icon";
 import { StatusLamp, type LampState } from "@/components/ui/StatusLamp";
@@ -22,7 +20,6 @@ const LABEL = "Switch server";
 export function HostSwitcher() {
   const { connection, launchTargets, saved } = useShellData();
   const [open, setOpen] = useState(false);
-  const [recents, setRecents] = useState(readRecentHosts);
   // A dialog over the open popover or sheet, which stays put underneath it and does not dismiss.
   const [ask, setAsk] = useState<SwitcherAsk | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -57,17 +54,14 @@ export function HostSwitcher() {
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-label={`${name}, ${lamp.label}. ${LABEL}`}
-        onClick={() => {
-          if (!open) setRecents(readRecentHosts());
-          setOpen((value) => !value);
-        }}
+        onClick={() => setOpen((value) => !value)}
       >
         <StatusLamp state={lamp.state} size="sm" />
         <span className={styles.name}>{name}</span>
         <Icon name="chevron-down" size={15} strokeWidth={2} />
       </button>
       <Flyout open={open} onClose={() => requestOpen(false)} triggerRef={trigger} title={LABEL} width={380} flush>
-        <SwitcherPanel recents={recents} onDone={done} onAsk={setAsk} />
+        <SwitcherPanel onDone={done} onAsk={setAsk} />
       </Flyout>
       {ask && askedTarget ? (
         <SshConnectDialog

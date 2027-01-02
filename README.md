@@ -149,6 +149,23 @@ When the frontend is opened from a phone, it now infers the backend URL from the
 - frontend: `http://100.x.y.z:3000`
 - inferred backend: `http://100.x.y.z:8787`
 
+The v2 app keeps a sign-in for each of several servers: add one from the server switcher, and move between them without its password.
+
+#### HTTPS over Tailscale
+
+The app works over plain HTTP. To serve it over HTTPS, enable MagicDNS and HTTPS certificates for your tailnet, then run on the machine that runs Waypoint:
+
+```bash
+tailscale serve --bg --https=3000 http://127.0.0.1:3000   # the app
+tailscale serve --bg --https=8787 http://127.0.0.1:8787   # the server: API, sockets, files and terminal
+```
+
+Open the app at `https://<machine>.<tailnet>.ts.net:3000`. It calls its server at the same name on port 8787, so keep that port number. `tailscale serve reset` removes both.
+
+A browser blocks an HTTPS page from calling a plain-HTTP server on another machine, so every server the app is to reach from there needs HTTPS too: run the second command on each, and add it by its full `ts.net` name. A page on HTTP reaches servers over either.
+
+The server accepts pages on `ts.net` names, Tailscale addresses and short host names. For a page served from any other origin, set `cors_origins` or `cors_allow_origin_regex` in `waypoint.yaml` (or `WAYPOINT_CORS_ORIGINS` / `WAYPOINT_CORS_ORIGIN_REGEX`).
+
 ### Multiple tailnets per host
 
 If one host must participate in more than one tailnet, run one Docker-backed Tailscale profile per tailnet. Each profile is a separate container and a separate Tailscale node.

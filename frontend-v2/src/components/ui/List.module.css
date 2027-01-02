@@ -41,18 +41,34 @@
   grid-template-columns: minmax(0, 1fr) auto auto;
 }
 
+.noLamp .title {
+  grid-column: 1;
+}
+
+.noLamp .status {
+  grid-column: 1 / -1;
+}
+
 .lamp {
   display: inline-flex;
   margin-top: 8px;
 }
 
+/* Its lines are the row's own: the second runs on under what trails the first. */
 .body {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
+  display: contents;
+}
+
+.lamp,
+.trailing,
+.chev {
+  grid-row: 1;
 }
 
 .title {
+  grid-column: 2;
+  grid-row: 1;
+  min-width: 0;
   overflow: hidden;
   font-family: var(--serif);
   font-size: var(--f-head);
@@ -71,6 +87,9 @@
 }
 
 .status {
+  grid-column: 2 / -1;
+  grid-row: 2;
+  min-width: 0;
   overflow: hidden;
   margin-top: 1px;
   font-size: var(--f-body);

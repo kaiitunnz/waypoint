@@ -49,3 +49,7 @@ def test_composer_ready_when_prompt_drawn() -> None:
 
 def test_composer_not_ready_while_booting() -> None:
     assert composer_ready("starting codex...\nno prompt yet") is False
+
+
+def test_not_submitted_while_a_message_sent_with_control_characters_stays() -> None:
+    assert composer_submitted("› ab[Zc", "a\x03b\x1b[Zc") is False

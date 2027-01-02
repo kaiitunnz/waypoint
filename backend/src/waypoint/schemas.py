@@ -769,8 +769,18 @@ class BoardEntryUpdateRequest(BaseModel):
     author_session_id: str | None = None
 
 
+class TokenKind(StrEnum):
+    """Who a sign-in token is for."""
+
+    APP = "app"
+    # The same-host ``waypoint`` CLI, which agents use.
+    CLI = "cli"
+
+
 class LoginRequest(BaseModel):
     password: str
+    # The CLI says so, so that its token cannot manage what only the app may.
+    client: TokenKind = TokenKind.APP
 
 
 class LoginResponse(BaseModel):
@@ -1755,14 +1765,6 @@ class SessionAttachRequest(BaseModel):
     backend_hint: BackendId | None = None
     title: str | None = None
     spawner_session_id: str | None = Field(default=None, min_length=1)
-
-
-class TokenKind(StrEnum):
-    """Who a sign-in token is for."""
-
-    APP = "app"
-    # The same-host ``waypoint`` CLI, which agents use.
-    CLI = "cli"
 
 
 class SessionInputRequest(BaseModel):

@@ -36,6 +36,8 @@ RefusalCode = Literal[
     "link-unfinished",
     "link-unknown-server",
     "link-no-way",
+    # A session that is only a terminal Waypoint attached to.
+    "link-attached-terminal",
 ]
 
 

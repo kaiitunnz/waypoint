@@ -19,6 +19,7 @@ import httpx
 from websockets.asyncio.client import connect as ws_connect
 
 from waypoint.cli_token import cli_token_path, write_cli_token
+from waypoint.schemas import TokenKind
 from waypoint.settings import Settings
 
 
@@ -196,7 +197,10 @@ class WaypointClient:
     def _login(self) -> str:
         password = os.environ.get("WAYPOINT_PASSWORD") or self.settings.password
         try:
-            response = self._client.post("/api/auth/login", json={"password": password})
+            response = self._client.post(
+                "/api/auth/login",
+                json={"password": password, "client": TokenKind.CLI},
+            )
         except httpx.HTTPError as exc:
             raise WaypointError(f"cannot reach Waypoint API: {exc}") from exc
         if response.status_code != httpx.codes.OK:

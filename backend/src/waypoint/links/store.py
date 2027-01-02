@@ -80,6 +80,13 @@ CREATE TABLE IF NOT EXISTS link_messages (
 
 CREATE INDEX IF NOT EXISTS idx_link_messages_created
     ON link_messages(server_id, created_at);
+
+-- The hashes of keys this server ended, so their holder is told and forgets them.
+CREATE TABLE IF NOT EXISTS link_ended_keys (
+    key_hash TEXT PRIMARY KEY,
+    server_id TEXT NOT NULL,
+    ended_at TEXT NOT NULL
+);
 """
 
 
@@ -193,6 +200,23 @@ class LinkStore:
                 "UPDATE links SET out_used_at = ? WHERE server_id = ?",
                 (at.isoformat(), server_id),
             )
+
+    # Keys this server ended
+
+    def remember_ended_key(self, key_hash: str, server_id: str, at: datetime) -> None:
+        with self._writing():
+            self._conn.execute(
+                "INSERT OR REPLACE INTO link_ended_keys (key_hash, server_id, ended_at) "
+                "VALUES (?, ?, ?)",
+                (key_hash, server_id, at.isoformat()),
+            )
+
+    def is_ended_key(self, key_hash: str) -> bool:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT 1 FROM link_ended_keys WHERE key_hash = ?", (key_hash,)
+            ).fetchone()
+        return row is not None
 
     # Invites
 
@@ -355,6 +379,15 @@ class LinkStore:
                 "INSERT INTO link_messages "
                 "(server_id, message_id, fingerprint, created_at) VALUES (?, ?, ?, ?)",
                 (server_id, message_id, fingerprint, now.isoformat()),
+            )
+
+    def release_message(self, server_id: str, message_id: str) -> None:
+        """Forget a reserved message that reached nothing."""
+        with self._writing():
+            self._conn.execute(
+                "DELETE FROM link_messages "
+                "WHERE server_id = ? AND message_id = ? AND outcome IS NULL",
+                (server_id, message_id),
             )
 
     def settle_message(self, server_id: str, message_id: str, outcome: str) -> None:

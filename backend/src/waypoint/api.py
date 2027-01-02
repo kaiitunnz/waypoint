@@ -25,6 +25,9 @@ from fastapi import (
     WebSocketDisconnect,
     status,
 )
+from fastapi.encoders import jsonable_encoder
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import (
     FileResponse,
@@ -68,6 +71,10 @@ from waypoint.context_watch.api_models import (
 )
 from waypoint.item_streams import MERGES_ITEMS_HEALTH_KEY
 from waypoint.launch_env_inheritance import inherited_launch_env
+from waypoint.links.api import link_routes
+from waypoint.links.delivery import PeerDelivery
+from waypoint.links.service import LinkService
+from waypoint.links.wire import LINKS_HEALTH_KEY
 from waypoint.notifications.contracts import NotificationStatus
 from waypoint.offload import run_read
 from waypoint.pictures import THUMBNAIL_SIZES
@@ -365,6 +372,8 @@ class AppContext:
         self.runtime = SessionRuntime(self.settings, self.storage)
         self.tokens = TokenStore(self.settings, self.storage)
         self.file_keys = FileKeys.load(self.settings.data_dir / "file-key")
+        self.links = LinkService(self.storage, self.runtime.held)
+        self.peer_delivery = PeerDelivery(self.runtime)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -373,6 +382,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         await context.runtime.start()
+        context.links.start()
         token_keeper = asyncio.create_task(
             keep_cli_token(context.settings, context.tokens), name="cli-token"
         )
@@ -380,6 +390,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             yield
         finally:
             await cancel_and_wait(token_keeper)
+            await context.links.stop()
             await context.runtime.stop()
 
     app = FastAPI(title="Waypoint API", lifespan=lifespan)
@@ -402,6 +413,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             error.body(), status_code=error.status_code, headers=error.headers
         )
 
+    @app.exception_handler(RequestValidationError)
+    async def invalid(request: Request, error: RequestValidationError) -> Response:
+        if not request.url.path.startswith(("/api/peer", "/api/links")):
+            return await request_validation_exception_handler(request, error)
+        # A body of these routes may hold a link's key: never echo it back.
+        detail = [
+            {"type": item["type"], "loc": item["loc"], "msg": item["msg"]}
+            for item in error.errors()
+        ]
+        return JSONResponse(
+            {"detail": jsonable_encoder(detail)},
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        )
+
     def token_dependency() -> Callable[..., str]:
         def wrapper(authorization: Annotated[str | None, Header()] = None) -> str:
             return require_token(authorization, context.tokens)
@@ -419,7 +444,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             SERVER_ID_HEALTH_KEY: server_id,
             MERGES_ITEMS_HEALTH_KEY: True,
             KEEPS_TOOL_PICTURES_HEALTH_KEY: True,
+            LINKS_HEALTH_KEY: True,
         }
+
+    app.include_router(
+        link_routes(
+            context.runtime, context.tokens, context.links, context.peer_delivery
+        )
+    )
 
     @app.post("/api/auth/login")
     async def login(request: LoginRequest) -> Any:
@@ -427,7 +459,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid password"
             )
-        return context.tokens.issue()
+        return context.tokens.issue(request.client)
 
     @app.post("/api/auth/logout", status_code=status.HTTP_204_NO_CONTENT)
     async def logout(token: Annotated[str, Depends(token_dependency())]) -> None:
@@ -914,6 +946,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         _: Annotated[str, Depends(token_dependency())],
     ) -> Any:
         if request.sender_session_id is None:
+            # The human's own message: a chain of answers with another server
+            # starts over.
+            context.peer_delivery.chains.human_wrote(session_id)
             session = await context.runtime.handle_input(session_id, request)
             return {"session": session.model_dump(mode="json")}
         return _delivery(
@@ -3409,6 +3444,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     with suppress(TmuxError):
                         await adapter.send_bytes(pane, input_bytes)
                 if terminal_interactive:
+                    if submits:
+                        context.peer_delivery.chains.human_wrote(session_id)
                     for text, submit in submits:
                         with suppress(TmuxError):
                             if typing_spec is None:

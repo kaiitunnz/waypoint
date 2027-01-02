@@ -8,6 +8,7 @@ import pytest
 
 from waypoint.api import create_app
 from waypoint.item_streams import MERGES_ITEMS_HEALTH_KEY
+from waypoint.links.wire import LINKS_HEALTH_KEY
 from waypoint.server_identity import (
     SERVER_ID_HEALTH_KEY,
     default_server_name,
@@ -96,6 +97,7 @@ async def test_health_says_the_id_to_anyone_and_nothing_else_of_the_server(
         SERVER_ID_HEALTH_KEY,
         MERGES_ITEMS_HEALTH_KEY,
         KEEPS_TOOL_PICTURES_HEALTH_KEY,
+        LINKS_HEALTH_KEY,
     }
 
 

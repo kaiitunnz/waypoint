@@ -1,0 +1,321 @@
+"""Making, changing and ending links between two servers, and what a half-done one
+leaves."""
+
+import asyncio
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from link_pair import Network, Server, invite, link, views
+
+
+@pytest.fixture
+def network() -> Network:
+    return Network()
+
+
+@pytest.fixture
+def alpha(network: Network, tmp_path: Path) -> Server:
+    return Server(network, "alpha", tmp_path / "alpha")
+
+
+@pytest.fixture
+def beta(network: Network, tmp_path: Path) -> Server:
+    return Server(network, "beta", tmp_path / "beta")
+
+
+async def sessions_of(from_server: Server, name: str) -> Any:
+    return await from_server.request("GET", f"/api/linked/{name}/sessions", "cli")
+
+
+def stored_rows(server: Server) -> list[str]:
+    """Every link table's rows, to show that a linking left nothing."""
+    connection = server.context.storage.connection
+    tables = ("links", "link_invites", "link_attempts", "link_ends")
+    return [
+        f"{table}: {tuple(row)}"
+        for table in tables
+        for row in connection.execute(f"SELECT * FROM {table}")
+    ]
+
+
+async def test_one_request_links_both_ways(alpha: Server, beta: Server) -> None:
+    response = await link(alpha, beta)
+
+    assert response.status_code == 200, response.text
+    to_beta = (await views(alpha))["beta"]
+    to_alpha = (await views(beta))["alpha"]
+    assert to_beta["outgoing"]["address"] == beta.url
+    assert to_alpha["outgoing"]["address"] == alpha.url
+    assert to_beta["incoming"]["read"] and to_alpha["incoming"]["read"]
+    assert not to_beta["unfinished"] and not to_alpha["unfinished"]
+    beta.session("b1")
+    alpha.session("a1")
+    assert [s["id"] for s in (await sessions_of(alpha, "beta")).json()["sessions"]] == [
+        "b1"
+    ]
+    assert [s["id"] for s in (await sessions_of(beta, "Alpha")).json()["sessions"]] == [
+        "a1"
+    ]
+
+
+async def test_one_way_gives_the_other_server_nothing(
+    alpha: Server, beta: Server
+) -> None:
+    assert (await link(alpha, beta, both=False)).status_code == 200
+
+    assert (await views(alpha))["beta"]["incoming"] is None
+    assert (await views(beta))["alpha"]["outgoing"] is None
+    refused = await sessions_of(beta, "alpha")
+    assert refused.status_code == 409 and refused.json()["code"] == "link-no-way"
+
+
+async def test_the_reached_side_keeps_only_a_hash(alpha: Server, beta: Server) -> None:
+    await link(alpha, beta)
+
+    out = alpha.context.storage.links.get(beta.id)
+    assert out is not None and out.outgoing is not None
+    key = out.outgoing.key.get_secret_value()
+    assert key not in "".join(stored_rows(beta))
+    assert key in "".join(stored_rows(alpha))
+
+
+async def test_making_and_changing_links_takes_the_apps_sign_in(
+    alpha: Server, beta: Server
+) -> None:
+    await link(alpha, beta)
+    body = {"server": beta.ref, "address": beta.url}
+    routes: list[tuple[str, str, dict[str, Any] | None]] = [
+        ("POST", "/api/links/probe", body),
+        ("POST", "/api/links/invites", {"server": beta.ref}),
+        ("POST", "/api/links/check", None),
+        ("POST", "/api/links", {**body, "key": "wpl_made-up"}),
+        ("PATCH", f"/api/links/{beta.id}", {"read": False}),
+        ("DELETE", f"/api/links/{beta.id}", None),
+    ]
+    for method, path, payload in routes:
+        for token, expected in (("cli", 403), (None, 401), ("wpl_made-up", 401)):
+            response = await alpha.request(method, path, token, json=payload)
+            assert response.status_code == expected, (method, path, token)
+    assert (await alpha.request("GET", "/api/links", "cli")).status_code == 200
+    assert (await views(alpha))["beta"]["incoming"]["read"] is True
+
+
+async def test_a_server_that_cannot_call_back_leaves_nothing(
+    network: Network, alpha: Server, beta: Server
+) -> None:
+    key = await invite(beta, alpha)
+    network.away.add(alpha.host)
+
+    response = await alpha.request(
+        "POST",
+        "/api/links",
+        json={"server": beta.ref, "address": beta.url, "key": key, "back": alpha.url},
+    )
+
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == f"beta cannot reach alpha at {alpha.url}"
+    assert stored_rows(alpha) == []
+    # The key beta minted is left to run out.
+    assert [row.split(":")[0] for row in stored_rows(beta)] == ["link_invites"]
+
+
+@pytest.mark.parametrize(
+    ("lost", "linked"), [("after", True), ("before", False)], ids=["taken", "not"]
+)
+async def test_a_lost_answer_is_settled_by_revoking(
+    network: Network, alpha: Server, beta: Server, lost: str, linked: bool
+) -> None:
+    network.lose[(beta.host, "POST", "/api/peer/link")] = lost
+
+    response = await link(alpha, beta)
+
+    assert response.json()["code"] == "link-unfinished"
+    assert (await views(alpha))["beta"]["unfinished"] is True
+    network.lose.clear()
+    assert (await alpha.request("POST", "/api/links/check")).status_code == 200
+    if linked:
+        to_beta = (await views(alpha))["beta"]
+        assert to_beta["outgoing"] and to_beta["incoming"]
+        assert not to_beta["unfinished"]
+        assert (await views(beta))["alpha"]["outgoing"]
+    else:
+        assert await views(alpha) == {}
+        assert await views(beta) == {}
+        assert stored_rows(alpha) == stored_rows(beta) == []
+
+
+async def test_a_half_made_link_the_other_side_uses_is_finished(
+    network: Network, alpha: Server, beta: Server
+) -> None:
+    network.lose[(beta.host, "POST", "/api/peer/link")] = "after"
+    await link(alpha, beta)
+    network.lose.clear()
+    alpha.session("a1")
+
+    response = await sessions_of(beta, "alpha")
+
+    assert response.status_code == 200, response.text
+    assert (await views(alpha))["beta"]["unfinished"] is False
+
+
+async def test_a_half_made_link_can_be_removed_while_the_other_side_is_away(
+    network: Network, alpha: Server, beta: Server
+) -> None:
+    network.lose[(beta.host, "POST", "/api/peer/link")] = "after"
+    await link(alpha, beta)
+    network.lose.clear()
+    network.away.add(beta.host)
+
+    removed = await alpha.request("DELETE", f"/api/links/{beta.id}")
+
+    assert removed.status_code == 204, removed.text
+    assert (await views(alpha))["beta"]["unheard"] is True
+    network.away.clear()
+    await alpha.request("POST", "/api/links/check")
+    assert await views(alpha) == {}
+    ended = (await views(beta))["alpha"]
+    assert ended["ended_at"] and not ended["outgoing"] and not ended["incoming"]
+
+
+async def test_two_linkings_that_cross_leave_no_half(
+    alpha: Server, beta: Server
+) -> None:
+    first, second = await asyncio.gather(link(alpha, beta), link(beta, alpha))
+
+    codes = {first.status_code, second.status_code}
+    assert 409 in codes
+    ours, theirs = await views(alpha), await views(beta)
+    assert all(not entry["unfinished"] for entry in [*ours.values(), *theirs.values()])
+    for entry, other in (
+        (ours.get("beta"), theirs.get("alpha")),
+        (theirs.get("alpha"), ours.get("beta")),
+    ):
+        if entry and entry["outgoing"]:
+            assert other and other["incoming"]
+
+
+@pytest.mark.parametrize("way", ["out", "in", "both"])
+async def test_ending_is_at_once_here_and_told_to_the_other(
+    alpha: Server, beta: Server, way: str
+) -> None:
+    await link(alpha, beta)
+
+    response = await alpha.request("DELETE", f"/api/links/{beta.id}?way={way}")
+
+    assert response.status_code == 204, response.text
+    here, there = (await views(alpha)).get("beta"), (await views(beta))["alpha"]
+    if way == "out":
+        assert here and not here["outgoing"] and here["incoming"]
+        assert there["outgoing"] and not there["incoming"]
+    elif way == "in":
+        assert here and here["outgoing"] and not here["incoming"]
+        assert there["incoming"] and not there["outgoing"]
+    else:
+        assert here is None
+        assert there["ended_at"] and not there["outgoing"] and not there["incoming"]
+    assert not there["unheard"]
+
+
+async def test_a_server_that_was_away_learns_of_the_ending_when_it_next_calls(
+    network: Network, alpha: Server, beta: Server
+) -> None:
+    await link(alpha, beta, both=False)
+    # Beta takes no calls from alpha any more, and has no way to tell it.
+    await beta.request("DELETE", f"/api/links/{alpha.id}")
+
+    refused = await sessions_of(alpha, "beta")
+
+    assert refused.status_code == 409 and refused.json()["code"] == "link-ended"
+    ended = (await views(alpha))["beta"]
+    assert ended["ended_at"] and not ended["outgoing"]
+    assert (await sessions_of(alpha, "beta")).json()["code"] == "link-ended"
+
+
+async def test_ending_at_both_sides_at_once(alpha: Server, beta: Server) -> None:
+    await link(alpha, beta)
+
+    first, second = await asyncio.gather(
+        alpha.request("DELETE", f"/api/links/{beta.id}"),
+        beta.request("DELETE", f"/api/links/{alpha.id}"),
+    )
+
+    assert {first.status_code, second.status_code} <= {204, 404}
+    for entry in [*(await views(alpha)).values(), *(await views(beta)).values()]:
+        assert not entry["outgoing"] and not entry["incoming"]
+    await alpha.request("POST", "/api/links/check")
+    await beta.request("POST", "/api/links/check")
+    for entry in [*(await views(alpha)).values(), *(await views(beta)).values()]:
+        assert not entry["unheard"]
+
+
+async def test_the_reading_switch_and_the_address_change_in_place(
+    network: Network, alpha: Server, beta: Server
+) -> None:
+    await link(alpha, beta)
+    alpha.session("a1")
+
+    await alpha.request("PATCH", f"/api/links/{beta.id}", json={"read": False})
+
+    events = await beta.request("GET", "/api/linked/alpha/sessions/a1/events", "cli")
+    assert events.status_code == 403 and events.json()["code"] == "link-read-off"
+    assert (await sessions_of(beta, "alpha")).status_code == 200
+    await beta.request("POST", "/api/links/check")
+    assert (await views(beta))["alpha"]["outgoing"]["read"] is False
+
+    moved = "http://beta-moved.test"
+    network.servers["beta-moved.test"] = beta
+    changed = await alpha.request(
+        "PATCH", f"/api/links/{beta.id}", json={"address": moved}
+    )
+    assert changed.json()["outgoing"]["address"] == moved
+    wrong = await alpha.request(
+        "PATCH", f"/api/links/{beta.id}", json={"address": alpha.url}
+    )
+    assert wrong.json()["code"] == "link-wrong-server"
+    assert (await views(alpha))["beta"]["outgoing"]["address"] == moved
+
+
+async def test_names_follow_the_other_server_unless_they_clash(
+    network: Network, alpha: Server, beta: Server, tmp_path: Path
+) -> None:
+    gamma = Server(network, "gamma", tmp_path / "gamma")
+    await link(alpha, beta)
+    await link(alpha, gamma)
+
+    beta.context.storage.rename_server("build-box")
+    await alpha.request("POST", "/api/links/check")
+    assert set(await views(alpha)) == {"build-box", "gamma"}
+
+    gamma.context.storage.rename_server("Build-Box")
+    await alpha.request("POST", "/api/links/check")
+    assert set(await views(alpha)) == {"build-box", "gamma"}
+
+
+async def test_what_cannot_be_linked(
+    network: Network, alpha: Server, beta: Server, tmp_path: Path
+) -> None:
+    async def probe(server: dict[str, str], address: str) -> str:
+        response = await alpha.request(
+            "POST", "/api/links/probe", json={"server": server, "address": address}
+        )
+        return response.json().get("code", "ok") if response.content else "ok"
+
+    assert await probe(beta.ref, beta.url) == "ok"
+    assert await probe(alpha.ref, alpha.url) == "link-self"
+    assert await probe(beta.ref, "http://nowhere.test") == "link-unreachable"
+    assert await probe({**beta.ref, "id": "c" * 32}, beta.url) == "link-wrong-server"
+    assert await probe({**beta.ref, "name": "alpha"}, beta.url) == "link-name-taken"
+    assert await probe(beta.ref, "ftp://beta.test") == "link-unreachable"
+
+
+async def test_the_secret_of_a_request_is_never_echoed(alpha: Server) -> None:
+    response = await alpha.request(
+        "POST",
+        "/api/links",
+        json={"server": {"id": "bad"}, "key": "wpl_made-up-secret"},
+    )
+
+    assert response.status_code == 422
+    assert "made-up-secret" not in response.text

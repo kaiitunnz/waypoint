@@ -47,7 +47,7 @@ export function AddServerDialog({ start, onClose, onConnected, onSignOut }: AddS
   const [password, setPassword] = useState("");
   const url = addressUrl(address, protocol, portFor);
   const probe = useBackendProbe(url);
-  const { connect, clear, busy, nameError, passwordError } = useConnect(onConnected);
+  const { connect, clear, abandon, busy, nameError, passwordError } = useConnect(onConnected);
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -70,6 +70,7 @@ export function AddServerDialog({ start, onClose, onConnected, onSignOut }: AddS
               value={address}
               onChange={(event) => {
                 setAddress(event.target.value);
+                abandon();
                 clear();
               }}
             />

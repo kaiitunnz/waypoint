@@ -37,7 +37,7 @@ import styles from "./SwitcherPanel.module.css";
 export type SwitcherAsk =
   | { kind: "ssh"; targetId: string }
   | { kind: "sign-in"; start: SignInStart }
-  | { kind: "down"; name: string; needsHttps: boolean; retry: () => Promise<boolean> };
+  | { kind: "down"; name: string; needsHttps: boolean; retry: () => Promise<boolean>; show: () => void };
 
 interface SwitcherPanelProps {
   recents: RecentHost[];
@@ -99,11 +99,8 @@ export function SwitcherPanel({ recents, onDone, onAsk }: SwitcherPanelProps) {
         kind: "down",
         name: server.name,
         needsHttps: reach.get(server.key) === "needs-https",
-        retry: async () => {
-          const found = await recheck(server);
-          if (found === "reachable") show(server);
-          return found === "reachable";
-        },
+        retry: async () => (await recheck(server)) === "reachable",
+        show: () => show(server),
       });
     }
   };

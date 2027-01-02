@@ -62,6 +62,7 @@ interface Down {
   name: string;
   needsHttps: boolean;
   retry: () => Promise<boolean>;
+  show: () => void;
 }
 
 export function LoginScreen() {
@@ -84,10 +85,8 @@ export function LoginScreen() {
   // Null until edited, so the Name field shows what the chosen saved server is called.
   const [typedName, setTypedName] = useState<string | null>(null);
   const [down, setDown] = useState<Down | null>(null);
-  // The notice is about the server the screen opened for: another one's password step drops it.
-  const [elsewhere, setElsewhere] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
-  const { connect, clear, busy, nameError, passwordError } = useConnect();
+  const { connect, clear, abandon, busy, nameError, passwordError } = useConnect();
 
   const groups = useMemo(
     () =>
@@ -104,6 +103,8 @@ export function LoginScreen() {
   const port = parsePort(portText);
   // Set only for a finished host and a valid port: the one address Connect signs in to.
   const url = choice && port !== null && isCompleteHost(choice.hostname) ? buildBackendUrl({ ...choice, port }) : null;
+  // The notice is about the server the screen opened for: another one's password step drops it.
+  const elsewhere = url !== null && !sameOrigin(url, defaultHost);
   // The only probe: the chosen host and port, once its sign-in form is on screen.
   const probe = useBackendProbe(multiColumn || step === "password" ? url : null);
   const saved = url ? servers.find((server) => sameOrigin(server.url, url)) : undefined;
@@ -114,9 +115,9 @@ export function LoginScreen() {
   const choose = (address: string, name: string) => {
     const next = choiceFromUrl(address, name);
     if (!next) return;
+    abandon();
     setChoice(next.choice);
     setPortText(next.portText);
-    setElsewhere(!sameOrigin(address, defaultHost));
     setPassword("");
     setTypedName(null);
     clear();
@@ -132,16 +133,14 @@ export function LoginScreen() {
       setDown({
         name: server.name,
         needsHttps: reach.get(server.key) === "needs-https",
-        retry: async () => {
-          const found = await recheck(server);
-          if (found === "reachable") switchServer(server.key);
-          return found === "reachable";
-        },
+        retry: async () => (await recheck(server)) === "reachable",
+        show: () => switchServer(server.key),
       });
     }
   };
 
   const typed = (address: TypedAddress | null) => {
+    abandon();
     setAddressTyped(true);
     setTypedName(null);
     clear();
@@ -150,13 +149,18 @@ export function LoginScreen() {
       return;
     }
     if (address.hostname !== choice?.hostname) setPassword("");
-    setElsewhere(address.hostname !== start?.choice.hostname || address.portText !== start.portText);
     setChoice({ name: address.hostname, protocol: address.protocol, hostname: address.hostname });
     setPortText(address.portText);
     if (!multiColumn) setStep("password");
   };
 
+  const changePort = (text: string) => {
+    abandon();
+    setPortText(text);
+  };
+
   const changeHost = () => {
+    abandon();
     if (multiColumn) {
       searchRef.current?.focus();
     } else {
@@ -190,7 +194,7 @@ export function LoginScreen() {
       onSelect={select}
       onAddress={typed}
       liveAddress={multiColumn}
-      port={multiColumn ? { text: portText, onChange: setPortText } : undefined}
+      port={multiColumn ? { text: portText, onChange: changePort } : undefined}
       searchRef={searchRef}
       headingLevel="h2"
     />
@@ -202,7 +206,7 @@ export function LoginScreen() {
       hostname={choice.hostname}
       portText={portText}
       portValid={port !== null}
-      onPortChange={setPortText}
+      onPortChange={changePort}
       onChangeHost={changeHost}
       probe={probe}
       fields={{
@@ -233,7 +237,13 @@ export function LoginScreen() {
     </p>
   ) : null;
   const downDialog = down ? (
-    <ServerDownDialog name={down.name} needsHttps={down.needsHttps} onRetry={down.retry} onClose={() => setDown(null)} />
+    <ServerDownDialog
+      name={down.name}
+      needsHttps={down.needsHttps}
+      onRetry={down.retry}
+      onReached={down.show}
+      onClose={() => setDown(null)}
+    />
   ) : null;
 
   if (multiColumn) {
@@ -271,7 +281,7 @@ export function LoginScreen() {
     return (
       <main className={styles.screen}>
         <header className={styles.top}>
-          <button type="button" className={styles.back} onClick={() => setStep("hosts")}>
+          <button type="button" className={styles.back} onClick={changeHost}>
             <Icon name="chevron-left" size={20} />
             Servers
           </button>

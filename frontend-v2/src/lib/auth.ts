@@ -57,13 +57,28 @@ function getSnapshot(): AuthState {
   return cached.state;
 }
 
-// Signs in to the server at `url` and shows it. `name` is what the picker called it, and `typed`
-// the name the person asks it to have.
-export async function connectServer({ url, password, name, typed }: { url: string; password: string; name: string; typed: string }): Promise<void> {
+interface ConnectServer {
+  url: string;
+  password: string;
+  // What the picker called it.
+  name: string;
+  // The name the person asks it to have.
+  typed: string;
+  // Aborted once the person has left the form.
+  left: AbortSignal;
+}
+
+// Signs in to the server at `url` and shows it. Where the person has left by then, the sign-in just
+// made is ended and nothing moves.
+export async function connectServer({ url, password, name, typed, left }: ConnectServer): Promise<void> {
   const signal = AbortSignal.timeout(CONNECT_TIMEOUT_MS);
   const token = await login(url, password, signal);
   // Where this read fails, the app makes it again once it shows the server.
   const info = await fetchServerInfo(url, token, signal).catch(() => null);
+  if (left.aborted) {
+    void signOutToken(url, token);
+    return;
+  }
   writeRecentHost({ url, name: info?.name ?? (typed || name) });
   serverStore.signedIn({ url, token, info, name, typed });
 }

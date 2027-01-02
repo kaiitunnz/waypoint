@@ -74,13 +74,10 @@ export function HostSwitcher() {
       {ask && askedTarget ? (
         <SshConnectDialog
           targetName={askedTarget.name}
-          onConnect={async (password) => {
-            const outcome = await launchTargets.connect(askedTarget.id, password);
-            if (outcome.connected) {
-              launchTargets.selectTarget(askedTarget.id);
-              done();
-            }
-            return outcome;
+          onConnect={(password) => launchTargets.connect(askedTarget.id, password)}
+          onConnected={() => {
+            launchTargets.selectTarget(askedTarget.id);
+            done();
           }}
           onClose={() => setAsk(null)}
         />
@@ -97,7 +94,13 @@ export function HostSwitcher() {
         />
       ) : null}
       {ask?.kind === "down" ? (
-        <ServerDownDialog name={ask.name} needsHttps={ask.needsHttps} onRetry={ask.retry} onClose={() => setAsk(null)} />
+        <ServerDownDialog
+          name={ask.name}
+          needsHttps={ask.needsHttps}
+          onRetry={ask.retry}
+          onReached={ask.show}
+          onClose={() => setAsk(null)}
+        />
       ) : null}
     </>
   );

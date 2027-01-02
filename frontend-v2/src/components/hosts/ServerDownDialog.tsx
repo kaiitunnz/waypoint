@@ -6,23 +6,29 @@ import { NEEDS_HTTPS_SENTENCE } from "@waypoint/web-core/backendAddress";
 
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Dialog";
+import { useMountedRef } from "@/lib/useMountedRef";
 
 interface ServerDownDialogProps {
   name: string;
   needsHttps: boolean;
-  // Asks the server again, and answers whether the dialog has done its work.
+  // Asks the server again, and answers whether it can be reached now.
   onRetry: () => Promise<boolean>;
+  // Runs where a retry reached it and the dialog is still open.
+  onReached: () => void;
   onClose: () => void;
 }
 
 // Why a saved server cannot be switched to.
-export function ServerDownDialog({ name, needsHttps, onRetry, onClose }: ServerDownDialogProps) {
+export function ServerDownDialog({ name, needsHttps, onRetry, onReached, onClose }: ServerDownDialogProps) {
   const [busy, setBusy] = useState(false);
+  const mounted = useMountedRef();
 
   async function retry() {
     setBusy(true);
-    const done = await onRetry();
-    if (!done) setBusy(false);
+    const reached = await onRetry();
+    if (!mounted.current) return;
+    if (reached) onReached();
+    else setBusy(false);
   }
 
   return (

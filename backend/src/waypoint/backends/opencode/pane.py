@@ -1,17 +1,17 @@
-"""Detect whether the OpenCode TUI composer still holds unsent input.
+"""Read the OpenCode TUI's composer: whether the cursor is in it, and whether it
+still holds what was typed.
 
-Used by the tmux transport's submit-confirm loop. The composer is a bordered
-box at the bottom of the pane: ``┃`` content lines closed by a ``╹▀▀`` bottom
-border. An empty composer shows the ``Ask anything…`` placeholder, a populated
-one the typed text (OpenCode renders input, and attachment paths, literally).
-Submitted messages echo in ``┃`` boxes higher up, but only the composer box is
-closed by a ``╹`` bottom border; the transcript boxes are not. So the composer
-is the run of ``┃`` lines directly above the *last* ``╹`` border, and submission
-is confirmed by the sent text no longer occupying it.
+The composer is a box with a ``┃`` bar down its left: the text rows, a blank
+row, and a row naming the agent and model, over a lower edge ``╹▀▀``. A theme
+with a transparent background draws that edge as blanks, the first in the bar's
+colour. Submitted messages echo in ``┃`` boxes higher up, which have no lower
+edge.
 """
 
 from waypoint.backends.base import InputBox, PaneView
 from waypoint.backends.pane_text import (
+    Cell,
+    Colour,
     cell_text,
     compact_as_typed,
     pane_cells,
@@ -24,15 +24,17 @@ _CONTENT = "┃"
 # What the composer's last row names in place of the agent and model.
 _SHELL_LABEL = "Shell"
 _PROBE_LEN = 24
+# What the composer shows in place of a large paste, whitespace removed.
+_PASTE_CHIP = "[Pasted~"
 
 
 def input_box(view: PaneView) -> InputBox | None:
     """The box the cursor is in, or None anywhere else.
 
     The cursor is in the composer when a ``┃`` left of it runs unbroken down to
-    a ``╹`` and the background behind the cursor is the box's own. Permission
-    prompts and questions have no ``╹`` under their fields, and a dialog drawn
-    over the box has another background.
+    the box's lower edge and the background behind the cursor is what the edge
+    fills the box with. Permission prompts and questions have no such edge under
+    their fields, and a dialog drawn over the box has another background.
     """
     if not view.cursor_visible:
         return None
@@ -40,21 +42,44 @@ def input_box(view: PaneView) -> InputBox | None:
     if view.cursor_y >= len(grid):
         return None
     row = grid[view.cursor_y]
-    if view.cursor_x >= len(row):
-        return None
-    bar = next(
-        (x for x in range(view.cursor_x - 1, -1, -1) if row[x].char == _CONTENT), None
-    )
-    if bar is None or row[bar + 1].background != row[view.cursor_x].background:
-        return None
-    for y in range(view.cursor_y + 1, len(grid)):
-        mark = grid[y][bar].char if bar < len(grid[y]) else ""
-        if mark == _BORDER:
-            label = cell_text(grid[y - 1][bar + 1 :]).strip()
+    # A row's trailing blanks with no background are not captured.
+    behind = row[view.cursor_x].background if view.cursor_x < len(row) else ()
+    # Leftmost first: what is typed may hold a ``┃`` of its own.
+    for bar, cell in enumerate(row[: view.cursor_x]):
+        if cell.char != _CONTENT:
+            continue
+        label = _label_over_the_edge(grid, bar, view.cursor_y, behind)
+        if label is not None:
             return InputBox.SHELL if label == _SHELL_LABEL else InputBox.MESSAGE
-        if mark != _CONTENT:
-            break
     return None
+
+
+def _label_over_the_edge(
+    grid: list[list[Cell]], bar: int, cursor_y: int, behind: Colour
+) -> str | None:
+    """The row above the lower edge of the box that the bar in column ``bar``
+    closes under the cursor, or None where it closes none."""
+    bar_colour = grid[cursor_y][bar].foreground
+    for y in range(cursor_y + 1, len(grid)):
+        cells = grid[y][bar : bar + 2]
+        if cells and cells[0].char == _CONTENT:
+            continue
+        if not _is_lower_edge(cells, bar_colour, behind):
+            return None
+        return cell_text(grid[y - 1][bar + 1 :]).strip()
+    return None
+
+
+def _is_lower_edge(cells: list[Cell], bar_colour: Colour, behind: Colour) -> bool:
+    """Whether ``cells``, from the bar's column, edge a box filled with ``behind``."""
+    match cells:
+        case [Cell(char="╹"), Cell(char="▀", foreground=fill)]:
+            return behind == fill
+        # A transparent background: nothing is filled, and the edge is a blank
+        # in the bar's colour.
+        case [Cell(char=" ", foreground=colour), *_]:
+            return behind == () and colour == bar_colour != ()
+    return False
 
 
 def composer_submitted(pane_text: str, sent_text: str) -> bool:
@@ -70,16 +95,21 @@ def composer_submitted(pane_text: str, sent_text: str) -> bool:
         return True
     lines = strip_ansi(pane_text).splitlines()
     borders = [i for i, line in enumerate(lines) if _BORDER in line]
-    if not borders:
-        return False
-    # Walk up from the border over the composer box's contiguous ``┃`` content
-    # lines, stopping at the blank gap above it. This covers the full typed
-    # message — whose start renders at the top of the box, however tall it grows
-    # with wrapping or attachment paths — without bleeding into the transcript,
-    # whose echoed user-message boxes carry no ``╹`` border to scan past.
-    bottom = borders[-1]
-    top = bottom
+    if borders:
+        edge = borders[-1]
+    else:
+        # A transparent background: the composer's bars are the last on screen.
+        bars = [i for i, line in enumerate(lines) if _CONTENT in line]
+        if not bars:
+            return False
+        edge = bars[-1] + 1
+    # Walk up from the edge over the composer box's contiguous ``┃`` rows,
+    # stopping at the blank gap above it. This covers the full typed message —
+    # whose start renders at the top of the box, however tall it grows with
+    # wrapping or attachment paths — without bleeding into the transcript.
+    top = edge
     while top > 0 and _CONTENT in lines[top - 1]:
         top -= 1
-    region = strip_whitespace(" ".join(lines[top:bottom]))
-    return probe not in region
+    # The row above the edge names the agent and model.
+    composer = strip_whitespace(" ".join(lines[top : edge - 1]))
+    return probe not in composer and _PASTE_CHIP not in composer

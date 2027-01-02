@@ -162,4 +162,5 @@ def test_a_2x_composer_is_empty_once_sent() -> None:
 
 
 def test_not_submitted_while_a_message_sent_with_control_characters_stays() -> None:
-    assert composer_submitted("  ┃  ab[Zc\n  ╹▀▀▀", "a\x03b\x1b[Zc") is False
+    pane = "  ┃  ab[Zc\n  ┃\n  ┃  Build\n  ╹▀▀▀"
+    assert composer_submitted(pane, "a\x03b\x1b[Zc") is False

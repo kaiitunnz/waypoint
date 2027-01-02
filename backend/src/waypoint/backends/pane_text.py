@@ -8,7 +8,7 @@ rely on. Strip them before any matching.
 
 import re
 import unicodedata
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from typing import NamedTuple
 
 _TAB_AS_SPACES = "    "
@@ -29,9 +29,12 @@ _INVERSE = 7
 _NORMAL_INTENSITY = 22
 _INVERSE_OFF = 27
 _FOREGROUND = 38
+_DEFAULT_FOREGROUND = 39
 _BACKGROUND = 48
 _DEFAULT_BACKGROUND = 49
-_BACKGROUNDS = frozenset({*range(40, 48), *range(100, 108)})
+# The 16 colours one code sets, by their number in the 256-colour palette.
+_FOREGROUNDS = {**{30 + n: n for n in range(8)}, **{90 + n: 8 + n for n in range(8)}}
+_BACKGROUNDS = {code + 10: number for code, number in _FOREGROUNDS.items()}
 _ZERO_WIDTH = frozenset({"Cc", "Cf", "Me", "Mn"})
 # The 16-colour foreground that reads as grey.
 _BRIGHT_BLACK = 90
@@ -43,6 +46,11 @@ _GREY_PALETTE = frozenset({8, 59, 102, 145, 188, *range(232, 256)})
 _EXTENDED_COLOURS = frozenset({38, 48, 58})
 
 
+# A colour as SGR 38/48 name it, ``(5, n)`` or ``(2, r, g, b)``; empty for the
+# terminal's default.
+type Colour = tuple[int, ...]
+
+
 class Cell(NamedTuple):
     """One terminal column of a captured row. A wide character's second column
     holds no text."""
@@ -50,8 +58,22 @@ class Cell(NamedTuple):
     char: str
     bold: bool
     dim: bool
-    # The SGR arguments that set the background, empty for the default one.
-    background: tuple[int, ...]
+    foreground: Colour
+    background: Colour
+
+
+def _sgr_codes(parameters: str) -> Iterator[tuple[int, Colour]]:
+    """The codes of one SGR sequence, each that sets an extended colour with that
+    colour."""
+    codes = [int(code or 0) for code in parameters.split(";")]
+    index = 0
+    while index < len(codes):
+        code = codes[index]
+        size = 1
+        if code in _EXTENDED_COLOURS:
+            size = 3 if codes[index + 1 : index + 2] == [5] else 5
+        yield code, tuple(codes[index + 1 : index + size])
+        index += size
 
 
 def pane_cells(rows: Iterable[str]) -> list[list[Cell]]:
@@ -59,7 +81,8 @@ def pane_cells(rows: Iterable[str]) -> list[list[Cell]]:
     the attributes drawn on them. An attribute holds into the next row until a
     sequence ends it."""
     bold = dim = False
-    background: tuple[int, ...] = ()
+    foreground: Colour = ()
+    background: Colour = ()
     grid: list[list[Cell]] = []
     for row in rows:
         cells: list[Cell] = []
@@ -67,34 +90,33 @@ def pane_cells(rows: Iterable[str]) -> list[list[Cell]]:
             if (char := token["char"]) is not None:
                 if unicodedata.category(char) in _ZERO_WIDTH:
                     continue
-                cells.append(Cell(char, bold, dim, background))
+                cell = Cell(char, bold, dim, foreground, background)
+                cells.append(cell)
                 if unicodedata.east_asian_width(char) in "WF":
-                    cells.append(Cell("", bold, dim, background))
+                    cells.append(cell._replace(char=""))
             elif (sgr := token["sgr"]) is not None:
-                codes = [int(code or 0) for code in sgr.split(";")]
-                index = 0
-                while index < len(codes):
-                    code = codes[index]
-                    if code in _EXTENDED_COLOURS:
-                        size = 3 if codes[index + 1 : index + 2] == [5] else 5
-                        if code == _BACKGROUND:
-                            background = tuple(codes[index : index + size])
-                        index += size
-                        continue
+                for code, colour in _sgr_codes(sgr):
                     if code == 0:
                         bold = dim = False
-                        background = ()
+                        foreground = background = ()
                     elif code == _BOLD:
                         bold = True
                     elif code == _DIM:
                         dim = True
                     elif code == _NORMAL_INTENSITY:
                         bold = dim = False
+                    elif code == _FOREGROUND:
+                        foreground = colour
+                    elif code == _BACKGROUND:
+                        background = colour
+                    elif code in _FOREGROUNDS:
+                        foreground = (5, _FOREGROUNDS[code])
                     elif code in _BACKGROUNDS:
-                        background = (code,)
+                        background = (5, _BACKGROUNDS[code])
+                    elif code == _DEFAULT_FOREGROUND:
+                        foreground = ()
                     elif code == _DEFAULT_BACKGROUND:
                         background = ()
-                    index += 1
         grid.append(cells)
     return grid
 
@@ -130,16 +152,7 @@ def blank_ghost(text: str) -> str:
             chars.append(" " if ghost else char)
             cursor = printed and inverse
         elif (sgr := token["sgr"]) is not None:
-            codes = [int(code or 0) for code in sgr.split(";")]
-            index = 0
-            while index < len(codes):
-                code = codes[index]
-                if code in _EXTENDED_COLOURS:
-                    size = 3 if codes[index + 1 : index + 2] == [5] else 5
-                    if code == _FOREGROUND:
-                        grey = _is_grey(codes[index + 1 : index + size])
-                    index += size
-                    continue
+            for code, colour in _sgr_codes(sgr):
                 if code == 0:
                     dim = grey = inverse = False
                 elif code == _DIM:
@@ -150,21 +163,22 @@ def blank_ghost(text: str) -> str:
                     inverse = True
                 elif code == _INVERSE_OFF:
                     inverse = False
+                elif code == _FOREGROUND:
+                    grey = _is_grey(colour)
                 elif code == _BRIGHT_BLACK:
                     grey = True
                 elif code in _NOT_GREY:
                     grey = False
-                index += 1
     return "".join(chars)
 
 
-def _is_grey(colour: list[int]) -> bool:
+def _is_grey(colour: Colour) -> bool:
     """Whether an extended colour's arguments name a neutral grey, black and white
     aside."""
     match colour:
-        case [5, number]:
+        case (5, number):
             return number in _GREY_PALETTE
-        case [2, red, green, blue]:
+        case (2, red, green, blue):
             return red == green == blue and 0 < red < 255
         case _:
             return False

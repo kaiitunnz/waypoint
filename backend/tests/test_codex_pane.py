@@ -52,3 +52,10 @@ def test_the_empty_composers_suggestion_is_not_the_message() -> None:
     # "Ask Codex to do anything", drawn dim, holds the letters of "hi".
     assert composer_submitted(screen("codex_empty"), "hi") is True
     assert composer_submitted(screen("codex_typed"), "half a message") is False
+
+
+def test_the_rows_under_the_first_are_the_composers_too() -> None:
+    # 0.140.0 and older draw no rule under it, and a dim footer.
+    pane = "› first\n  second\n\n  \x1b[2m? for shortcuts\x1b[0m"
+    assert composer_submitted(pane, "first\nsecond") is False
+    assert composer_submitted(pane, "shortcuts") is True

@@ -257,7 +257,7 @@
 .words {
   flex: 1 1 auto;
   min-width: 0;
-  padding: 8px 0;
+  padding: 7px 0;
   line-height: 20px;
 }
 
@@ -317,7 +317,7 @@
   }
 
   .words {
-    padding-block: 12px;
+    padding-block: 10px;
   }
 
   .control {

@@ -30,7 +30,7 @@ import { Button } from "@/components/ui/Button";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { Dialog } from "@/components/ui/Dialog";
 import { Icon } from "@/components/ui/Icon";
-import { SettingsRow } from "@/components/ui/Settings";
+import { SettingsRow, SettingsSection } from "@/components/ui/Settings";
 import { StatusLamp } from "@/components/ui/StatusLamp";
 import { useToast } from "@/components/ui/Toast";
 
@@ -354,10 +354,12 @@ export function LinkDialog({ link, here, surroundings, reload, onClose, onRemove
                   <h3>
                     {caller(way)} to {reached(way)}
                   </h3>
-                  {address ? (
-                    <SettingsRow label="Address" detail={address.replace(/^https?:\/\//, "")} mono onPress={() => setEditing({ way, start: address, turnOn: false })} />
-                  ) : null}
-                  <SettingsRow label="Last used" detail={(used && linkAgo(used, now)) || "Never"} />
+                  <SettingsSection>
+                    {address ? (
+                      <SettingsRow label="Address" detail={address.replace(/^https?:\/\//, "")} mono onPress={() => setEditing({ way, start: address, turnOn: false })} />
+                    ) : null}
+                    <SettingsRow label="Last used" detail={(used && linkAgo(used, now)) || "Never"} />
+                  </SettingsSection>
                 </section>
               ))
             : null}

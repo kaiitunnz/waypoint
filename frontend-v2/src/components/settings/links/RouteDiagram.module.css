@@ -188,7 +188,7 @@
 
 .off .wire i,
 .ended .wire i {
-  visibility: visible;
+  visibility: inherit;
 }
 
 /* A way that is not there, or cannot be made, is a wire with a break in it. */

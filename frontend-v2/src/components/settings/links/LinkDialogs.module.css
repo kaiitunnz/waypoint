@@ -25,6 +25,10 @@
   margin-right: auto;
 }
 
+.end {
+  margin-left: auto;
+}
+
 .menuCheck {
   display: inline-grid;
   flex: none;

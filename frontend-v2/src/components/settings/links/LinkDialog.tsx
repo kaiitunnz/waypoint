@@ -279,18 +279,18 @@ export function LinkDialog({ link, here, surroundings, reload, onClose, onRemove
     used: link[way]?.used_at ?? null,
   }));
 
-  const forget = (
-    <Button variant="secondary" className={styles.main} onClick={() => void remove().catch((error) => failure.say(error, { title: "Couldn’t remove the link" }))}>
+  const forget = (className: string) => (
+    <Button variant="secondary" className={className} onClick={() => void remove().catch((error) => failure.say(error, { title: "Couldn’t remove the link" }))}>
       Remove from list
     </Button>
   );
   const footer =
     state === "removed" ? (
-      forget
+      forget(styles.main)
     ) : state === "ended" ? (
       <>
-        {forget}
-        <Button variant="primary" className={styles.main} onClick={() => onLink(other?.key ?? null, false)}>
+        {forget(styles.end)}
+        <Button variant="primary" onClick={() => onLink(other?.key ?? null, false)}>
           Link again
         </Button>
       </>
@@ -300,7 +300,7 @@ export function LinkDialog({ link, here, surroundings, reload, onClose, onRemove
           Remove link…
         </Button>
         {state === "unfinished" ? (
-          <Button variant="primary" className={styles.main} busy={trying} onClick={() => void tryAgain()}>
+          <Button variant="primary" busy={trying} onClick={() => void tryAgain()}>
             Try again
           </Button>
         ) : null}

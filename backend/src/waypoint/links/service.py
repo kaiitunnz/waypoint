@@ -13,13 +13,14 @@ from datetime import UTC, datetime
 from typing import Any, NamedTuple, get_args
 
 from fastapi import HTTPException, status
-from pydantic import ValidationError
+from pydantic import SecretStr, ValidationError
 
 from waypoint.asyncio_tasks import cancel_and_wait
 from waypoint.auth import parse_bearer_token
 from waypoint.held import HeldQueue
 from waypoint.links.client import (
     BACK_CHECK_TIMEOUT_SECONDS,
+    TELL_TIMEOUT_SECONDS,
     NoAnswer,
     PeerAnswer,
     PeerClient,
@@ -61,6 +62,8 @@ log = logging.getLogger("waypoint.links")
 
 LINK_PATH = "/api/peer/link"
 INVITE_PATH = "/api/peer/link/invite"
+# How long a removal waits for the other server to hear before it answers.
+TELL_WAIT_SECONDS = 2.0
 
 
 def refuse(
@@ -249,65 +252,68 @@ class LinkService:
 
     async def remove(self, server_id: str, way: str) -> None:
         """End the way ``out`` (to that server), the way ``in`` (from it), or
-        ``both``: at once here, and told to the other server where it can be."""
+        ``both``: at once here, and told to the other server where it can be.
+
+        What changes here takes no lock, as it awaits nothing: a call out to a
+        server that hangs does not hold it up, and whatever holds the lock reads
+        again before it writes."""
         ours, theirs = way in ("out", "both"), way in ("in", "both")
-        async with self._locks[server_id]:
-            link = self._store.get(server_id)
-            attempt = self._store.attempt(server_id)
-            end = self._store.end(server_id)
-            if link is None and attempt is None:
-                if end is None:
-                    raise _unknown_link()
-                # Stop trying to tell it.
-                self._store.delete_end(server_id)
-                return
-            if way != "both" and (
-                link is None
-                or (link.outgoing if way == "out" else link.incoming) is None
-            ):
-                raise refuse("There is no such way to remove", "link-no-way")
-            outgoing = link.outgoing if link else None
-            incoming = link.incoming if link else None
-            name = (link or attempt).name  # type: ignore[union-attr]
-            # The key this server gave, or may have given, for the way back.
-            given = incoming.key_hash if incoming else None
-            if given is None and attempt is not None:
-                given = attempt.invite_hash
-            # What the other server is told, and the key and address to tell it with.
-            tell_ours = ours and (outgoing is not None or attempt is not None)
-            tell_theirs = theirs and given is not None
-            teller = outgoing or attempt
-            now = datetime.now(UTC)
-            with self._store.transaction():
-                if theirs:
-                    if given is not None:
-                        self._store.remember_ended_key(given, server_id, now)
-                    self._store.delete_invites_for(server_id)
-                if attempt is not None and (ours or way == "both"):
-                    self._drop_attempt(server_id)
-                if link is not None:
-                    link.outgoing = None if ours else link.outgoing
-                    link.incoming = None if theirs else link.incoming
-                    if link.outgoing is None and link.incoming is None:
-                        self._store.delete(server_id)
-                    else:
-                        self._store.save(link)
-                if teller is not None and (tell_ours or tell_theirs):
-                    self._store.save_end(
-                        PendingEnd(
-                            server_id=server_id,
-                            name=name,
-                            address=teller.address,
-                            key=teller.key,
-                            ours=tell_ours or bool(end and end.ours),
-                            theirs=tell_theirs or bool(end and end.theirs),
-                            since=now,
-                        )
+        link = self._store.get(server_id)
+        attempt = self._store.attempt(server_id)
+        end = self._store.end(server_id)
+        if link is None and attempt is None:
+            if end is None:
+                raise _unknown_link()
+            # Stop trying to tell it.
+            self._store.delete_end(server_id)
+            return
+        if way != "both" and (
+            link is None or (link.outgoing if way == "out" else link.incoming) is None
+        ):
+            raise refuse("There is no such way to remove", "link-no-way")
+        outgoing = link.outgoing if link else None
+        incoming = link.incoming if link else None
+        name = (link or attempt).name  # type: ignore[union-attr]
+        # The key this server gave, or may have given, for the way back.
+        given = incoming.key_hash if incoming else None
+        if given is None and attempt is not None:
+            given = attempt.invite_hash
+        # What the other server is told, and the key and address to tell it with.
+        tell_ours = ours and (outgoing is not None or attempt is not None)
+        tell_theirs = theirs and given is not None
+        teller = outgoing or attempt
+        now = datetime.now(UTC)
+        with self._store.transaction():
+            if theirs:
+                if given is not None:
+                    self._store.remember_ended_key(given, server_id, now)
+                self._store.delete_invites_for(server_id)
+            if attempt is not None and (ours or way == "both"):
+                self._drop_attempt(server_id)
+            if link is not None:
+                link.outgoing = None if ours else link.outgoing
+                link.incoming = None if theirs else link.incoming
+                if link.outgoing is None and link.incoming is None:
+                    self._store.delete(server_id)
+                else:
+                    self._store.save(link)
+            if teller is not None and (tell_ours or tell_theirs):
+                self._store.save_end(
+                    PendingEnd(
+                        server_id=server_id,
+                        name=name,
+                        address=teller.address,
+                        key=teller.key,
+                        ours=tell_ours or bool(end and end.ours),
+                        theirs=tell_theirs or bool(end and end.theirs),
+                        since=now,
                     )
+                )
         if theirs:
             await self._held.drop_from(server_id)
-        async with self._locks[server_id]:
-            await self._tell(server_id)
+        if self._store.end(server_id) is not None:
+            told = self._spawn(self._tell_in_turn(server_id))
+            await asyncio.wait({told}, timeout=TELL_WAIT_SECONDS)
 
     async def check(self) -> list[LinkView]:
         """Settle what is unfinished, and ask each linked server what it allows and
@@ -466,13 +472,12 @@ class LinkService:
             or self._clashes(server_id, name)
         ):
             return
-        link.name = name
-        self._store.save(link)
+        self._store.rename(server_id, name)
 
-    def forget_outgoing(self, server_id: str) -> None:
-        """The other server ended this server's way to it."""
+    def forget_outgoing(self, server_id: str, key: SecretStr) -> None:
+        """The other server ended the way ``key`` opens. A way made since stays."""
         link = self._store.get(server_id)
-        if link is None:
+        if link is None or link.outgoing is None or link.outgoing.key != key:
             return
         link.outgoing = None
         if link.incoming is None:
@@ -544,6 +549,13 @@ class LinkService:
             if refresh:
                 await self._refresh(server_id)
 
+    async def _tell_in_turn(self, server_id: str) -> None:
+        async with self._locks[server_id]:
+            try:
+                await self._tell(server_id)
+            except Exception:
+                log.exception("could not tell %s of an ending", server_id)
+
     async def _settle_attempt(self, server_id: str) -> None:
         """Revoke the key a linking left unanswered, or finish the linking where
         the other server had already taken it up."""
@@ -585,6 +597,7 @@ class LinkService:
                 "DELETE",
                 LINK_PATH,
                 json=EndedWays(mine=end.ours, yours=end.theirs).model_dump(),
+                timeout=TELL_TIMEOUT_SECONDS,
             )
         except Refused as exc:
             if exc.status != status.HTTP_401_UNAUTHORIZED:
@@ -607,7 +620,7 @@ class LinkService:
             info = PeerLinkInfo.model_validate(answer.body)
         except Refused as exc:
             if exc.code == "link-ended":
-                self.forget_outgoing(server_id)
+                self.forget_outgoing(server_id, link.outgoing.key)
             return
         except (PeerError, ValidationError):
             return
@@ -705,11 +718,15 @@ class LinkService:
         if self._locks[server_id].locked() or self._store.attempt(server_id):
             raise refuse("A link with that server is already being made", "link-busy")
 
-    async def _shielded[T](self, work: Coroutine[Any, Any, T]) -> T:
+    def _spawn[T](self, work: Coroutine[Any, Any, T]) -> "asyncio.Task[T]":
+        """Run ``work`` on, whether or not the caller waits for it."""
         task = asyncio.create_task(work)
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
-        return await asyncio.shield(task)
+        return task
+
+    async def _shielded[T](self, work: Coroutine[Any, Any, T]) -> T:
+        return await asyncio.shield(self._spawn(work))
 
 
 def _unknown_link() -> RefusalError:

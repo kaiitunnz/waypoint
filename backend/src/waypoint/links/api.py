@@ -5,7 +5,6 @@ what the app manages links with, which the CLI's token can only read.
 ``/api/linked`` is what this server's agents reach a linked server through. No
 other route takes a link's key."""
 
-import asyncio
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Header, Query, Response, status
@@ -57,7 +56,9 @@ def link_routes(
     def app_signed_in(authorization: Annotated[str | None, Header()] = None) -> str:
         return require_app_token(authorization, tokens, APP_ONLY)
 
-    def peer(
+    # On the event loop, as every change to a link is, so that one cannot land in
+    # the middle of another.
+    async def peer(
         response: Response,
         authorization: Annotated[str | None, Header()] = None,
         name: Annotated[str | None, Header(alias=SERVER_NAME_HEADER)] = None,
@@ -65,6 +66,8 @@ def link_routes(
         caller = service.authenticate(authorization)
         if caller.link is not None:
             service.follow_name(caller.server_id, name)
+            # Read again, so that what follows says the name just taken.
+            caller = service.authenticate(authorization)
         response.headers[SERVER_NAME_HEADER] = service.me().name
         return caller
 
@@ -105,7 +108,7 @@ def link_routes(
                 ]
             }
 
-        return JSONResponse(await asyncio.to_thread(read))
+        return await run_read(lambda: JSONResponse(read()))
 
     @router.get("/api/peer/sessions/{session_id}")
     async def peer_session(session_id: SessionId, _: Linked) -> Any:

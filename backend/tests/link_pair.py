@@ -1,6 +1,7 @@
 """Servers in one process that reach each other through their real routes, for the
 link tests. A server can be taken away, and one answer of one can be lost."""
 
+import asyncio
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -23,6 +24,9 @@ class Network:
     def __init__(self) -> None:
         self.servers: dict[str, Server] = {}
         self.away: set[str] = set()
+        # Hosts that take a request and answer only once ``released`` is set.
+        self.hang: set[str] = set()
+        self.released = asyncio.Event()
         # (host, method, path) -> "before" or "after": the request is lost on its
         # way there, or its answer on the way back.
         self.lose: dict[tuple[str, str, str], str] = {}
@@ -39,6 +43,8 @@ class Network:
                 network.sent.append(request)
                 if host in network.away or host not in network.servers:
                     raise httpx.ConnectError("refused", request=request)
+                if host in network.hang:
+                    await network.released.wait()
                 lost = network.lose.get((host, request.method, request.url.path))
                 if lost == "before":
                     raise httpx.ReadTimeout("no answer", request=request)

@@ -1,8 +1,9 @@
 """The calls one server makes to another.
 
 A key is sent only to an address that has just answered the expected server id,
-never through a redirect or a proxy, and no log or error holds a key or anything
-the other server said.
+never through a redirect or a proxy. No log or error holds a key. Of what the other
+server says, only a refusal's sentence is passed on, cleaned and cut, and none of
+it is logged.
 """
 
 import ssl
@@ -22,6 +23,8 @@ READ_TIMEOUT_SECONDS = 30.0
 SEND_TIMEOUT_SECONDS = 60.0
 # A server checking the way back must answer well before its caller gives up.
 BACK_CHECK_TIMEOUT_SECONDS = 8.0
+# Telling a server of an ending, which holds the link's lock meanwhile.
+TELL_TIMEOUT_SECONDS = 8.0
 # The longest refusal of another server that is passed on.
 _MAX_DETAIL_CHARS = 300
 

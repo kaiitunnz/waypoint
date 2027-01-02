@@ -183,6 +183,13 @@ class LinkStore:
                 ),
             )
 
+    def rename(self, server_id: str, name: str) -> None:
+        """Only the name, so that nothing else read earlier is written back."""
+        with self._writing():
+            self._conn.execute(
+                "UPDATE links SET name = ? WHERE server_id = ?", (name, server_id)
+            )
+
     def delete(self, server_id: str) -> None:
         with self._writing():
             self._conn.execute("DELETE FROM links WHERE server_id = ?", (server_id,))

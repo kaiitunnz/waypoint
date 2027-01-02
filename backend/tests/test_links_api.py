@@ -2,12 +2,14 @@
 leaves."""
 
 import asyncio
+import threading
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from link_pair import Network, Server, invite, link, views
+from waypoint.links.client import Refused
 
 
 @pytest.fixture
@@ -319,3 +321,114 @@ async def test_the_secret_of_a_request_is_never_echoed(alpha: Server) -> None:
 
     assert response.status_code == 422
     assert "made-up-secret" not in response.text
+
+
+async def test_following_a_name_never_brings_back_a_removed_link(
+    monkeypatch: pytest.MonkeyPatch, alpha: Server, beta: Server
+) -> None:
+    await link(alpha, beta)
+    store = beta.context.storage.links
+    read = store.get
+
+    def read_then_removed(server_id: str) -> Any:
+        found = read(server_id)
+        store.delete(server_id)
+        return found
+
+    monkeypatch.setattr(store, "get", read_then_removed)
+    beta.context.links.follow_name(alpha.id, "renamed")
+
+    assert read(alpha.id) is None
+
+
+async def test_a_linked_servers_call_changes_links_on_the_event_loop_only(
+    monkeypatch: pytest.MonkeyPatch, alpha: Server, beta: Server
+) -> None:
+    await link(alpha, beta)
+    service = beta.context.links
+    follow = service.follow_name
+    threads: list[int] = []
+
+    def followed(server_id: str, name: str | None) -> None:
+        threads.append(threading.get_ident())
+        follow(server_id, name)
+
+    monkeypatch.setattr(service, "follow_name", followed)
+    await sessions_of(alpha, "beta")
+
+    assert threads == [threading.get_ident()]
+
+
+async def test_a_linked_servers_list_is_read_with_the_other_stored_reads(
+    monkeypatch: pytest.MonkeyPatch, alpha: Server, beta: Server
+) -> None:
+    await link(alpha, beta)
+    storage = beta.context.storage
+    read = storage.iter_sessions
+    threads: list[str] = []
+
+    def read_here(*args: Any, **kwargs: Any) -> Any:
+        threads.append(threading.current_thread().name)
+        return read(*args, **kwargs)
+
+    monkeypatch.setattr(storage, "iter_sessions", read_here)
+    await sessions_of(alpha, "beta")
+
+    assert threads and all(name.startswith("waypoint-read") for name in threads)
+
+
+async def test_a_late_ending_forgets_only_the_key_the_call_was_made_with(
+    monkeypatch: pytest.MonkeyPatch, alpha: Server, beta: Server
+) -> None:
+    await link(alpha, beta)
+    client = alpha.context.links.client
+    call = client.call
+
+    async def ended_after_a_new_link(
+        address: str, server_id: str, key: Any, method: str, path: str, **kwargs: Any
+    ) -> Any:
+        if path != "/api/peer/sessions":
+            return await call(address, server_id, key, method, path, **kwargs)
+        assert (await link(alpha, beta)).status_code == 200
+        raise Refused(401, "This link was ended", "link-ended")
+
+    monkeypatch.setattr(client, "call", ended_after_a_new_link)
+    await sessions_of(alpha, "beta")
+
+    assert (await views(alpha))["beta"]["outgoing"]
+
+
+async def told(server: Server) -> None:
+    async with asyncio.timeout(5):
+        while await views(server):
+            await asyncio.sleep(0.01)
+
+
+@pytest.mark.parametrize("checking", [False, True])
+async def test_removing_does_not_wait_for_a_server_that_hangs(
+    monkeypatch: pytest.MonkeyPatch,
+    network: Network,
+    alpha: Server,
+    beta: Server,
+    checking: bool,
+) -> None:
+    await link(alpha, beta)
+    monkeypatch.setattr("waypoint.links.service.TELL_WAIT_SECONDS", 0.1, raising=False)
+    network.hang.add(beta.host)
+    check = None
+    if checking:
+        # A check under way holds the link while it calls.
+        check = asyncio.create_task(alpha.request("POST", "/api/links/check"))
+        await asyncio.sleep(0.05)
+
+    async with asyncio.timeout(5):
+        removed = await alpha.request("DELETE", f"/api/links/{beta.id}")
+
+    assert removed.status_code == 204, removed.text
+    view = (await views(alpha))["beta"]
+    assert not view["outgoing"] and not view["incoming"] and view["unheard"]
+    network.released.set()
+    if check is not None:
+        assert (await check).status_code == 200
+    await told(alpha)
+    assert (await views(beta))["alpha"]["ended_at"]

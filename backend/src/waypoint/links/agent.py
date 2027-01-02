@@ -166,7 +166,7 @@ class LinkedCalls:
             raise
         except PeerError as exc:
             if isinstance(exc, Refused) and exc.code == "link-ended":
-                self._service.forget_outgoing(link.server_id)
+                self._service.forget_outgoing(link.server_id, way.key)
             raise self._service.refusal(exc, link.name, way.address) from None
         self._storage.links.used_outgoing(link.server_id, datetime.now(UTC))
         self._service.follow_name(link.server_id, answer.name)

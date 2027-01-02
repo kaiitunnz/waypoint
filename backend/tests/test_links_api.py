@@ -252,6 +252,32 @@ async def test_ending_at_both_sides_at_once(alpha: Server, beta: Server) -> None
         assert not entry["unheard"]
 
 
+async def test_a_one_way_link_grows_and_shrinks_by_one_way_at_a_time(
+    alpha: Server, beta: Server
+) -> None:
+    await link(alpha, beta, both=False)
+    alpha.session("a1")
+    beta.session("b1")
+
+    # The other way is made the same way round the other server, over the link there is.
+    assert (await link(beta, alpha, both=False)).status_code == 200
+    for entry in [*(await views(alpha)).values(), *(await views(beta)).values()]:
+        assert entry["outgoing"] and entry["incoming"] and not entry["unfinished"]
+    assert (await sessions_of(alpha, "beta")).status_code == 200
+    assert (await sessions_of(beta, "alpha")).status_code == 200
+
+    # What alpha may read on beta is beta's to say, and leaves the other way's alone.
+    await beta.request("PATCH", f"/api/links/{alpha.id}", json={"read": False})
+    off = await alpha.request("GET", "/api/linked/beta/sessions/b1/events", "cli")
+    assert off.json()["code"] == "link-read-off"
+    on = await beta.request("GET", "/api/linked/alpha/sessions/a1/events", "cli")
+    assert on.status_code == 200
+
+    await alpha.request("DELETE", f"/api/links/{beta.id}?way=in")
+    assert (await sessions_of(alpha, "beta")).status_code == 200
+    assert (await sessions_of(beta, "alpha")).json()["code"] == "link-no-way"
+
+
 async def test_the_reading_switch_and_the_address_change_in_place(
     network: Network, alpha: Server, beta: Server
 ) -> None:

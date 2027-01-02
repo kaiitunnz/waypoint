@@ -77,9 +77,11 @@ That is the whole setup. The rest of this page is reference.
 - **A plan approval** (Claude Code `ExitPlanMode`) — the plan body and its
   decisions.
 
-Session notifications link to `/session/<id>`. Opening any link uses Waypoint's
-normal login — the link itself carries no token. Enabling the feature does not
-retro-notify already-pending items; only new transitions notify.
+Session notifications link to `/session/<id>`, inbox ones to `/inbox/<id>`, each
+with `?server=<server id>`, so an app signed in to several servers opens the
+right one. Opening any link uses Waypoint's normal login — the link itself
+carries no token. Enabling the feature does not retro-notify already-pending
+items; only new transitions notify.
 
 ## Choosing which signals notify
 

@@ -149,7 +149,7 @@ When the frontend is opened from a phone, it now infers the backend URL from the
 - frontend: `http://100.x.y.z:3000`
 - inferred backend: `http://100.x.y.z:8787`
 
-The v2 app keeps a sign-in for each of several servers: add one from the server switcher, and move between them without their passwords. Edit changes a saved server's name or address. No password is asked where the same server answers at the new address and takes the saved sign-in; `/health` gives each server's random id without one.
+The v2 app keeps a sign-in for each of several servers: add one from the server switcher, and move between them without their passwords. Edit changes a saved server's name or address. An address where another server answers is refused. No password is asked where the same server answers there and takes the saved sign-in; to tell, `/health` gives each server's random id without a sign-in.
 
 #### HTTPS over Tailscale
 

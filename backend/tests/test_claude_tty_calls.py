@@ -7,6 +7,7 @@ the ask and the transport that replies to it.
 import json
 import os
 import subprocess
+import textwrap
 import threading
 import time
 from collections.abc import Container
@@ -2709,6 +2710,172 @@ async def test_a_note_that_changes_raises_the_card_again(tmp_path: Path) -> None
 
     assert len(pane.asks) == 2
     assert pane.asks[-1]["dialog_notes"] == [LINK_WRITE_NOTE.replace("bashrc", "zshrc")]
+
+
+# ── a dialog that counts down ──
+
+
+def _counting(screen: str, left: str, width: int = 116) -> str:
+    """``screen`` with the line under which Claude blocks a request by itself."""
+    line = (
+        f"⚠ Claude Code will automatically block this request in {left}, "
+        "to avoid holding up an unattended session"
+    )
+    rows = "".join(f" {row}\n" for row in textwrap.wrap(line, width))
+    above, question, below = screen.rpartition(" Do you want to ")
+    return f"{above}{rows}\n{question}{below}"
+
+
+AUTO_BLOCK_NOTE = (
+    "Claude Code will automatically block this request, "
+    "to avoid holding up an unattended session"
+)
+FETCH = {"url": "https://example.com/a", "prompt": "Summarise"}
+UNRULED = {
+    "command": "mkdir /tmp/cc-tty-probe/probe_subdir",
+    "description": "Create probe_subdir directory",
+}
+
+
+@pytest.mark.parametrize("filed", [True, False])
+@pytest.mark.parametrize(
+    ("fixture", "width", "tool", "tool_input", "notes"),
+    [
+        (
+            "approval_bash_symlink_note_2_1_358.txt",
+            116,
+            "Bash",
+            LINK_WRITE,
+            [LINK_WRITE_NOTE, AUTO_BLOCK_NOTE],
+        ),
+        (
+            "approval_bash_symlink_note_44cols_2_1_358.txt",
+            40,
+            "Bash",
+            LINK_WRITE,
+            [LINK_WRITE_NOTE, AUTO_BLOCK_NOTE],
+        ),
+        ("approval_fetch_1_of_2_2_1_358.txt", 116, "WebFetch", FETCH, None),
+        # Without dashed rules the line stands among those the call is compared with.
+        ("approval_bash.txt", 116, "Bash", UNRULED, [AUTO_BLOCK_NOTE]),
+    ],
+)
+async def test_a_countdown_is_one_request(
+    tmp_path: Path,
+    fixture: str,
+    width: int,
+    tool: str,
+    tool_input: dict[str, Any],
+    notes: list[str] | None,
+    filed: bool,
+) -> None:
+    pane = Pane(tmp_path, fixture)
+    if filed:
+        _file(_hooked(pane, tmp_path), tool_input, tool)
+    still = pane.screen
+
+    # Two polls see each time, so a card raised for every one would show.
+    for left in ("2:00", "1:59", "1:58", "1:00", "0:59", "0:09", "0:00"):
+        pane.screen = _counting(still, left, width)
+        await pane.poll()
+
+    (ask,) = pane.asks
+    assert pane.notes == []
+    assert ask["call_verified"] is filed
+    assert ask["dialog_notes"][-1] == AUTO_BLOCK_NOTE
+    if notes is not None:
+        assert ask["dialog_notes"] == notes
+
+
+async def test_a_countdown_that_ticks_on_every_poll_raises_the_card(
+    tmp_path: Path,
+) -> None:
+    pane = Pane(tmp_path, "approval_bash_boxed.txt")
+    _file(_hooked(pane, tmp_path), BASH)
+    still = pane.screen
+
+    for left in ("1:59", "1:58", "1:57"):
+        pane.screen = _counting(still, left)
+        await pane.poll(1)
+
+    (ask,) = pane.asks
+    assert ask["dialog_notes"] == [AUTO_BLOCK_NOTE]
+
+
+@pytest.mark.parametrize("filed", [True, False])
+async def test_a_reply_goes_through_while_the_dialog_counts_down(
+    tmp_path: Path, filed: bool
+) -> None:
+    pane = Pane(tmp_path, "approval_bash_boxed.txt")
+    if filed:
+        _file(_hooked(pane, tmp_path), BASH)
+    still = pane.screen
+    pane.screen = _counting(still, "1:59")
+    await pane.poll()
+
+    pane.screen = _counting(still, "1:14")
+
+    assert await pane.reply() is True
+    pane.runtime.tmux.send_input.assert_called_once_with("%0", "1", submit=False)
+
+
+async def test_a_countdown_that_starts_late_keeps_the_card(tmp_path: Path) -> None:
+    pane = Pane(tmp_path, "approval_bash_boxed.txt")
+    _file(_hooked(pane, tmp_path), BASH)
+    await pane.poll()
+
+    pane.screen = _counting(pane.screen, "2:00")
+    await pane.poll()
+
+    assert len(pane.asks) == 1
+    assert pane.notes == []
+
+
+async def test_a_note_that_changes_beside_a_countdown_raises_the_card_again(
+    tmp_path: Path,
+) -> None:
+    pane = Pane(tmp_path, "approval_bash_symlink_note_2_1_358.txt")
+    _file(_hooked(pane, tmp_path), LINK_WRITE)
+    still = pane.screen
+    pane.screen = _counting(still, "1:59")
+    await pane.poll()
+
+    pane.screen = _counting(still.replace("outside/bashrc", "outside/zshrc"), "1:58")
+    await pane.poll()
+
+    assert len(pane.asks) == 2
+    assert pane.asks[-1]["dialog_notes"] == [
+        LINK_WRITE_NOTE.replace("bashrc", "zshrc"),
+        AUTO_BLOCK_NOTE,
+    ]
+
+
+@pytest.mark.parametrize("sign", ["", "⚠️ ", "⚠︎ ", "▲ "])
+async def test_a_countdown_is_read_behind_any_warning_sign(
+    tmp_path: Path, sign: str
+) -> None:
+    pane = Pane(tmp_path, "approval_bash_boxed.txt")
+    _file(_hooked(pane, tmp_path), BASH)
+    pane.screen = _counting(pane.screen, "1:14").replace("⚠ ", sign)
+
+    await pane.poll()
+
+    (ask,) = pane.asks
+    assert ask["dialog_notes"] == [AUTO_BLOCK_NOTE]
+
+
+async def test_only_a_time_is_left_out_of_a_countdown(tmp_path: Path) -> None:
+    pane = Pane(tmp_path, "approval_bash_boxed.txt")
+    _file(_hooked(pane, tmp_path), BASH)
+    pane.screen = _counting(pane.screen, "/etc/passwd")
+
+    await pane.poll()
+
+    (ask,) = pane.asks
+    assert ask["dialog_notes"] == [
+        "⚠ Claude Code will automatically block this request in /etc/passwd, "
+        "to avoid holding up an unattended session"
+    ]
 
 
 # ── several requests waiting ──

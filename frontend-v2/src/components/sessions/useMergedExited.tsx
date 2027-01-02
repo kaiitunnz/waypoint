@@ -2,7 +2,7 @@
 
 import { useMemo, useState, type ReactNode } from "react";
 
-import { mergeExited, sessionRow, sessionsByServer, standingStale, type SessionRow } from "@waypoint/web-core/merged";
+import { mergeExited, sessionRow, sessionsByServer, type SessionRow } from "@waypoint/web-core/merged";
 import type { SessionRecord } from "@waypoint/web-core/types";
 
 import { EachServer } from "@/components/shell/EachServer";
@@ -15,7 +15,7 @@ const NONE: SessionRecord[] = [];
 // The pages shown, for a list that mounts again on every session switch.
 let remembered = EXITED_PAGE_SIZE;
 
-export function ExitedReader({ publish, ...options }: Parameters<typeof useExitedPage>[0] & { publish: Publish<ExitedRead> }) {
+function ExitedReader({ publish, ...options }: Parameters<typeof useExitedPage>[0] & { publish: Publish<ExitedRead> }) {
   usePublished(publish, useExitedPage(options));
   return null;
 }
@@ -23,6 +23,8 @@ export function ExitedReader({ publish, ...options }: Parameters<typeof useExite
 interface MergedExitedOptions {
   servers: readonly ListedServer[];
   query: string;
+  // The query the count is of: the typed one where the count names the matches.
+  countQuery?: string;
   // The exited sessions the live lists still carry.
   live: readonly SessionRow[];
   // Rows that lead the list, in `leadOrder`.
@@ -41,11 +43,13 @@ export interface MergedExited {
   countOf: (server: string) => number;
   rows: SessionRow[];
   total: number;
+  // The count of a server heard from is still on its way.
+  counting: boolean;
   paging: ExitedPaging;
 }
 
 // The exited sessions of every server listed, as one list.
-export function useMergedExited({ servers, query, live, lead, leadOrder, enabled, remember }: MergedExitedOptions): MergedExited {
+export function useMergedExited({ servers, query, countQuery, live, lead, leadOrder, enabled, remember }: MergedExitedOptions): MergedExited {
   // A new query starts from the first page again.
   const [paged, setPaged] = useState({ query, limit: remember ? remembered : EXITED_PAGE_SIZE });
   if (paged.query !== query) setPaged({ query, limit: EXITED_PAGE_SIZE });
@@ -63,8 +67,9 @@ export function useMergedExited({ servers, query, live, lead, leadOrder, enabled
   }, [servers, reads, limit, leadOrder]);
 
   // A server not heard from keeps the rows it had: its loading and failing say nothing more.
-  const heard = servers.flatMap(({ saved, standing }) => {
-    const read = standingStale(standing) ? undefined : reads.get(saved.key);
+  const answering = servers.filter((server) => !server.stale);
+  const heard = answering.flatMap(({ saved }) => {
+    const read = reads.get(saved.key);
     return read ? [read] : [];
   });
   const countOf = (server: string) => reads.get(server)?.count ?? 0;
@@ -75,6 +80,7 @@ export function useMergedExited({ servers, query, live, lead, leadOrder, enabled
         {({ saved }) => (
           <ExitedReader
             query={query}
+            countQuery={countQuery}
             live={liveOf.get(saved.key) ?? NONE}
             lead={leadOf.get(saved.key) ?? NONE}
             enabled={enabled}
@@ -88,6 +94,7 @@ export function useMergedExited({ servers, query, live, lead, leadOrder, enabled
     countOf,
     rows: merged.rows,
     total: merged.total,
+    counting: answering.some(({ saved }) => reads.get(saved.key)?.counting ?? true),
     paging: {
       loading: heard.some((read) => read.loading),
       failed: heard.some((read) => read.failed),

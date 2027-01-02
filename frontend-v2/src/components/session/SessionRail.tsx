@@ -5,16 +5,7 @@ import { useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type React
 
 import { useClientNow } from "@waypoint/web-core/hooks/useServerNow";
 import { useLongPress } from "@waypoint/web-core/hooks/useLongPress";
-import {
-  askSessionKeys,
-  mergeAsks,
-  rankRows,
-  rowsByPin,
-  serverTime,
-  sessionRow,
-  sessionRowKey,
-  type SessionRow,
-} from "@waypoint/web-core/merged";
+import { rankRows, rowsByPin, serverTime, sessionRowKey, type SessionRow } from "@waypoint/web-core/merged";
 import { agentModelLabel, type SessionLamp } from "@waypoint/web-core/sessionPresentation";
 import { sessionHref } from "@waypoint/web-core/shellNav";
 import { SWITCHER_SECTION_LABELS, type SwitcherSection } from "@waypoint/web-core/switcher";
@@ -32,7 +23,7 @@ import { ShowsServer, useShowsServer } from "@/components/shell/ShowsServer";
 import { Icon } from "@/components/ui/Icon";
 import { IconButton } from "@/components/ui/IconButton";
 import { usePointerUI } from "@/lib/layout";
-import { useListedServers } from "@/lib/listed-servers";
+import { useListedRows, useListedServers } from "@/lib/listed-servers";
 import { useShowExited } from "@/lib/show-exited";
 import { cx } from "@/lib/cx";
 import { useShellData } from "@/lib/shell-data";
@@ -137,14 +128,7 @@ export function SessionRail({ currentId, openDialog, onUpdated, control, onNewSe
     if (scroller.current) scroller.current.scrollTop = scrollTops.get(place) ?? 0;
   }, [place]);
 
-  const rows = useMemo(
-    () => listed.flatMap(({ tag, data }) => (data?.sessions.visible ?? []).map((session) => sessionRow(tag, session))),
-    [listed],
-  );
-  const askKeys = useMemo(
-    () => askSessionKeys(mergeAsks(listed.map(({ tag, data }) => ({ server: tag, asks: data?.sessions.pendingAsks?.items ?? [] })))),
-    [listed],
-  );
+  const { rows, askKeys } = useListedRows(listed);
   const grouped = useMemo(() => {
     const groups: Record<SwitcherSection, SessionRow[]> = { needs: [], pinned: [], live: [], exited: [] };
     for (const entry of rankRows(rows, askKeys, "")) groups[entry.section].push(entry.item);

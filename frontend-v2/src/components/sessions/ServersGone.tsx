@@ -7,7 +7,7 @@ import type { ListedServer } from "@/lib/listed-servers";
 
 import styles from "./ServersGone.module.css";
 
-// Where a list would be, once every server it shows is not heard from and none has left it a row.
+// Where the rows of a list would be when it has none and a server it shows is not heard from.
 export function ServersGone({ servers }: { servers: readonly ListedServer[] }) {
   const { wayBack, dialogs } = useServerWayBack();
   return (

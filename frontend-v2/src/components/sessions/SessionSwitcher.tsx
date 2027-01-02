@@ -3,27 +3,16 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 
 import { useClientNow } from "@waypoint/web-core/hooks/useServerNow";
-import {
-  askSessionKeys,
-  mergeAsks,
-  mergeExited,
-  rankRows,
-  serverTime,
-  sessionRow,
-  sessionRowKey,
-  standingStale,
-  type SessionRow,
-} from "@waypoint/web-core/merged";
+import { appendExited, rankRows, rowsByPin, serverTime, sessionRowKey, type SessionRow } from "@waypoint/web-core/merged";
 import { sessionHref } from "@waypoint/web-core/shellNav";
 import { stepSelection, SWITCHER_SECTION_LABELS, type RankedEntry } from "@waypoint/web-core/switcher";
-import type { SessionRecord } from "@waypoint/web-core/types";
 
 import { EachServer } from "@/components/shell/EachServer";
 import { ServerScope } from "@/components/shell/ServerScope";
 import { ShowsServer } from "@/components/shell/ShowsServer";
 import { ActionChip } from "@/components/ui/ActionChip";
 import { Dialog } from "@/components/ui/Dialog";
-import { useListedServers, useSavedServers, useServerReads } from "@/lib/listed-servers";
+import { useListedRows, useListedServers } from "@/lib/listed-servers";
 import { useServerRouter } from "@/lib/server-router";
 import { useShowExited } from "@/lib/show-exited";
 import { usePointerUI } from "@/lib/layout";
@@ -34,16 +23,14 @@ import { ServersGone } from "./ServersGone";
 import { SessionListFailed } from "./SessionListFailed";
 import { SessionSearchField } from "./SessionSearchField";
 import styles from "./SessionSwitcher.module.css";
-import { EXITED_PAGE_SIZE, type ExitedRead } from "./useExitedPage";
-import { ExitedReader } from "./useMergedExited";
+import { useMergedExited } from "./useMergedExited";
 
-const NONE: SessionRecord[] = [];
+const NO_ROWS: SessionRow[] = [];
 
 // The session rail's rows, searched. Exited sessions page in from each server.
 export function SessionSwitcher({ onClose }: { onClose: () => void }) {
   const router = useServerRouter();
   const pointer = usePointerUI();
-  const saved = useSavedServers();
   const servers = useListedServers();
   const clock = useClientNow();
   const [query, setQuery] = useState("");
@@ -52,38 +39,19 @@ export function SessionSwitcher({ onClose }: { onClose: () => void }) {
   const listId = useId();
 
   const [showExited, setShowExited] = useShowExited();
-  // A new query starts from the first page again.
-  const [paged, setPaged] = useState({ query, limit: EXITED_PAGE_SIZE });
-  if (paged.query !== query) setPaged({ query, limit: EXITED_PAGE_SIZE });
-  const limit = paged.query === query ? paged.limit : EXITED_PAGE_SIZE;
-
-  const rows = useMemo(
-    () => servers.flatMap(({ tag, data }) => (data?.sessions.visible ?? []).map((session) => sessionRow(tag, session))),
-    [servers],
-  );
-  const askKeys = useMemo(
-    () => askSessionKeys(mergeAsks(servers.map(({ tag, data }) => ({ server: tag, asks: data?.sessions.pendingAsks?.items ?? [] })))),
-    [servers],
-  );
-
-  // The count loads always; the Exited rows load when the group is shown.
-  const [reads, publish] = useServerReads<ExitedRead>();
-  const history = useMemo(() => {
-    const parts = servers.flatMap(({ tag }) => {
-      const read = reads.get(tag.key);
-      return read ? [{ rows: read.items.map((session) => sessionRow(tag, session)), total: read.total }] : [];
-    });
-    return mergeExited(parts, limit);
-  }, [servers, reads, limit]);
-
+  const { rows, askKeys } = useListedRows(servers);
   const ranked = useMemo(() => rankRows(rows, askKeys, query), [rows, askKeys, query]);
-  const all = useMemo(() => {
-    const known = new Set(ranked.map((entry) => sessionRowKey(entry.item)));
-    const older = history.rows
-      .filter((row) => !known.has(sessionRowKey(row)))
-      .map((item): RankedEntry<SessionRow> => ({ item, section: "exited", positions: [] }));
-    return [...ranked, ...older];
-  }, [ranked, history.rows]);
+  // The count loads always; the Exited rows load when the group is shown.
+  const older = useMergedExited({
+    servers,
+    query,
+    countQuery: query,
+    live: NO_ROWS,
+    lead: NO_ROWS,
+    leadOrder: rowsByPin,
+    enabled: showExited,
+  });
+  const all = useMemo(() => appendExited(ranked, older.rows), [ranked, older.rows]);
   // Exited entries come last, so `listed` leads `all`.
   const listed = useMemo(() => all.filter((entry) => entry.section !== "exited"), [all]);
   const exited = useMemo(() => (showExited ? all.slice(listed.length) : []), [all, listed, showExited]);
@@ -96,16 +64,14 @@ export function SessionSwitcher({ onClose }: { onClose: () => void }) {
   );
   const { readers, railRow } = useRailRows(servers, previewed);
 
-  // A server not heard from is not waited for.
-  const heard = servers.filter((server) => !standingStale(server.standing));
-  const exitedCount =
-    ranked.filter((entry) => entry.section === "exited").length +
-    servers.reduce((sum, { saved }) => sum + (reads.get(saved.key)?.count ?? 0), 0);
+  const exitedCount = ranked.filter((entry) => entry.section === "exited").length + older.count;
   // The heading stays until the count is known to be zero, so the toggle is never unmounted under the focus.
-  const exitedUnknown = heard.some(({ saved }) => reads.get(saved.key)?.counting ?? true);
-  const more = showExited && history.rows.length < history.total;
+  const exitedUnknown = older.counting;
+  const more = showExited && older.paging.hasMore;
   const failed = servers.some((server) => server.data?.sessions.loadError);
-  const gone = saved.length > 1 && rows.length === 0 && servers.every((server) => standingStale(server.standing));
+
+  // A list left with no rows says which servers it has not heard from, never that there are none.
+  const gone = entries.length === 0 && exitedCount === 0 && !exitedUnknown && servers.some((server) => server.stale);
 
   const selected = Math.min(active, Math.max(0, entries.length - 1));
   useEffect(() => {
@@ -228,7 +194,7 @@ export function SessionSwitcher({ onClose }: { onClose: () => void }) {
           ) : null}
           {more ? (
             <li role="presentation" className={styles.moreRow}>
-              <ActionChip icon="chevron-down" tabIndex={-1} onClick={() => setPaged({ query, limit: limit + EXITED_PAGE_SIZE })}>
+              <ActionChip icon="chevron-down" tabIndex={-1} onClick={older.paging.onMore}>
                 Show more
               </ActionChip>
             </li>
@@ -236,19 +202,7 @@ export function SessionSwitcher({ onClose }: { onClose: () => void }) {
         </ul>
       </Dialog>
       {readers}
-      <EachServer servers={servers}>
-        {() => (
-          <ExitedReader
-            query={query}
-            countQuery={query}
-            live={NONE}
-            lead={NONE}
-            enabled={showExited}
-            limit={limit}
-            publish={publish}
-          />
-        )}
-      </EachServer>
+      {older.readers}
     </ShowsServer>
   );
 }

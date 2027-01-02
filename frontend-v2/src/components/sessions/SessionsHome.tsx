@@ -5,16 +5,12 @@ import { Fragment, useMemo, useRef, useState, type ReactNode } from "react";
 import { useConversationPreviews } from "@waypoint/web-core/hooks/useConversationPreviews";
 import { useClientNow } from "@waypoint/web-core/hooks/useServerNow";
 import {
-  askSessionKeys,
-  mergeAsks,
   mergeSections,
   rowsByPin,
   rowsByRecency,
   searchRows,
   serverTime,
-  sessionRow,
   sessionRowKey,
-  standingStale,
   sumCounts,
   type SessionRow,
 } from "@waypoint/web-core/merged";
@@ -30,7 +26,7 @@ import { List } from "@/components/ui/List";
 import { SectionHeading } from "@/components/ui/SectionHeading";
 import { cx } from "@/lib/cx";
 import { usePhoneLayout } from "@/lib/layout";
-import { useListedServers, useSavedServers } from "@/lib/listed-servers";
+import { useListedRows, useListedServers, useSavedServers } from "@/lib/listed-servers";
 import { useDefaultServer } from "@/lib/server-connections";
 import { useShowExited } from "@/lib/show-exited";
 
@@ -64,15 +60,7 @@ export function SessionsHome() {
   const [showExited, setShowExited] = useShowExited();
   const searching = query.trim() !== "";
 
-  const rows = useMemo(
-    () => listed.flatMap(({ tag, data }) => (data?.sessions.visible ?? []).map((session) => sessionRow(tag, session))),
-    [listed],
-  );
-  const asks = useMemo(
-    () => mergeAsks(listed.map(({ tag, data }) => ({ server: tag, asks: data?.sessions.pendingAsks?.items ?? [] }))),
-    [listed],
-  );
-  const askKeys = useMemo(() => askSessionKeys(asks), [asks]);
+  const { rows, asks, askKeys } = useListedRows(listed);
   const sections = useMemo(() => mergeSections(rows, askKeys), [rows, askKeys]);
   const found = useMemo(() => searchRows(rows, query), [rows, query]);
   const previewed = useMemo(() => [...sections.pinned, ...sections.live], [sections.pinned, sections.live]);
@@ -138,15 +126,18 @@ export function SessionsHome() {
     ) : null;
 
   // No list reads as empty while a server has yet to answer, or is not heard from.
-  const answered = listed.every(
-    (server) => server.data?.sessions.sessions != null && !(many && standingStale(server.standing)),
-  );
+  const answered = listed.every((server) => server.data?.sessions.sessions != null && !server.stale);
   const bare = rows.length === 0 && waiting.all === 0 && exited.count === 0;
-  const gone = many && bare && listed.every((server) => standingStale(server.standing));
+  // A list left with no rows says which servers it has not heard from, once the others have answered.
+  const gone =
+    listed.some((server) => server.stale) &&
+    (searching
+      ? exited.total === 0 && !exited.paging.loading && !exited.paging.failed
+      : bare && !exited.counting);
   const empty = !searching && answered && bare;
   const loading = many && !searching && bare && listed.some((server) => server.standing === "loading");
 
-  const results = searching ? (
+  const results = searching && !gone ? (
     <SearchResults
       total={exited.total}
       rows={exited.rows.map((row) => inServer(row, <ResultRow {...rowProps(row)} />))}
@@ -158,7 +149,7 @@ export function SessionsHome() {
   // Several servers are deleted from one at a time, and only one that is there.
   const deletions = many
     ? listed
-        .filter((server) => !standingStale(server.standing) && exited.countOf(server.saved.key) > 0)
+        .filter((server) => !server.stale && exited.countOf(server.saved.key) > 0)
         .map((server) => ({ id: server.saved.key, label: `Delete exited on ${server.saved.name}…` }))
     : listed.map((server) => ({ id: server.saved.key, label: "Delete exited…" }));
 

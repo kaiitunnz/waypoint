@@ -8,7 +8,7 @@ import { errorSentence } from "@waypoint/web-core/errors";
 import { useClientNow } from "@waypoint/web-core/hooks/useServerNow";
 import { useSelection } from "@waypoint/web-core/hooks/useSelection";
 import type { InboxStatusFilter } from "@waypoint/web-core/inbox";
-import { serverTime, standingStale, sumCounts, type MergedEntry } from "@waypoint/web-core/merged";
+import { serverTime, sumCounts, type MergedEntry } from "@waypoint/web-core/merged";
 import type { SourceFilter } from "@waypoint/web-core/needsYou";
 import { formatSessionTime } from "@waypoint/web-core/sessionPresentation";
 
@@ -112,9 +112,7 @@ export function QueuePane() {
   const rowKeys = useMemo(() => entries.map((entry) => entry.key), [entries]);
   const { queueRef, listRef } = useAnsweredFocus(rowKeys, columns, locks);
 
-  // With one server kept, its lists read as it left them.
-  const stale = (server: (typeof listed)[number]) => many && standingStale(server.standing);
-  const heard = listed.filter((server) => !stale(server));
+  const heard = listed.filter((server) => !server.stale);
   const heardKeys = new Set(heard.map((server) => server.saved.key));
   const readHeard = parts.filter((part) => heardKeys.has(part.server.saved.key));
 
@@ -223,7 +221,8 @@ export function QueuePane() {
     readHeard.every(({ read }) => read.list.loaded && !read.awaiting) &&
     boardFailed.length === 0 &&
     pages.length === 0;
-  const gone = many && heard.length === 0 && entries.length === 0 && todayEntries.length === 0;
+  // A queue left with no rows says which servers it has not heard from, once the others have answered.
+  const gone = heard.length < listed.length && !pending && entries.length === 0 && todayEntries.length === 0;
   // What waits on the servers the lists leave out.
   const leftOut =
     status === "open"

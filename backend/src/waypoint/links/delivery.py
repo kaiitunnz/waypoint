@@ -7,6 +7,7 @@ import json
 import logging
 import unicodedata
 from datetime import UTC, datetime, timedelta
+from itertools import islice
 from typing import Literal, NamedTuple
 
 from fastapi import HTTPException, status
@@ -39,6 +40,8 @@ log = logging.getLogger("waypoint.links")
 
 # How a header starts, which no line of a message may.
 _HEADER_START = "[wp-msg"
+# Characters Unicode counts as letters or symbols that show as blank.
+_BLANKS = frozenset("\u115f\u1160\u2800")
 
 
 class _Chain(NamedTuple):
@@ -176,10 +179,11 @@ class PeerDelivery:
         )
         if length > MAX_CHAIN:
             quiet = int(CHAIN_QUIET.total_seconds() // 60)
+            here = self._runtime.storage.server_identity().name
             raise _refuse(
                 f"These two sessions have answered each other {MAX_CHAIN} times. "
                 f"It starts over after {quiet} quiet minutes, or once the human "
-                "writes to the session",
+                f"writes to that session, on {here}",
                 "link-chain",
                 status.HTTP_429_TOO_MANY_REQUESTS,
             )
@@ -265,11 +269,13 @@ def compose(text: str, sender_id: str | None, server_name: str, reply: bool) -> 
 
 
 def _reads_as_header(line: str) -> bool:
-    # Spaces and characters that show nothing hide nothing from a reader.
-    for index, char in enumerate(line):
-        if not (char.isspace() or unicodedata.category(char) == "Cf"):
-            return line[index:].casefold().startswith(_HEADER_START)
-    return False
+    # Compared by what shows: nothing unseen, before it or inside it, hides it.
+    shown = (
+        char
+        for char in unicodedata.normalize("NFKD", line)
+        if unicodedata.category(char)[0] not in "CMZ" and char not in _BLANKS
+    )
+    return "".join(islice(shown, len(_HEADER_START))).casefold() == _HEADER_START
 
 
 def _clean(text: str) -> str:

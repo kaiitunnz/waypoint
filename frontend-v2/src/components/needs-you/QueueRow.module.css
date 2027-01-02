@@ -128,9 +128,10 @@
   opacity: 0.55;
 }
 
+/* Under the title, where the row's answers would be. */
 .gone {
-  grid-column: 2 / -1;
-  padding: 0 0 10px;
+  display: block;
+  padding: 0 12px 10px 28px;
 }
 
 .quiet .name,

@@ -162,7 +162,7 @@ tailscale serve --bg --https=8787 http://127.0.0.1:8787   # the server: API, soc
 
 Open the app at `https://<machine>.<tailnet>.ts.net:3000`. It calls its server at the same name on port 8787, so keep that port number. `tailscale serve reset` removes both, along with anything else the machine serves.
 
-A browser blocks an HTTPS page from calling a plain-HTTP server on another machine, so every server the app is to reach from there needs HTTPS too: run the second command on each, and add it by its full `ts.net` name. A page on HTTP reaches servers over either.
+Most browsers block an HTTPS page from calling a plain-HTTP server on another machine, so every server the app is to reach from there needs HTTPS too: run the second command on each, and add it by its full `ts.net` name. A page on HTTP reaches servers over either.
 
 The server accepts pages on `ts.net` names, Tailscale addresses and short host names. For a page served from any other origin, set `cors_origins` or `cors_allow_origin_regex` in `waypoint.yaml` (or `WAYPOINT_CORS_ORIGINS` / `WAYPOINT_CORS_ORIGIN_REGEX`).
 

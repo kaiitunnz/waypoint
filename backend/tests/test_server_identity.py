@@ -1,6 +1,7 @@
 """This server's id and name, and signing a token out."""
 
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
@@ -11,10 +12,9 @@ from waypoint.settings import Settings
 from waypoint.storage import Storage
 
 
-def _client(app: object) -> httpx.AsyncClient:
+def _client(app: Any) -> httpx.AsyncClient:
     return httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app),  # type: ignore[arg-type]
-        base_url="http://test",
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
     )
 
 

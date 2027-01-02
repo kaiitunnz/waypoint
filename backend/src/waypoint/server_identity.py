@@ -6,8 +6,7 @@ import uuid
 from typing import NamedTuple
 
 MAX_SERVER_NAME_LENGTH = 32
-# Written as ``<session id>@<server name>`` in a shell, so it holds no space or shell
-# character, and never reads as an option.
+# A name holds no space or shell character, and never reads as an option.
 SERVER_NAME_PATTERN = re.compile(
     rf"[A-Za-z0-9][A-Za-z0-9._-]{{0,{MAX_SERVER_NAME_LENGTH - 1}}}"
 )

@@ -50,11 +50,14 @@ interface SwitcherPanelProps {
   onAsk: (ask: SwitcherAsk) => void;
   // Over lists of several servers: which they show, in place of which one is on screen.
   lists: boolean;
+  // On a page of one server, which SSH targets have no part in.
+  page: boolean;
+  onSwitched?: (server: SavedServer) => void;
 }
 
 const NO_SERVERS: SavedServer[] = [];
 
-export function SwitcherPanel({ onDone, onAsk, lists }: SwitcherPanelProps) {
+export function SwitcherPanel({ onDone, onAsk, lists, page, onSwitched }: SwitcherPanelProps) {
   const { host, token, saved, launchTargets } = useShellData();
   const { servers } = useAuth();
   const kept = useSavedServers();
@@ -65,7 +68,7 @@ export function SwitcherPanel({ onDone, onAsk, lists }: SwitcherPanelProps) {
   // Lists over several servers have their connections to say which answer.
   const checks = useServerChecks(lists ? NO_SERVERS : servers);
   // SSH targets are one server's, so they show beside a list of that one alone.
-  const targets = !lists || listed.length === 1;
+  const targets = lists ? listed.length === 1 : !page;
   const recents = useRecentHosts(servers);
   const [query, setQuery] = useState("");
   const { toast } = useToast();
@@ -111,6 +114,7 @@ export function SwitcherPanel({ onDone, onAsk, lists }: SwitcherPanelProps) {
       // Also the server on screen, once another tab has signed in to it at a new address.
       switchServer(server.key);
       onDone();
+      onSwitched?.(server);
     }
   };
 

@@ -35,12 +35,14 @@ interface HomeServerProps {
   summariesSlot: HTMLElement | null;
   // Whether the parts say which server they are of.
   named: boolean;
+  // The launch form was moved to another server.
+  onElsewhere: (server: string, request: LaunchRequest) => void;
 }
 
 // What the home shows of one server: presets, limits, scheduled launches, the board and the launch
 // form, in that server's scope.
-export function HomeServer({ ref, phone, searching, stripSlot, summariesSlot, named }: HomeServerProps) {
-  const { host, token, saved, launchTargets, catalog } = useShellData();
+export function HomeServer({ ref, phone, searching, stripSlot, summariesSlot, named, onElsewhere }: HomeServerProps) {
+  const { key, host, token, saved, launchTargets, catalog } = useShellData();
   const feed = useSessionsData();
   const now = useServerNow(30_000);
   const usage = useUsageSummary(host, token);
@@ -105,7 +107,16 @@ export function HomeServer({ ref, phone, searching, stripSlot, summariesSlot, na
         </aside>
       )}
 
-      <LaunchDialog request={launchRequest} launch={launch} onClose={() => setLaunchRequest(null)} />
+      <LaunchDialog
+        request={launchRequest}
+        launch={launch}
+        onClose={() => setLaunchRequest(null)}
+        onPickServer={(server) => {
+          if (server === key || !launchRequest) return;
+          setLaunchRequest(null);
+          onElsewhere(server, launchRequest);
+        }}
+      />
       {scheduledOpen ? (
         <ScheduledSheet
           onClose={() => setScheduledOpen(false)}

@@ -20,6 +20,8 @@ import {
 } from "@waypoint/web-core/merged";
 import { agentModelLabel, lampWord, sessionLamp } from "@waypoint/web-core/sessionPresentation";
 
+import type { LaunchRequest } from "@/components/launch/LaunchDialog";
+import { ServerLauncher } from "@/components/launch/ServerLauncher";
 import { EachServer } from "@/components/shell/EachServer";
 import { ServerScope } from "@/components/shell/ServerScope";
 import { ShowsServer } from "@/components/shell/ShowsServer";
@@ -94,6 +96,16 @@ export function SessionsHome() {
   const one = alone?.saved ?? fallback;
   const oneHost = saved.find((server) => server.saved.key === one?.key)?.tag.host ?? "";
   const homeServer = useRef<HomeServerHandle>(null);
+  // A launch form moved to a server other than the one the home's parts are of.
+  const [elsewhere, setElsewhere] = useState<{ server: string; request: LaunchRequest } | null>(null);
+  // Presets are one server's, so a moved form starts on none chosen.
+  const moveLaunch = (server: string, { mode }: LaunchRequest) => {
+    const request: LaunchRequest = { mode, preset: { kind: "default" } };
+    if (server === one?.key) {
+      setElsewhere(null);
+      homeServer.current?.launch(request);
+    } else setElsewhere({ server, request });
+  };
   const [stripSlot, setStripSlot] = useState<HTMLElement | null>(null);
   const [summariesSlot, setSummariesSlot] = useState<HTMLElement | null>(null);
 
@@ -208,9 +220,19 @@ export function SessionsHome() {
                 summariesSlot={summariesSlot}
                 // The server button says it where its server is the one listed.
                 named={many && !(listed.length === 1 && listed[0].saved.key === one.key)}
+                onElsewhere={moveLaunch}
               />
             </Fragment>
           </ServerScope>
+        ) : null}
+        {elsewhere ? (
+          <ServerLauncher
+            key={elsewhere.server}
+            server={elsewhere.server}
+            request={elsewhere.request}
+            onPickServer={(server) => moveLaunch(server, elsewhere.request)}
+            onClose={() => setElsewhere(null)}
+          />
         ) : null}
         {exited.readers}
         {activities.readers}

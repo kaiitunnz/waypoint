@@ -22,6 +22,17 @@
   color: var(--faint);
 }
 
+/* The server button stands on the scope's line, a section's space below what is above it. */
+.server {
+  padding-top: 28px;
+}
+
+.named {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 12px;
+}
+
 .section {
   scroll-margin-top: 16px;
 }

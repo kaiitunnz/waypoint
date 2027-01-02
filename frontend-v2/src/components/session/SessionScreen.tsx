@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { postAction } from "@waypoint/web-core/api";
 import { assistantStrip, isAssistantAction, offersStarterPrompts } from "@waypoint/web-core/assistant";
@@ -105,9 +105,11 @@ interface SessionScreenProps {
   // Told the chosen view, where the caller outlives the screen.
   onViewChange?: (view: SessionView) => void;
   assistant?: AssistantSide;
+  // Beside a screen's fixed heading.
+  headingExtra?: ReactNode;
 }
 
-export function SessionScreen({ id, initialView, onViewChange, assistant }: SessionScreenProps) {
+export function SessionScreen({ id, initialView, onViewChange, assistant, headingExtra }: SessionScreenProps) {
   const chrome = screenChrome(assistant !== undefined);
   const pointer = usePointerUI();
   // What gives the message box the focus: the assistant's, or that of the fork this screen is new from.
@@ -693,6 +695,7 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
                     density={inlineDensity}
                     overflow={overflow}
                     heading={chrome.heading}
+                    headingExtra={headingExtra}
                   />
                 ) : (
                   <SessionBar
@@ -708,6 +711,7 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
                     view={viewSwitch}
                     overflow={overflow}
                     heading={chrome.heading}
+                    headingExtra={headingExtra}
                   />
                 )}
                 {body}

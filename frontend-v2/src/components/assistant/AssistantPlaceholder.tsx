@@ -1,5 +1,7 @@
 "use client";
 
+import type { ReactNode } from "react";
+
 import { ASSISTANT_CONFIG_EXAMPLE, ASSISTANT_MARK } from "@waypoint/web-core/assistant";
 import type { AssistantLoad } from "@waypoint/web-core/assistantStore";
 
@@ -16,10 +18,16 @@ function Mark() {
   );
 }
 
-export function AssistantPlaceholder({ load, onRetry }: { load: Exclude<AssistantLoad, "ready">; onRetry: () => void }) {
+interface AssistantPlaceholderProps {
+  load: Exclude<AssistantLoad, "ready">;
+  onRetry: () => void;
+  serverButton?: ReactNode;
+}
+
+export function AssistantPlaceholder({ load, onRetry, serverButton }: AssistantPlaceholderProps) {
   return (
     <>
-      <PageHeader title="Assistant" back={{ href: "/", label: "Sessions" }} />
+      <PageHeader title="Assistant" titleExtra={serverButton} back={{ href: "/", label: "Sessions" }} />
       <div className={styles.state}>
         {load === "loading" ? (
           <p className={styles.detail} role="status">

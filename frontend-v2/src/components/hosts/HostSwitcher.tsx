@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 
 import { serversButton } from "@waypoint/web-core/merged";
+import type { SavedServer } from "@waypoint/web-core/servers";
 
 import { ServerScope } from "@/components/shell/ServerScope";
 import { Flyout } from "@/components/ui/Flyout";
@@ -20,9 +21,18 @@ import { SshConnectDialog } from "./SshConnectDialog";
 import styles from "./HostSwitcher.module.css";
 import { SwitcherPanel, type SwitcherAsk } from "./SwitcherPanel";
 
-// The server button. Over a list of several servers (`lists`) it says which the list shows and opens
-// the panel that picks them; elsewhere it says the server on screen and opens the one to switch to.
-export function HostSwitcher({ lists = false }: { lists?: boolean }) {
+interface HostSwitcherProps {
+  // Over a list of several servers: the button says which the list shows, and its panel picks them.
+  lists?: boolean;
+  // On a page of one server: the button is about the server alone, not an SSH target of it.
+  page?: boolean;
+  // Runs once the tab has switched to another server.
+  onSwitched?: (server: SavedServer) => void;
+}
+
+// The server button. Where it is not over a list of several servers, it says the server on screen
+// and opens the one to switch to.
+export function HostSwitcher({ lists = false, ...props }: HostSwitcherProps) {
   const saved = useSavedServers();
   const listed = useListedServers();
   const fallback = useDefaultServer();
@@ -30,15 +40,15 @@ export function HostSwitcher({ lists = false }: { lists?: boolean }) {
   // The panel reads one server: the only one listed, else the one the app stands on.
   const alone = several && listed.length === 1 && listed[0].data ? listed[0].saved : null;
   const scope = (several ? (alone ?? fallback) : null)?.key;
-  if (!several || !scope) return <Switcher lists={false} />;
+  if (!several || !scope) return <Switcher lists={false} {...props} />;
   return (
     <ServerScope server={scope} fallback={null}>
-      <Switcher lists />
+      <Switcher lists {...props} />
     </ServerScope>
   );
 }
 
-function Switcher({ lists }: { lists: boolean }) {
+function Switcher({ lists = false, page = false, onSwitched }: HostSwitcherProps) {
   const shell = useShellData();
   const { connection, launchTargets } = shell;
   const saved = useSavedServers();
@@ -49,11 +59,13 @@ function Switcher({ lists }: { lists: boolean }) {
   const trigger = useRef<HTMLButtonElement>(null);
 
   const label = lists ? "Servers" : "Switch server";
-  const activeTarget = launchTargets.targets.find((target) => target.id === launchTargets.activeTargetId) ?? null;
+  const activeTarget = page ? null : (launchTargets.targets.find((target) => target.id === launchTargets.activeTargetId) ?? null);
   const sshBlocked = activeTarget?.auth === "password" && !activeTarget.connected;
   const lamp: { state: LampState; label: string } = sshBlocked
     ? { state: "error", label: "SSH disconnected" }
-    : connection === "open"
+    : shell.standing === "signed-out"
+      ? { state: "unknown", label: "Signed out" }
+      : connection === "open"
       ? // The lamp stands beside a chosen SSH target's name, so it answers for the target.
         { state: activeTarget ? sshLamp(activeTarget) : "online", label: "Live" }
       : { state: "working", label: "Connecting" };
@@ -101,7 +113,7 @@ function Switcher({ lists }: { lists: boolean }) {
         <Icon name="chevron-down" size={15} strokeWidth={2} />
       </button>
       <Flyout open={open} onClose={() => requestOpen(false)} triggerRef={trigger} title={label} width={380} flush>
-        <SwitcherPanel onDone={done} onAsk={setAsk} lists={lists} />
+        <SwitcherPanel onDone={done} onAsk={setAsk} lists={lists} page={page} onSwitched={onSwitched} />
       </Flyout>
       {ask && askedTarget ? (
         <SshConnectDialog

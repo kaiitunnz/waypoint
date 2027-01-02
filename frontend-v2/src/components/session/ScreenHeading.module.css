@@ -8,6 +8,13 @@
   font: inherit;
 }
 
+.row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
 .mark {
   flex: none;
   font-size: var(--f-title);

@@ -1,6 +1,5 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 
 import { useServerNow } from "@waypoint/web-core/hooks/useServerNow";
@@ -19,6 +18,7 @@ import type { SessionRecord } from "@waypoint/web-core/types";
 import { ActionChip } from "@/components/ui/ActionChip";
 import { Dialog } from "@/components/ui/Dialog";
 import { handleAuthFailure } from "@/lib/auth";
+import { useServerRouter } from "@/lib/server-router";
 import { useShowExited } from "@/lib/show-exited";
 import { usePointerUI } from "@/lib/layout";
 import { useSessionsData, useShellData } from "@/lib/shell-data";
@@ -32,7 +32,7 @@ import { EXITED_PAGE_SIZE } from "./useExitedSessions";
 
 // The session rail's rows, searched. Exited sessions page in from the server.
 export function SessionSwitcher({ onClose }: { onClose: () => void }) {
-  const router = useRouter();
+  const router = useServerRouter();
   const pointer = usePointerUI();
   const { host, token } = useShellData();
   const feed = useSessionsData();

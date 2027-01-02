@@ -11,18 +11,21 @@ import { useToolColoursAttribute } from "@/lib/tool-colours";
 
 import { AuthGate } from "./AuthGate";
 import { FileDropGuard } from "./FileDropGuard";
+import { ServerScope } from "./ServerScope";
 
 export function Providers({ children }: { children: ReactNode }) {
   useToolColoursAttribute();
   useKeyboardInsetVar();
   return (
-    <ToastProvider>
-      <PictureViewerProvider>
-        <TextFileProvider>
-          <FileDropGuard />
-          <AuthGate>{children}</AuthGate>
-        </TextFileProvider>
-      </PictureViewerProvider>
-    </ToastProvider>
+    <ServerScope>
+      <ToastProvider>
+        <PictureViewerProvider>
+          <TextFileProvider>
+            <FileDropGuard />
+            <AuthGate>{children}</AuthGate>
+          </TextFileProvider>
+        </PictureViewerProvider>
+      </ToastProvider>
+    </ServerScope>
   );
 }

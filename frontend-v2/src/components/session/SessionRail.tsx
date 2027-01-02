@@ -22,7 +22,7 @@ import { IconButton } from "@/components/ui/IconButton";
 import { usePointerUI } from "@/lib/layout";
 import { useShowExited } from "@/lib/show-exited";
 import { cx } from "@/lib/cx";
-import { useSessionsData } from "@/lib/shell-data";
+import { useSessionsData, useShellData } from "@/lib/shell-data";
 
 import { NewSessionButton } from "./newSession/NewSessionButton";
 import { PanelButton, type PanelControl } from "./PanelButton";
@@ -30,8 +30,8 @@ import styles from "./SessionRail.module.css";
 
 const SECTIONS: SwitcherSection[] = ["needs", "pinned", "live"];
 
-// The rail mounts again on every session switch; this is where it was scrolled to.
-let scrollTop = 0;
+// The rail mounts again on every session switch; this is where it was scrolled to, by server.
+const scrollTops = new Map<string, number>();
 
 interface RailRowProps {
   session: SessionRecord;
@@ -122,9 +122,10 @@ export function SessionRail({ currentId, catalog, onAction, control, onNewSessio
   const now = useServerNow();
   const [showExited, setShowExited] = useShowExited();
   const scroller = useRef<HTMLDivElement>(null);
+  const { host } = useShellData();
   useLayoutEffect(() => {
-    if (scroller.current) scroller.current.scrollTop = scrollTop;
-  }, []);
+    if (scroller.current) scroller.current.scrollTop = scrollTops.get(host) ?? 0;
+  }, [host]);
 
   const entries = useMemo(
     () => rankSessionsForSwitcher(feed.visible, feed.askSessionIds, ""),
@@ -186,7 +187,7 @@ export function SessionRail({ currentId, catalog, onAction, control, onNewSessio
         </IconButton>
         <NewSessionButton onNewSession={onNewSession} />
       </div>
-      <div ref={scroller} className={styles.scroll} onScroll={(event) => (scrollTop = event.currentTarget.scrollTop)}>
+      <div ref={scroller} className={styles.scroll} onScroll={(event) => scrollTops.set(host, event.currentTarget.scrollTop)}>
         <SessionListFailed line className={styles.failed} />
         {SECTIONS.map((section) => {
           const sessions = grouped[section];

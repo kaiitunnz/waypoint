@@ -1,13 +1,13 @@
 "use client";
 
 import { useCallback, useMemo } from "react";
-import { useRouter } from "next/navigation";
 
 import { ApiError } from "@waypoint/web-core/api";
 import { titledSentence } from "@waypoint/web-core/errors";
 import { sessionHref } from "@waypoint/web-core/shellNav";
 
 import { useToast } from "@/components/ui/Toast";
+import { useServerRouter } from "@/lib/server-router";
 
 import { useSayFailure } from "./useSayFailure";
 
@@ -23,7 +23,7 @@ export interface FormFailure {
 export function useFormFailure(key: string) {
   const { dismiss } = useToast();
   const sayFailure = useSayFailure();
-  const router = useRouter();
+  const router = useServerRouter();
   const clear = useCallback(() => dismiss(key), [dismiss, key]);
   const say = useCallback(
     (error: unknown, { title, retry }: FormFailure) => {

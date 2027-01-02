@@ -1,6 +1,6 @@
 "use client";
 
-import { useRouter, useSelectedLayoutSegment } from "next/navigation";
+import { useSelectedLayoutSegment } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, type CSSProperties, type ReactNode } from "react";
 
 import { useResizablePane } from "@waypoint/web-core/hooks/useResizablePane";
@@ -11,6 +11,7 @@ import { AskLocksProvider } from "@/components/sessions/AskLocks";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { cx } from "@/lib/cx";
 import { useMultiColumn } from "@/lib/layout";
+import { useServerRouter } from "@/lib/server-router";
 
 import { NeedsYouContext } from "./NeedsYouContext";
 import { QueuePane } from "./QueuePane";
@@ -30,7 +31,7 @@ const QUEUE_WIDTH: PaneWidthConfig = {
 // Both panes stay mounted in every layout, so a half-written answer survives a resize
 // and the queue keeps its place.
 export function NeedsYouScreen({ children }: { children: ReactNode }) {
-  const router = useRouter();
+  const router = useServerRouter();
   const segment = useSelectedLayoutSegment();
   const selected = segment ? decodeNeedsId(segment) : null;
   const columns = useMultiColumn();

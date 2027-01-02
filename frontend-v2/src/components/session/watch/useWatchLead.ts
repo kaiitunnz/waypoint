@@ -8,14 +8,23 @@ import type { ContextWatchSummary, SessionRecord } from "@waypoint/web-core/type
 
 import { useSessionsData, useShellData } from "@/lib/shell-data";
 
-// What was last read for each lead outside the feed, kept across the surfaces that mount and
-// unmount a lead line, so a reopened popover names the lead at once while it reads again.
-const READ = new Map<string, SessionRecord | null>();
+// What was last read for each lead outside the feed, by server, kept across the surfaces that
+// mount and unmount a lead line, so a reopened popover names the lead at once while it reads again.
+const READ = new Map<string, Map<string, SessionRecord | null>>();
+
+const readFrom = (host: string) => {
+  let leads = READ.get(host);
+  if (!leads) {
+    leads = new Map();
+    READ.set(host, leads);
+  }
+  return leads;
+};
 
 export function useWatchLead(summary: ContextWatchSummary, sessionId: string | null): LeadLookup {
   const { host, token } = useShellData();
   const { sessions, historyRevision } = useSessionsData();
-  const [fetched, setFetched] = useState<ReadonlyMap<string, SessionRecord | null>>(() => new Map(READ));
+  const [fetched, setFetched] = useState<ReadonlyMap<string, SessionRecord | null>>(() => new Map(readFrom(host)));
   const leadId = summary.lead_id;
   const gone = Boolean(summary.lead_gone);
   const needsRead = leadNeedsRead(sessions, leadId, sessionId);
@@ -27,8 +36,8 @@ export function useWatchLead(summary: ContextWatchSummary, sessionId: string | n
     let cancelled = false;
     fetchSessionsByIds(host, token, [leadId])
       .then((records) => {
-        READ.set(leadId, records[0] ?? null);
-        if (!cancelled) setFetched(new Map(READ));
+        const leads = readFrom(host).set(leadId, records[0] ?? null);
+        if (!cancelled) setFetched(new Map(leads));
       })
       .catch(() => undefined);
     return () => {

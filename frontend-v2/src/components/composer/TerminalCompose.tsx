@@ -1,6 +1,5 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useId, useRef, useState, type KeyboardEvent } from "react";
 
 import { isAuthError } from "@waypoint/web-core/api";
@@ -16,6 +15,7 @@ import type { SessionRecord } from "@waypoint/web-core/types";
 import { handleAuthFailure } from "@/lib/auth";
 import { cx } from "@/lib/cx";
 import { usePointerUI } from "@/lib/layout";
+import { useServerRouter } from "@/lib/server-router";
 import { useShellData } from "@/lib/shell-data";
 
 import styles from "./Composer.module.css";
@@ -63,7 +63,7 @@ export function TerminalCompose({
   onScheduled,
 }: TerminalComposeProps) {
   const { host, token } = useShellData();
-  const router = useRouter();
+  const router = useServerRouter();
   const pointer = usePointerUI();
   // Folded, unless the box it replaces had the focus or the person's own clear or switch asks for it.
   const [open, setOpen] = useState(() => handoff?.wants(sessionId) ?? false);

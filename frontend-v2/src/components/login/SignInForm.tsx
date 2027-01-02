@@ -38,6 +38,7 @@ const PROBE_LAMP: Record<ProbeStatus, LampState> = {
   checking: "unknown",
   reachable: "online",
   unreachable: "error",
+  "needs-https": "offline",
 };
 
 export function SignInForm({

@@ -1,6 +1,5 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 
 import { postAction } from "@waypoint/web-core/api";
@@ -53,6 +52,7 @@ import { handleAuthFailure } from "@/lib/auth";
 import { cx } from "@/lib/cx";
 import { usePointerUI } from "@/lib/layout";
 import { useLocalSetting } from "@/lib/local-setting";
+import { useServerRouter } from "@/lib/server-router";
 import { useSessionsData, useShellData } from "@/lib/shell-data";
 import { useTrimLimit } from "@/lib/transcript-trim";
 import { useFailureToast } from "@/lib/useFailureToast";
@@ -117,7 +117,7 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
   const [railFolded, setRailFolded] = useState(false);
   const panels = useSessionPanels(railFolded, chrome.rail);
   const [measureConversation, narrowHeader] = useElementWidth(isNarrowHeader, false);
-  const router = useRouter();
+  const router = useServerRouter();
   const { host, token } = useShellData();
   const feed = useSessionsData();
   const switcher = useSwitcher();

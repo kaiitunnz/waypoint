@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
 
 import { forkSession } from "@waypoint/web-core/api";
 import { ComposerHandoff } from "@waypoint/web-core/session/composerHandoff";
@@ -11,6 +10,7 @@ import type { ForkPoints } from "@waypoint/web-core/types";
 import { useErrorDialogs } from "@/components/errors/ErrorDialogs";
 import { useFormFailure } from "@/components/errors/useFormFailure";
 import { usePointerUI } from "@/lib/layout";
+import { useServerRouter } from "@/lib/server-router";
 import { useShellData } from "@/lib/shell-data";
 import { useMountedRef } from "@/lib/useMountedRef";
 
@@ -28,7 +28,7 @@ interface ForkThen {
 // A person who has left meanwhile stays where they went. False when the fork failed.
 export function useForkSession(sessionId: string) {
   const { host, token } = useShellData();
-  const router = useRouter();
+  const router = useServerRouter();
   const { say, clear } = useFormFailure(`fork:${sessionId}`);
   const { connected } = useErrorDialogs();
   const pointer = usePointerUI();

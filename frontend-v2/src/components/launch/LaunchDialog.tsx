@@ -1,6 +1,5 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useCallback, useMemo, useState, type RefObject } from "react";
 
 import { attachTmux, createSchedule, createSession } from "@waypoint/web-core/api";
@@ -25,6 +24,7 @@ import { useToast } from "@/components/ui/Toast";
 import { handleAuthFailure } from "@/lib/auth";
 import { cx } from "@/lib/cx";
 import { useMultiColumn, usePointerUI } from "@/lib/layout";
+import { useServerRouter } from "@/lib/server-router";
 import { useShellData } from "@/lib/shell-data";
 import { useLatestCallback } from "@/lib/useLatestCallback";
 import { useMountedRef } from "@/lib/useMountedRef";
@@ -118,7 +118,7 @@ function LaunchSurface({
   fill,
 }: Omit<LaunchDialogProps, "request"> & { request: LaunchRequest }) {
   const { host, token, launchTargets } = useShellData();
-  const router = useRouter();
+  const router = useServerRouter();
   const { toast } = useToast();
   const pointer = usePointerUI();
   const wide = useMultiColumn();

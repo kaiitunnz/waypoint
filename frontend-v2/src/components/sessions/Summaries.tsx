@@ -30,12 +30,15 @@ export function LimitsStrip({
   now,
   catalog,
   heading,
+  onLeave,
 }: {
   usage: UsageSummaryState;
   now: number;
   catalog: BackendCatalog | null;
   // Stands over the strip where the strip shows.
   heading?: ReactNode;
+  // Runs as a link here is followed.
+  onLeave?: () => void;
 }) {
   const top = usage.buckets ? mostConstrainedWindow(usage.buckets, catalog, now) : null;
   if (!top) return null;
@@ -43,7 +46,7 @@ export function LimitsStrip({
   return (
     <>
       {heading}
-      <Link href="/telemetry" className={styles.strip}>
+      <Link href="/telemetry" className={styles.strip} onNavigate={onLeave}>
       {top.source === null ? (
         <span className={styles.who}>{top.accountLabel}</span>
       ) : (
@@ -68,10 +71,12 @@ export function LimitsReadout({
   usage,
   now,
   catalog,
+  onLeave,
 }: {
   usage: UsageSummaryState;
   now: number;
   catalog: BackendCatalog | null;
+  onLeave?: () => void;
 }) {
   const buckets = usage.buckets ? orderBucketsWorstFirst(usage.buckets) : [];
   return (
@@ -88,7 +93,9 @@ export function LimitsReadout({
             >
               <Icon name="refresh" size={16} />
             </IconButton>
-            <Link href="/telemetry">Usage</Link>
+            <Link href="/telemetry" onNavigate={onLeave}>
+              Usage
+            </Link>
           </span>
         }
       />
@@ -179,14 +186,28 @@ export function ScheduledSummaryList({ summary, now, onOpen }: ScheduledSummaryL
   );
 }
 
-export function BoardSummaryCard({ summary, hideEmpty }: { summary: BoardSummary | null; hideEmpty?: boolean }) {
+interface BoardSummaryCardProps {
+  summary: BoardSummary | null;
+  now: number;
+  hideEmpty?: boolean;
+  onLeave?: () => void;
+}
+
+export function BoardSummaryCard({ summary, now, hideEmpty, onLeave }: BoardSummaryCardProps) {
   // Nothing to say on a small screen where the Board tab is one tap away.
   if (hideEmpty && (summary === null || (summary.kind === "channels" && summary.summary.channels === 0))) {
     return null;
   }
   return (
     <section>
-      <SectionHeading title="Board" action={<Link href="/board">Open board</Link>} />
+      <SectionHeading
+        title="Board"
+        action={
+          <Link href="/board" onNavigate={onLeave}>
+            Open board
+          </Link>
+        }
+      />
       {summary === null ? null : summary.kind === "tickets" ? (
         <div className={styles.counts}>
           <Count value={summary.counts.needYou} label="need you" attention />
@@ -201,7 +222,7 @@ export function BoardSummaryCard({ summary, hideEmpty }: { summary: BoardSummary
           {summary.summary.channels} {summary.summary.channels === 1 ? "channel" : "channels"},{" "}
           {summary.summary.posts} {summary.summary.posts === 1 ? "post" : "posts"}
           {summary.summary.lastActivity ? (
-            <span className={styles.faint}> · {formatRelativeTime(summary.summary.lastActivity)}</span>
+            <span className={styles.faint}> · {formatRelativeTime(summary.summary.lastActivity, now)}</span>
           ) : null}
         </p>
       )}

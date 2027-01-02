@@ -15,6 +15,7 @@ import { summarizeScheduled } from "@waypoint/web-core/usageSummary";
 import { LaunchDialog, type LaunchRequest } from "@/components/launch/LaunchDialog";
 import { StartFromPreset } from "@/components/launch/StartFromPreset";
 import { ScheduledSheet } from "@/components/scheduled/ScheduledSheet";
+import { switchServer, useAuth } from "@/lib/auth";
 import { useSessionsData, useShellData } from "@/lib/shell-data";
 
 import styles from "./SessionsHome.module.css";
@@ -73,17 +74,20 @@ export function HomeServer({ ref, phone, searching, stripSlot, summariesSlot, na
   const openScheduled = () => setScheduledOpen(true);
 
   const name = named ? <p className={styles.on}>On {saved.name}</p> : null;
+  // The pages linked from here show the tab's server, which moves to this one with the press.
+  const { current } = useAuth();
+  const onLeave = current && current.key !== key ? () => switchServer(key) : undefined;
   const summarized = scheduled.total > 0 || !(board === null || (board.kind === "channels" && board.summary.channels === 0));
 
   return (
     <>
-      {phone && stripSlot ? createPortal(<LimitsStrip usage={usage} now={now} catalog={catalog} heading={name} />, stripSlot) : null}
+      {phone && stripSlot ? createPortal(<LimitsStrip usage={usage} now={now} catalog={catalog} heading={name} onLeave={onLeave} />, stripSlot) : null}
       {phone && !searching && summariesSlot
         ? createPortal(
             <div className={styles.summaries}>
               {summarized ? name : null}
               <ScheduledSummaryList summary={scheduled} now={now} onOpen={openScheduled} />
-              <BoardSummaryCard summary={board} hideEmpty />
+              <BoardSummaryCard summary={board} now={now} hideEmpty onLeave={onLeave} />
             </div>,
             summariesSlot,
           )
@@ -100,9 +104,9 @@ export function HomeServer({ ref, phone, searching, stripSlot, summariesSlot, na
                 onOpen={openLaunch}
               />
             ) : null}
-            <LimitsReadout usage={usage} now={now} catalog={catalog} />
+            <LimitsReadout usage={usage} now={now} catalog={catalog} onLeave={onLeave} />
             <ScheduledSummaryList summary={scheduled} now={now} onOpen={openScheduled} />
-            <BoardSummaryCard summary={board} />
+            <BoardSummaryCard summary={board} now={now} onLeave={onLeave} />
           </div>
         </aside>
       )}

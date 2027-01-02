@@ -3531,6 +3531,10 @@ class SessionRuntime:
         the session exists (reattached if exited) and every attachment resolves."""
         session = self.require_drivable(session_id)
         if session.status in {SessionStatus.EXITED, SessionStatus.ERROR}:
+            # A linked server's message reopens nothing, by whatever path it got
+            # here. The human's release of one may.
+            if isinstance(request, PeerInputRequest) and not request.released:
+                self.held.refuse_ended(session)
             session = await self._reattach_session(session)
         attachments = self.resolve_attachments(session.id, request.attachments)
         return PreparedInput(session=session, request=request, attachments=attachments)

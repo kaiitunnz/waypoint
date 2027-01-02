@@ -1820,6 +1820,8 @@ class PeerInputRequest(SessionInputRequest):
     # Both set while the message is being taken in, for its receipt.
     message_id: str | None = None
     can_reply: bool = False
+    # The human released it from the queue, which may reopen an ended session.
+    released: bool = False
 
 
 class ShellInputRequest(SessionInputRequest):

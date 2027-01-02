@@ -20,6 +20,10 @@ class TmuxError(RuntimeError):
     pass
 
 
+class ProcessTableError(TmuxError):
+    """The machine's processes cannot be listed."""
+
+
 def _tmux_literal(text: str) -> str:
     # tmux treats an argument ending in ";" as a command separator; "\;" is a
     # literal one.
@@ -151,21 +155,27 @@ class TmuxAdapter:
 
     async def foreground_programs(self, target: str) -> list[str]:
         """The names of the programs in the pane's foreground process group, which
-        is what reads its keys. Raises where the pane is dead or gone.
+        is what reads its keys. Raises where the pane is dead or gone, and where
+        there is no telling.
 
         The process table is asked, as tmux cannot name them on every kernel."""
         state = await self.describe_target(target)
         if state.pane_dead or state.pane_pid is None:
             raise TmuxError(f"nothing runs in {target}")
-        process = await asyncio.create_subprocess_exec(
-            "ps",
-            "-A",
-            "-o",
-            "pid=,pgid=,tpgid=,comm=",
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.DEVNULL,
-        )
+        try:
+            process = await asyncio.create_subprocess_exec(
+                "ps",
+                "-A",
+                "-o",
+                "pid=,pgid=,tpgid=,comm=",
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL,
+            )
+        except OSError as exc:
+            raise ProcessTableError(f"cannot run ps: {exc}") from exc
         output, _ = await process.communicate()
+        if process.returncode != 0:
+            raise ProcessTableError(f"ps exited with {process.returncode}")
         rows = [
             fields
             for line in output.decode(errors="replace").splitlines()

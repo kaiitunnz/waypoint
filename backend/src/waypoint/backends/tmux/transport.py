@@ -25,7 +25,7 @@ from waypoint.backends.base import (
     PaneTypingSpec,
 )
 from waypoint.backends.registry import get_registry
-from waypoint.backends.tmux.adapter import TmuxError
+from waypoint.backends.tmux.adapter import ProcessTableError, TmuxError
 from waypoint.schemas import (
     SessionInputRequest,
     SessionRecord,
@@ -80,6 +80,7 @@ class TmuxTransport(TransportAdapter):
         self._runtime = runtime
         # One write at a time per pane: concurrent sends garble it.
         self._input_locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
+        self._warned_no_process_table = False
 
     @property
     def adapter(self):
@@ -131,30 +132,29 @@ class TmuxTransport(TransportAdapter):
         plugin = self._runtime.registry.get(session.backend)
         return plugin.pane_typing_spec() if isinstance(plugin, PaneTypedInput) else None
 
-    async def input_reaches_agent(
-        self,
-        session: SessionRecord,
-        *,
-        attempts: int = 20,
-        poll_seconds: float = 0.3,
-    ) -> bool:
+    async def input_reaches_agent(self, session: SessionRecord) -> bool:
         target = self._target(session)
         try:
-            # A booting agent draws its input box late.
-            for _ in range(attempts):
-                programs = await self.adapter.foreground_programs(target)
-                # A launch shell may wait in front beside its agent, so a shell
-                # only counts where nothing else reads the keys.
-                if all(name in _SHELLS for name in programs):
-                    return False
-                if self._shows_input_box(
-                    session, await self.adapter.capture_snapshot(target)
-                ):
-                    return True
-                await asyncio.sleep(poll_seconds)
+            programs = await self.adapter.foreground_programs(target)
+            # A launch shell may wait in front beside its agent, so a shell only
+            # counts where nothing else reads the keys.
+            if all(name in _SHELLS for name in programs):
+                return False
+            # One look: whoever holds the message looks again.
+            screen = await self.adapter.capture_snapshot(target)
+        except ProcessTableError as exc:
+            if not self._warned_no_process_table:
+                self._warned_no_process_table = True
+                log.warning(
+                    "linked messages stay held for terminal sessions, as there is "
+                    "no telling what a pane runs: %s",
+                    exc,
+                )
+            return False
         except TmuxError as exc:
             log.info("cannot read the pane of %s: %s", session.id, exc)
-        return False
+            return False
+        return self._shows_input_box(session, screen)
 
     def _shows_input_box(self, session: SessionRecord, screen: str) -> bool:
         confirmer = self._confirmer(session)

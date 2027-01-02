@@ -3,14 +3,18 @@ to take it: behind an agent that ended, a pane may hold a shell, which would run
 message as commands."""
 
 import asyncio
+import logging
 import shutil
 import tempfile
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from waypoint.backends.tmux.adapter import TmuxTarget
+from waypoint.backends.tmux.transport import TmuxTransport
 from waypoint.links.records import Incoming, Link
 from waypoint.runtime import SessionRuntime
 from waypoint.schemas import (
@@ -156,6 +160,61 @@ async def test_an_agent_that_is_there_takes_the_message(
 
     assert isinstance(sent, SessionRecord)
     await until(lambda: _shows("hello"))
+
+
+async def test_a_pane_with_no_input_box_is_looked_at_once(
+    runtime: SessionRuntime, tmux_server: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session = await terminal_session(runtime, tmux_server, "echo loading; exec cat")
+    await until(lambda: _shows("loading"))
+    transport = runtime.transport_for(session)
+    assert isinstance(transport, TmuxTransport)
+    capture = transport.adapter.capture_snapshot
+    looks: list[str] = []
+
+    async def looked(target: str) -> str:
+        looks.append(target)
+        return await capture(target)
+
+    monkeypatch.setattr(transport.adapter, "capture_snapshot", looked)
+
+    # Whoever holds the message looks again; the send lock is not held for it.
+    assert not await transport.input_reaches_agent(session)
+    assert len(looks) == 1
+
+
+@pytest.mark.parametrize("failure", ["missing", "failing"])
+async def test_without_a_process_table_no_pane_takes_a_message(
+    runtime: SessionRuntime,
+    tmux_server: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    failure: str,
+) -> None:
+    session = await terminal_session(runtime, tmux_server, f"echo '{MARK}'; exec cat")
+    transport = runtime.transport_for(session)
+    assert isinstance(transport, TmuxTransport)
+    spawn = asyncio.create_subprocess_exec
+
+    async def live(target: str) -> TmuxTarget:
+        return TmuxTarget("s1", "0", "%0", "/", False, 123)
+
+    async def without_ps(program: str, *args: str, **kwargs: Any) -> Any:
+        if program != "ps":
+            return await spawn(program, *args, **kwargs)
+        if failure == "missing":
+            raise FileNotFoundError(program)
+        return await spawn("false", **kwargs)
+
+    monkeypatch.setattr(transport.adapter, "describe_target", live)
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", without_ps)
+
+    with caplog.at_level(logging.WARNING):
+        assert not await transport.input_reaches_agent(session)
+        assert not await transport.input_reaches_agent(session)
+
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1
 
 
 async def _shows(text: str) -> bool:

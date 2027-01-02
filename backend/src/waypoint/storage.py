@@ -4475,14 +4475,19 @@ class Storage:
         return {row["session_id"] for row in rows}
 
     @_synchronized
-    def has_held_messages(self, session_id: str, reason: HeldReason) -> bool:
+    def has_held_messages(
+        self, session_id: str, reason: HeldReason, *, linked: bool = True
+    ) -> bool:
+        """Whether a message is held for ``reason``. Without ``linked``, those a
+        linked server sent are left out."""
+        query = (
+            "SELECT 1 FROM held_messages WHERE session_id = ? "
+            "AND json_extract(body, '$.hold_reason') = ?"
+        )
+        if not linked:
+            query += " AND json_extract(body, '$.peer_sender') IS NULL"
         return (
-            self.connection.execute(
-                "SELECT 1 FROM held_messages WHERE session_id = ? "
-                "AND json_extract(body, '$.hold_reason') = ?",
-                (session_id, reason),
-            ).fetchone()
-            is not None
+            self.connection.execute(query, (session_id, reason)).fetchone() is not None
         )
 
     @_synchronized

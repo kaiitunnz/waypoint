@@ -1,20 +1,23 @@
 """The held queue with a linked server's messages: none outlives its link."""
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from link_pair import FakeAgent
 from waypoint.links.records import Incoming, Link
 from waypoint.refusals import RefusalError
 from waypoint.runtime import PreparedInput, SessionRuntime
 from waypoint.schemas import (
     HeldMessageOrigin,
+    HeldReason,
     PeerInputRequest,
     PeerSender,
+    SessionInputRequest,
     SessionRecord,
     SessionSource,
     SessionStatus,
@@ -28,7 +31,7 @@ OTHER = "c" * 32
 
 
 @pytest.fixture
-def runtime(tmp_path: Path) -> SessionRuntime:
+async def runtime(tmp_path: Path) -> AsyncIterator[SessionRuntime]:
     settings = Settings(data_dir=tmp_path / "data")
     settings.ensure_dirs()
     runtime = SessionRuntime(settings, Storage(settings.database_path))
@@ -50,7 +53,8 @@ def runtime(tmp_path: Path) -> SessionRuntime:
         )
     )
     link(runtime, PEER, "build-box")
-    return runtime
+    yield runtime
+    await runtime.held.stop()
 
 
 def link(runtime: SessionRuntime, server_id: str, name: str) -> None:
@@ -159,3 +163,114 @@ async def test_dropping_a_server_takes_only_its_messages(
     await runtime.held.drop_from(PEER)
 
     assert held_texts(runtime) == ["other"]
+
+
+class Boxless(FakeAgent):
+    """A pane that shows no input box the recogniser knows."""
+
+    async def input_reaches_agent(self, session: SessionRecord) -> bool:
+        return False
+
+
+def use(
+    runtime: SessionRuntime, monkeypatch: pytest.MonkeyPatch, agent: FakeAgent
+) -> list[tuple[str, str]]:
+    monkeypatch.setattr(runtime, "transport_for", lambda session: agent)
+    return agent.handed
+
+
+async def hold(
+    runtime: SessionRuntime,
+    request: SessionInputRequest,
+    reason: HeldReason = HeldReason.DIALOG,
+) -> None:
+    await runtime.held._hold("s1", request, HeldMessageOrigin.AGENT, reason)
+
+
+def reopens(runtime: SessionRuntime, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    reopened: list[str] = []
+
+    async def reopen(session: SessionRecord) -> SessionRecord:
+        reopened.append(session.id)
+        return runtime.storage.update_session("s1", status=SessionStatus.IDLE)
+
+    monkeypatch.setattr(runtime, "_reattach_session", reopen)
+    return reopened
+
+
+async def test_a_session_that_ends_as_its_held_message_goes_out_is_not_reopened(
+    runtime: SessionRuntime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    agent = FakeAgent()
+    handed = use(runtime, monkeypatch, agent)
+    reopened = reopens(runtime, monkeypatch)
+
+    async def ends_as_it_is_probed(session: SessionRecord) -> bool:
+        runtime.storage.update_session("s1", status=SessionStatus.EXITED)
+        return False
+
+    monkeypatch.setattr(agent, "input_blocked", ends_as_it_is_probed)
+    await hold(runtime, message())
+    await runtime.held._release_auto("s1")
+
+    assert reopened == [] and handed == []
+    assert held_texts(runtime) == ["hello"]
+
+
+async def test_the_humans_release_reopens_an_ended_session(
+    runtime: SessionRuntime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    handed = use(runtime, monkeypatch, FakeAgent())
+    reopened = reopens(runtime, monkeypatch)
+    await hold(runtime, message())
+    runtime.storage.update_session("s1", status=SessionStatus.EXITED)
+
+    await runtime.held.release_all("s1")
+
+    assert reopened == ["s1"] and handed == [("s1", "hello")]
+
+
+async def test_a_link_message_waiting_for_its_agent_holds_no_send_back(
+    runtime: SessionRuntime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    handed = use(runtime, monkeypatch, Boxless())
+
+    await runtime.held.deliver("s1", message("theirs"), HeldMessageOrigin.AGENT)
+    await runtime.held.deliver(
+        "s1", SessionInputRequest(text="scheduled"), HeldMessageOrigin.SCHEDULE
+    )
+    await runtime.held.deliver(
+        "s1", SessionInputRequest(text="an agent's"), HeldMessageOrigin.AGENT
+    )
+    # Another link message keeps its place behind the one that waits.
+    await runtime.held.deliver("s1", message("theirs too"), HeldMessageOrigin.AGENT)
+
+    assert [text for _, text in handed] == ["scheduled", "an agent's"]
+    assert held_texts(runtime) == ["theirs", "theirs too"]
+
+
+async def test_a_send_passes_a_link_message_still_held_from_a_restore(
+    runtime: SessionRuntime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    handed = use(runtime, monkeypatch, Boxless())
+    await hold(runtime, message("theirs"), HeldReason.RESTORE)
+
+    await runtime.held.deliver(
+        "s1", SessionInputRequest(text="scheduled"), HeldMessageOrigin.SCHEDULE
+    )
+
+    assert [text for _, text in handed] == ["scheduled"]
+
+
+async def test_the_drain_passes_a_link_message_that_waits_for_its_agent(
+    runtime: SessionRuntime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    handed = use(runtime, monkeypatch, Boxless())
+    await hold(runtime, message("theirs"))
+    await hold(runtime, SessionInputRequest(text="mine"))
+    await hold(runtime, message("theirs too"))
+
+    await runtime.held._release_auto("s1")
+
+    assert [text for _, text in handed] == ["mine"]
+    assert held_texts(runtime) == ["theirs", "theirs too"]

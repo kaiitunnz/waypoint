@@ -137,9 +137,10 @@ class HeldQueue:
         else:
             async with self._send_locks[session_id]:
                 session = self._runtime.get_session(session_id)
+                linked = isinstance(request, PeerInputRequest)
                 if isinstance(request, PeerInputRequest):
-                    # Again with nothing awaited before the send, so it cannot
-                    # reopen what ended while this one waited its turn.
+                    # Again, as the link or the session may have ended while
+                    # this one waited its turn.
                     self.refuse_unlinked(request.peer_sender)
                     self.refuse_ended(session)
                 if session.focus:
@@ -149,9 +150,9 @@ class HeldQueue:
                 if not wake:
                     # An unavailable session queues no send either.
                     self._runtime.availability.require(session)
-                queued = self._queued_behind_restore(session)
+                queued = self._queued_behind_restore(session, linked)
                 occupied = False
-                if not queued and await self._deliverable_now(session, wake):
+                if not queued and await self._deliverable_now(session, wake, linked):
                     started = datetime.now(UTC)
                     try:
                         delivered = await self._runtime.handle_input(
@@ -242,16 +243,24 @@ class HeldQueue:
             # The send stays held for the next reconnect.
             log.warning("could not reopen session %s: %s", session_id, exc.detail)
 
-    def _queued_behind_restore(self, session: SessionRecord) -> bool:
+    def _queued_behind_restore(self, session: SessionRecord, linked: bool) -> bool:
         """Whether a send waits for a restore, or behind sends still held from
-        one."""
+        one. Only a linked server's waits behind another of those."""
         return self._runtime.restores.holds_sends(session.id) or (
-            self._runtime.storage.has_held_messages(session.id, HeldReason.RESTORE)
+            self._runtime.storage.has_held_messages(
+                session.id, HeldReason.RESTORE, linked=linked
+            )
         )
 
-    async def _deliverable_now(self, session: SessionRecord, wake: bool) -> bool:
-        # Queue behind items waiting on a dialog so delivery keeps its order.
-        if self._runtime.storage.has_held_messages(session.id, HeldReason.DIALOG):
+    async def _deliverable_now(
+        self, session: SessionRecord, wake: bool, linked: bool
+    ) -> bool:
+        # Queue behind items waiting on a dialog so delivery keeps its order. A
+        # linked server's message may be waiting for its agent instead, so no
+        # other send queues behind it: a dialog holds them by itself.
+        if self._runtime.storage.has_held_messages(
+            session.id, HeldReason.DIALOG, linked=linked
+        ):
             return False
         if not wake:
             return True
@@ -314,7 +323,7 @@ class HeldQueue:
         if record is None:
             raise _not_found()
         async with self._send_locks[record.session_id]:
-            await self._deliver_claimed(record)
+            await self._deliver_claimed(record, released=True)
         return self._runtime.get_session(record.session_id)
 
     async def release_all(self, session_id: str) -> SessionRecord:
@@ -323,7 +332,7 @@ class HeldQueue:
             for held in self._runtime.storage.list_held_messages(session_id):
                 record = self._runtime.storage.take_held_message(held.id)
                 if record is not None:
-                    await self._deliver_claimed(record)
+                    await self._deliver_claimed(record, released=True)
         return self._runtime.get_session(session_id)
 
     async def cancel(self, held_id: str) -> None:
@@ -406,8 +415,13 @@ class HeldQueue:
         ):
             return
         async with self._send_locks[session_id]:
+            # A linked server's messages wait for the agent to be there to take
+            # them, in order among themselves. What else is held goes past.
+            agent_away = False
             for held in self._runtime.storage.list_held_messages(session_id):
-                if held.hold_reason.manual:
+                if held.hold_reason.manual or (
+                    agent_away and held.peer_sender is not None
+                ):
                     continue
                 current = self._runtime.storage.get_session(session_id)
                 # A restart or close can begin while an earlier item goes out.
@@ -434,13 +448,14 @@ class HeldQueue:
                     self._unready_since.pop(session_id, None)
                     self._retry_later(session_id)
                     break
-                if not await (
-                    transport.ready_for_input(session)
-                    if held.peer_sender is None
-                    else transport.input_reaches_agent(session)
-                ):
+                if held.peer_sender is None:
+                    if not await transport.ready_for_input(session):
+                        self._await_input_box(session_id)
+                        break
+                elif not await transport.input_reaches_agent(session):
                     self._await_input_box(session_id)
-                    break
+                    agent_away = True
+                    continue
                 self._unready_since.pop(session_id, None)
                 # Read again: a hold can land while the transport is probed.
                 if self._runtime.scheduler.is_held():
@@ -460,7 +475,13 @@ class HeldQueue:
                     # The items behind it wait while its text is in the input.
                     self._retry_later(session_id)
                     break
-                except Exception:
+                except Exception as exc:
+                    if (
+                        isinstance(exc, RefusalError)
+                        and exc.code == "link-session-ended"
+                    ):
+                        # It ended as it was probed. The message stays held.
+                        break
                     log.exception(
                         "held message delivery failed", extra={"held": record.id}
                     )
@@ -513,7 +534,9 @@ class HeldQueue:
         for session_id in {record.session_id for record in records}:
             await self._publish(session_id)
 
-    async def _deliver_claimed(self, record: HeldMessageRecord) -> None:
+    async def _deliver_claimed(
+        self, record: HeldMessageRecord, released: bool = False
+    ) -> None:
         self._in_flight[record.id] = record.session_id
         request: SessionInputRequest
         if record.shell:
@@ -521,7 +544,9 @@ class HeldQueue:
                 text=record.text, sender_session_id=record.sender_session_id
             )
         elif record.peer_sender is not None:
-            request = PeerInputRequest(text=record.text, peer_sender=record.peer_sender)
+            request = PeerInputRequest(
+                text=record.text, peer_sender=record.peer_sender, released=released
+            )
         else:
             request = SessionInputRequest(
                 text=record.text,

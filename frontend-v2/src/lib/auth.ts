@@ -4,11 +4,10 @@
 
 import { useSyncExternalStore } from "react";
 
-import { onTokenRefused, signOutToken } from "@waypoint/web-core/api";
-import { describeHost } from "@waypoint/web-core/hostPicker";
-import { sameOrigin, serverStore, type SavedServer, type ServersSnapshot } from "@waypoint/web-core/servers";
+import { fetchServerInfo, login, onTokenRefused, signOutToken } from "@waypoint/web-core/api";
+import { writeRecentHost } from "@waypoint/web-core/recentHosts";
+import { serverStore, type SavedServer, type ServersSnapshot } from "@waypoint/web-core/servers";
 import { readSavedHost } from "@waypoint/web-core/store";
-import type { ServerInfo } from "@waypoint/web-core/types";
 
 export interface AuthState {
   // False until the browser has been read; the server render and hydration show nothing.
@@ -18,20 +17,19 @@ export interface AuthState {
   token: string;
   // A line the sign-in screen shows: why the person is signed out.
   notice: string;
-  // What the server on screen is called.
-  hostName: string;
+  // The server this tab showed has left the list.
+  gone: boolean;
   servers: SavedServer[];
   // The saved server on screen, its sign-in run out or not.
   current: SavedServer | null;
 }
 
-const SERVER_STATE: AuthState = { ready: false, host: "", token: "", notice: "", hostName: "", servers: [], current: null };
+// A sign-in that gets no answer fails after this long.
+const CONNECT_TIMEOUT_MS = 15_000;
 
-// An address to sign in to, which leaves the server in use as it is until the sign-in succeeds.
-type Asked = { url: string; name: string } | null;
-let asked: Asked = null;
-let cached: { from: ServersSnapshot; asked: Asked; state: AuthState } | null = null;
-const listeners = new Set<() => void>();
+const SERVER_STATE: AuthState = { ready: false, host: "", token: "", notice: "", gone: false, servers: [], current: null };
+
+let cached: { from: ServersSnapshot; state: AuthState } | null = null;
 
 onTokenRefused((token) => serverStore.refused(token));
 
@@ -42,16 +40,15 @@ function notice(snapshot: ServersSnapshot): string {
 
 function getSnapshot(): AuthState {
   const snapshot = serverStore.getSnapshot();
-  if (cached?.from !== snapshot || cached.asked !== asked) {
+  if (cached?.from !== snapshot) {
     cached = {
       from: snapshot,
-      asked,
       state: {
         ready: true,
-        host: asked?.url ?? (snapshot.host || readSavedHost()),
-        token: asked ? "" : snapshot.token,
-        notice: asked ? "" : notice(snapshot),
-        hostName: asked?.name ?? snapshot.current?.name ?? "",
+        host: snapshot.host || readSavedHost(),
+        token: snapshot.token,
+        notice: notice(snapshot),
+        gone: snapshot.gone,
         servers: snapshot.servers,
         current: snapshot.current,
       },
@@ -60,48 +57,26 @@ function getSnapshot(): AuthState {
   return cached.state;
 }
 
-function emit() {
-  listeners.forEach((listener) => listener());
-}
-
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener);
-  const stop = serverStore.subscribe(listener);
-  return () => {
-    listeners.delete(listener);
-    stop();
-  };
-}
-
-export function signIn(host: string, token: string, info: ServerInfo | null = null, name = "") {
-  asked = null;
-  serverStore.signedIn({ url: host, token, info, name: name || describeHost(host) });
-  emit();
+// Signs in to the server at `url` and shows it. `name` is what the picker called it, and `typed`
+// the name the person asks it to have.
+export async function connectServer({ url, password, name, typed }: { url: string; password: string; name: string; typed: string }): Promise<void> {
+  const signal = AbortSignal.timeout(CONNECT_TIMEOUT_MS);
+  const token = await login(url, password, signal);
+  // Where this read fails, the app makes it again once it shows the server.
+  const info = await fetchServerInfo(url, token, signal).catch(() => null);
+  writeRecentHost({ url, name: info?.name ?? (typed || name) });
+  serverStore.signedIn({ url, token, info, name, typed });
 }
 
 export function switchServer(key: string) {
-  asked = null;
   serverStore.switchTo(key);
-  emit();
-}
-
-// Shows the saved server at `host` where this device is signed in to it, else asks for its sign-in.
-export function switchHost(host: string, name = "") {
-  const saved = serverStore.getSnapshot().servers.find((server) => server.token && sameOrigin(server.url, host));
-  if (saved) {
-    switchServer(saved.key);
-    return;
-  }
-  asked = { url: host, name };
-  emit();
 }
 
 export function signOutServer(key: string) {
   const ended = serverStore.signOut(key);
   if (ended?.token) void signOutToken(ended.url, ended.token);
-  emit();
 }
 
 export function useAuth(): AuthState {
-  return useSyncExternalStore(subscribe, getSnapshot, () => SERVER_STATE);
+  return useSyncExternalStore(serverStore.subscribe, getSnapshot, () => SERVER_STATE);
 }

@@ -1,0 +1,39 @@
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.example {
+  margin-top: 6px;
+  font-size: var(--f-meta);
+  color: var(--faint);
+}
+
+.used {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  margin-top: -8px;
+  font-size: var(--f-code);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.used:empty {
+  display: none;
+}
+
+.state {
+  font-size: var(--f-meta);
+}
+
+.state[data-state="reachable"] {
+  color: var(--done);
+}
+
+.state[data-state="needs-https"] {
+  flex-basis: 100%;
+  color: var(--text);
+}

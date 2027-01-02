@@ -6,33 +6,7 @@
 }
 
 .footer {
-  display: flex;
   flex: none;
-  flex-direction: column;
-  gap: 8px;
   padding: 10px 16px 12px;
   border-top: 1px solid var(--line);
-}
-
-.status {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  min-height: 20px;
-  font-size: var(--f-meta);
-  color: var(--muted);
-}
-
-/* An empty live region stays in the tree but takes no room. */
-.status:empty {
-  position: absolute;
-  min-height: 0;
-}
-
-.status[data-state="reachable"] {
-  color: var(--done);
-}
-
-.status[data-state="unreachable"] {
-  color: var(--error);
 }

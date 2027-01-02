@@ -12,6 +12,7 @@ import { Flyout } from "@/components/ui/Flyout";
 import { Icon } from "@/components/ui/Icon";
 import { StatusLamp, type LampState } from "@/components/ui/StatusLamp";
 import { cx } from "@/lib/cx";
+import { useAuth } from "@/lib/auth";
 import { useShellData } from "@/lib/shell-data";
 import { sshLamp } from "@/lib/ssh";
 
@@ -40,7 +41,8 @@ export function TargetChip({ activeId, onSelect, disabled }: TargetChipProps) {
   const [connecting, setConnecting] = useState<string | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const active = launchTargets.targets.find((target) => target.id === activeId) ?? null;
-  const hostName = describeHost(host, { recents: readRecentHosts() });
+  const { current } = useAuth();
+  const hostName = current?.name ?? describeHost(host, { recents: readRecentHosts() });
   const lamp = lampFor(active);
   const connectingTarget = launchTargets.targets.find((target) => target.id === connecting) ?? null;
 

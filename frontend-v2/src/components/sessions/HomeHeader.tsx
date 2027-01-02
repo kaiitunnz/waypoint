@@ -84,9 +84,10 @@ export function HomeHeader({
         ) : (
           search
         )}
-        <Button variant="primary" onClick={onNew}>
+        {/* The plus alone leaves the server's name its room on a phone. */}
+        <Button variant="primary" onClick={onNew} aria-label={phone ? "New session" : undefined}>
           <Icon name="plus" size={18} strokeWidth={2.2} />
-          {phone ? "New" : "New session"}
+          {phone ? null : "New session"}
         </Button>
       </header>
       {phone && searchOpen ? <div className={styles.searchRow}>{search}</div> : null}

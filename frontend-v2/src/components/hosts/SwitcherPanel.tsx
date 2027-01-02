@@ -2,8 +2,7 @@
 
 import { useMemo, useState } from "react";
 
-import { buildBackendUrl, isCompleteHost, parsePort, splitBackendUrl, type TypedAddress } from "@waypoint/web-core/backendAddress";
-import { useBackendProbe } from "@waypoint/web-core/hooks/useBackendProbe";
+import { useServerChecks } from "@waypoint/web-core/hooks/useServerChecks";
 import { useTailnetSnapshot } from "@waypoint/web-core/hooks/useTailnetSnapshot";
 import {
   buildHostGroups,
@@ -12,38 +11,47 @@ import {
   pageDevice,
   rowKeyFor,
   type HostRow,
+  type ServerRowState,
 } from "@waypoint/web-core/hostPicker";
 import type { RecentHost } from "@waypoint/web-core/recentHosts";
+import type { SavedServer } from "@waypoint/web-core/servers";
 import { SETTINGS_HREF } from "@waypoint/web-core/shellNav";
-import type { LaunchTargetSummary } from "@waypoint/web-core/types";
 
-import { Button } from "@/components/ui/Button";
 import { ThemeRow } from "@/components/settings/DeviceSections";
+import { Icon } from "@/components/ui/Icon";
+import { MenuButton } from "@/components/ui/MenuButton";
 import { LinkRow, SettingsSection } from "@/components/ui/Settings";
 import { useToast } from "@/components/ui/Toast";
-import { switchHost } from "@/lib/auth";
+import { signOutServer, switchServer, useAuth } from "@/lib/auth";
 import { usePointerUI } from "@/lib/layout";
-import { PROBE_LABEL } from "@/lib/probe";
 import { useShellData } from "@/lib/shell-data";
 import { sshLamp } from "@/lib/ssh";
 
+import type { SignInStart } from "./AddServerDialog";
 import { HostPicker } from "./HostPicker";
+import type { PickerRowEnd } from "./PickerRow";
+import { ServerRows } from "./ServerRows";
 import styles from "./SwitcherPanel.module.css";
 
-type Selection = { kind: "host"; url: string; name: string } | { kind: "ssh"; targetId: string; name: string };
+// What the switcher asks for in a dialog, which stands over it.
+export type SwitcherAsk =
+  | { kind: "ssh"; targetId: string }
+  | { kind: "sign-in"; start: SignInStart }
+  | { kind: "down"; name: string; needsHttps: boolean; retry: () => Promise<boolean> };
 
 interface SwitcherPanelProps {
   recents: RecentHost[];
   onDone: () => void;
-  onConnectRequest: (targetId: string) => void;
+  onAsk: (ask: SwitcherAsk) => void;
 }
 
-export function SwitcherPanel({ recents, onDone, onConnectRequest }: SwitcherPanelProps) {
+export function SwitcherPanel({ recents, onDone, onAsk }: SwitcherPanelProps) {
   const { host, token, launchTargets } = useShellData();
+  const { servers, current } = useAuth();
   const pointer = usePointerUI();
   const { snapshot } = useTailnetSnapshot({ kind: "backend", host, token });
+  const { reach, recheck } = useServerChecks(servers);
   const [query, setQuery] = useState("");
-  const [selection, setSelection] = useState<Selection | null>(null);
   const { toast } = useToast();
 
   const activeId = launchTargets.activeTargetId;
@@ -56,9 +64,10 @@ export function SwitcherPanel({ recents, onDone, onConnectRequest }: SwitcherPan
       snapshot,
       selfIsPageHost: isPageDeviceBackend(host, device.pageHost),
       recents,
+      saved: servers.map(({ key, name, url }) => ({ key, name, url })),
       query,
     });
-  }, [host, snapshot, recents, query]);
+  }, [host, snapshot, recents, servers, query]);
   const sshRows = useMemo(
     () =>
       buildSshRows(launchTargets.targets, query).map((row) => ({
@@ -68,117 +77,111 @@ export function SwitcherPanel({ recents, onDone, onConnectRequest }: SwitcherPan
     [launchTargets.targets, query],
   );
 
-  const current: Selection = activeId
-    ? { kind: "ssh", targetId: activeId, name: "" }
-    : { kind: "host", url: host, name: "" };
-  const picked = selection ?? current;
-  // An address of this machine and its This device row are the same host.
-  const isCurrentHost = (url: string) => rowKeyFor(groups, url) === rowKeyFor(groups, host);
-  const selectedKey = picked.kind === "ssh" ? `ssh:${picked.targetId}` : rowKeyFor(groups, picked.url);
-  const dirty = picked.kind === "ssh" ? picked.targetId !== activeId : activeId !== "" || !isCurrentHost(picked.url);
-
-  const target = picked.kind === "ssh" ? launchTargets.targets.find((t) => t.id === picked.targetId) ?? null : null;
-  const pickedHost = picked.kind === "host" ? splitBackendUrl(picked.url)?.hostname : undefined;
-  const probe = useBackendProbe(
-    picked.kind === "host" && !isCurrentHost(picked.url) && pickedHost && isCompleteHost(pickedHost)
-      ? picked.url
-      : null,
-  );
-
-  const select = (row: HostRow) => {
-    setSelection(
-      row.kind === "ssh" && row.targetId
-        ? { kind: "ssh", targetId: row.targetId, name: row.name }
-        : { kind: "host", url: row.url, name: row.name },
-    );
+  // The server on screen, on its own rather than through one of its SSH targets.
+  const stay = () => {
+    launchTargets.selectTarget("");
+    onDone();
   };
-
-  const typed = (address: TypedAddress | null) => {
-    const port = address ? parsePort(address.portText) : null;
-    // A half-typed address is not a choice yet.
-    if (!address || port === null || !isCompleteHost(address.hostname)) {
-      setSelection(null);
+  const show = (server: SavedServer) => {
+    if (server.key === current?.key) {
+      stay();
       return;
     }
-    setSelection({
-      kind: "host",
-      url: buildBackendUrl({ protocol: address.protocol, hostname: address.hostname, port }),
-      name: address.hostname,
-    });
+    switchServer(server.key);
+    onDone();
   };
 
-  const apply = () => {
-    if (picked.kind === "ssh") {
-      launchTargets.selectTarget(picked.targetId);
-    } else if (isCurrentHost(picked.url)) {
-      launchTargets.selectTarget("");
-    } else if (splitBackendUrl(picked.url)) {
-      switchHost(picked.url, picked.name);
+  const press = (server: SavedServer, action: ServerRowState["press"]) => {
+    if (action === "switch") show(server);
+    else if (action === "sign-in") onAsk({ kind: "sign-in", start: { url: server.url, name: server.name, serverKey: server.key } });
+    else {
+      onAsk({
+        kind: "down",
+        name: server.name,
+        needsHttps: reach.get(server.key) === "needs-https",
+        retry: async () => {
+          const found = await recheck(server);
+          if (found === "reachable") show(server);
+          return found === "reachable";
+        },
+      });
     }
-    onDone();
+  };
+
+  const select = (row: HostRow) => {
+    if (row.kind === "ssh" && row.targetId) {
+      const target = launchTargets.targets.find((t) => t.id === row.targetId);
+      if (target?.auth === "password" && !target.connected) {
+        onAsk({ kind: "ssh", targetId: row.targetId });
+      } else {
+        launchTargets.selectTarget(row.targetId);
+        onDone();
+      }
+    } else if (rowKeyFor(groups, row.url) === rowKeyFor(groups, host)) {
+      // Another address of the server on screen, such as its This device row.
+      stay();
+    } else {
+      onAsk({ kind: "sign-in", start: { url: row.url, name: row.name } });
+    }
+  };
+
+  const endFor = (row: HostRow): PickerRowEnd | undefined => {
+    const target = row.kind === "ssh" ? launchTargets.targets.find((t) => t.id === row.targetId) : undefined;
+    if (!target) return undefined;
+    const check = target.id === activeId ? <Icon name="check" size={16} strokeWidth={2.2} /> : null;
+    if (target.auth !== "password" || !target.connected) return check ? { mark: check } : undefined;
+    return {
+      controls: (
+        <>
+          {check}
+          <MenuButton
+            label={`${target.name} actions`}
+            title={target.name}
+            size="sm"
+            items={[{ id: "disconnect", label: "Disconnect" }]}
+            onSelect={() =>
+              void launchTargets.disconnect(target.id).then((failure) => {
+                if (failure) toast({ message: failure, tone: "error", key: "disconnect" });
+              })
+            }
+          />
+        </>
+      ),
+    };
   };
 
   return (
     <div className={styles.panel}>
       <HostPicker
         groups={groups}
+        servers={
+          <ServerRows
+            rows={groups.saved}
+            servers={servers}
+            reach={reach}
+            currentKey={current?.key ?? null}
+            checked={!activeId}
+            onPress={press}
+            onSignOut={(server) => signOutServer(server.key)}
+          />
+        }
+        endFor={endFor}
         extraGroups={[{ id: "ssh", title: "SSH targets", rows: sshRows }]}
         query={query}
         onQueryChange={setQuery}
-        selectedKey={selectedKey}
+        selectedKey={activeId ? `ssh:${activeId}` : null}
         onSelect={select}
-        onAddress={typed}
-        liveAddress
+        onAdd={() => onAsk({ kind: "sign-in", start: { url: "", name: "" } })}
       />
-      <div className={styles.footer}>
-        <p className={styles.status} data-state={probe} role="status">
-          {picked.kind === "host" ? PROBE_LABEL[probe] : ""}
-        </p>
-        {target?.auth === "password" ? (
-          <SshTargetStatus
-            target={target}
-            onConnect={() => onConnectRequest(target.id)}
-            onDisconnect={() =>
-              void launchTargets.disconnect(target.id).then((failure) => {
-                if (failure) toast({ message: failure, tone: "error", key: "disconnect" });
-              })
-            }
-          />
-        ) : null}
-        {pointer ? null : <DeviceRows onDone={onDone} />}
-        <Button variant="primary" block disabled={!dirty} onClick={apply}>
-          Switch
-        </Button>
-      </div>
+      {/* Touch has no nav rail, so the sheet carries the quick theme choice and the way to settings. */}
+      {pointer ? null : (
+        <div className={styles.footer}>
+          <SettingsSection>
+            <ThemeRow />
+            <LinkRow label="Settings" href={SETTINGS_HREF} onNavigate={onDone} />
+          </SettingsSection>
+        </div>
+      )}
     </div>
-  );
-}
-
-function SshTargetStatus({
-  target,
-  onConnect,
-  onDisconnect,
-}: {
-  target: LaunchTargetSummary;
-  onConnect: () => void;
-  onDisconnect: () => void;
-}) {
-  return (
-    <div className={styles.status} data-state={target.connected ? "reachable" : "idle"}>
-      <span>{target.connected ? "SSH connected" : "SSH password required"}</span>
-      <Button variant="text" size="sm" onClick={target.connected ? onDisconnect : onConnect}>
-        {target.connected ? "Disconnect" : "Connect"}
-      </Button>
-    </div>
-  );
-}
-
-// Touch has no nav rail, so the sheet carries the quick theme choice and the way to settings.
-function DeviceRows({ onDone }: { onDone: () => void }) {
-  return (
-    <SettingsSection>
-      <ThemeRow />
-      <LinkRow label="Settings" href={SETTINGS_HREF} onNavigate={onDone} />
-    </SettingsSection>
   );
 }

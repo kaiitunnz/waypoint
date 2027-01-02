@@ -2,9 +2,10 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 
-import { fetchServerInfo } from "@waypoint/web-core/api";
+import { fetchServerInfo, isAuthError, renameServer } from "@waypoint/web-core/api";
 import { useBackendCatalog, type BackendCatalog } from "@waypoint/web-core/backends";
 import type { BoardGate } from "@waypoint/web-core/board";
+import { errorSentence, titledSentence } from "@waypoint/web-core/errors";
 import { useBoardGates } from "@waypoint/web-core/hooks/useBoardGates";
 import { useInboxCount } from "@waypoint/web-core/hooks/useInboxCount";
 import { useLaunchTargets, type LaunchTargetsState } from "@waypoint/web-core/hooks/useLaunchTargets";
@@ -15,6 +16,8 @@ import { pendingAsksCount } from "@waypoint/web-core/pendingAsks";
 import { serverStore } from "@waypoint/web-core/servers";
 import { visibleSessions } from "@waypoint/web-core/sessionSections";
 import type { ServerInfo, SessionRecord } from "@waypoint/web-core/types";
+
+import { useToast } from "@/components/ui/Toast";
 
 export interface ShellData {
   host: string;
@@ -73,18 +76,40 @@ function useServerInfo(host: string, token: string): [ServerInfo | null, (server
     },
     [token],
   );
+  const { toast } = useToast();
+  // Gives the server the name typed at sign-in.
+  const give = useCallback(
+    async function rename(name: string) {
+      try {
+        record(await renameServer(host, token, name));
+      } catch (error) {
+        if (isAuthError(error)) return;
+        const title = "Couldn't rename the server";
+        toast({
+          key: "server-name",
+          message: titledSentence(title, errorSentence(error, title)),
+          tone: "error",
+          action: { label: "Retry", onSelect: () => void rename(name) },
+        });
+      }
+    },
+    [host, token, record, toast],
+  );
   useEffect(() => {
     let active = true;
     fetchServerInfo(host, token)
+      // Unread, the list keeps what it had, and the next visit asks again.
+      .catch(() => undefined)
       .then((info) => {
         if (active && info) record(info);
-      })
-      // The list keeps what it had, and the next visit asks again.
-      .catch(() => undefined);
+        const typed = serverStore.takeRename(token);
+        // A server too old to keep a name (null) is named on this device alone.
+        if (typed && info !== null && info?.name !== typed) void give(typed);
+      });
     return () => {
       active = false;
     };
-  }, [host, token, record]);
+  }, [host, token, record, give]);
   return [server, record];
 }
 

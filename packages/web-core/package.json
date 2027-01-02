@@ -46,6 +46,7 @@
     "./search": "./src/search.ts",
     "./searchSyntax": "./src/searchSyntax.ts",
     "./serverClock": "./src/serverClock.ts",
+    "./serverEdit": "./src/serverEdit.ts",
     "./serverName": "./src/serverName.ts",
     "./servers": "./src/servers.ts",
     "./sessionActions": "./src/sessionActions.ts",

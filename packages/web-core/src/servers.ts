@@ -1,11 +1,11 @@
 "use client";
 
 // The servers saved on this device, each with its own sign-in. The list is shared by every tab;
-// which one a tab shows, and at what address, is the tab's own.
+// which one a tab shows, at what address and with which sign-in there, is the tab's own.
 
 import { sameOrigin } from "./backendAddress";
 import { describeHost } from "./hostPicker";
-import { readRecentHosts, writeRecentHost, type RecentHost } from "./recentHosts";
+import { forgetRecentHost, readRecentHosts, writeRecentHost, type RecentHost } from "./recentHosts";
 import { clearSessionHistory } from "./sessionHistory";
 import { clearToken, readSavedHost, readToken, writeHost, writeToken } from "./store";
 import { browserStorage, readItem, windowStorage, writeItem } from "./storedFlag";
@@ -39,6 +39,8 @@ interface State {
 interface Tab {
   key: string;
   url: string;
+  // The sign-in at `url`: the server's own while it is at that address.
+  token: string;
 }
 
 export interface ServersSnapshot {
@@ -68,6 +70,7 @@ export interface ServerStoreOptions {
   newKey?: () => string;
   recents?: () => RecentHost[];
   remember?: (entry: { url: string; name: string }) => void;
+  unremember?: (url: string) => void;
   // Drops what is cached for an address, once it may be another server's or is signed out of.
   forget?: (url: string) => void;
 }
@@ -144,8 +147,9 @@ function parseTab(raw: string | null): Tab | null {
   try {
     const value: unknown = JSON.parse(raw);
     if (typeof value !== "object" || value === null) return null;
-    const { key, url } = value as Record<string, unknown>;
-    return typeof key === "string" && typeof url === "string" ? { key, url } : null;
+    const { key, url, token } = value as Record<string, unknown>;
+    if (typeof key !== "string" || typeof url !== "string") return null;
+    return { key, url, token: typeof token === "string" ? token : "" };
   } catch {
     return null;
   }
@@ -159,6 +163,7 @@ export function createServerStore({
   newKey = () => Math.random().toString(36).slice(2, 10),
   recents = readRecentHosts,
   remember = writeRecentHost,
+  unremember = forgetRecentHost,
   forget = clearSessionHistory,
 }: ServerStoreOptions = {}) {
   const listeners = new Set<() => void>();
@@ -167,7 +172,7 @@ export function createServerStore({
   let unsavedTab: string | null = null;
   let adopted = false;
   let cached: { signature: string; snapshot: ServersSnapshot } | null = null;
-  // Names asked for at a sign-in, by its token, until the server has been given them.
+  // Names asked for, by the sign-in to give them with, until the server has them.
   const renames = new Map<string, string>();
 
   const emit = () => {
@@ -237,18 +242,24 @@ export function createServerStore({
     if (!tab) {
       const last = state.servers.find((server) => server.key === state.last);
       if (last) {
-        tab = { key: last.key, url: last.url };
+        tab = { key: last.key, url: last.url, token: last.token };
         writeTab(tab);
       }
     }
+    const current = state.servers.find((server) => server.key === tab?.key) ?? null;
+    // A tab left on an address its server has moved from keeps the sign-in it had there: one made
+    // at the new address never goes to the old.
+    if (tab && current && sameOrigin(current.url, tab.url) && current.token !== tab.token) {
+      tab = { ...tab, token: current.token };
+      writeTab(tab);
+    }
     const signature = `${raw}\n${JSON.stringify(tab)}`;
     if (cached?.signature === signature) return cached.snapshot;
-    const current = tab ? (state.servers.find((server) => server.key === tab.key) ?? null) : null;
     const snapshot: ServersSnapshot = {
       servers: state.servers,
       current,
       host: tab?.url ?? "",
-      token: current?.token ?? "",
+      token: tab && current ? tab.token : "",
       gone: tab !== null && current === null,
     };
     cached = { signature, snapshot };
@@ -266,15 +277,15 @@ export function createServerStore({
 
   function switchTo(key: string): void {
     adopt();
-    const url = update((state) => {
+    const shown = update((state) => {
       const server = state.servers.find((entry) => entry.key === key);
-      if (!server) return "";
+      if (!server) return null;
       server.lastUsedAt = now();
       state.last = key;
-      return server.url;
+      return { key, url: server.url, token: server.token };
     });
-    if (!url) return;
-    writeTab({ key, url });
+    if (!shown) return;
+    writeTab(shown);
     mirror();
     emit();
   }
@@ -298,7 +309,7 @@ export function createServerStore({
     adopt();
     // `typed` is given to the server after the sign-in; one too old to keep a name takes it on this
     // device only.
-    if (typed && typed !== info?.name) renames.set(token, typed);
+    if (typed && typed !== info?.name) holdRename(token, typed);
     const { server, stayed } = update((state) => {
       const known =
         (info ? state.servers.find((server) => server.id === info.id) : undefined) ??
@@ -322,10 +333,50 @@ export function createServerStore({
     });
     if (!stayed) forget(url);
     remember({ url, name: server.name });
-    writeTab({ key: server.key, url });
+    writeTab({ key: server.key, url, token });
     mirror();
     emit();
     return server;
+  }
+
+  // Takes the server `key` to another address, with the sign-in that holds there. Another entry at
+  // that address leaves the list, as at a sign-in.
+  function move(key: string, url: string, token: string): void {
+    adopt();
+    const shown = readTab()?.key;
+    const moved = update((state) => {
+      const server = state.servers.find((entry) => entry.key === key);
+      if (!server) return null;
+      const from = server.url;
+      const replaced = state.servers.filter((entry) => entry !== server && sameOrigin(entry.url, url));
+      state.servers = state.servers.filter((entry) => !replaced.includes(entry));
+      server.url = url;
+      server.token = token;
+      if (!state.servers.some((entry) => entry.key === state.last)) state.last = key;
+      return { from, name: server.name, replaced: replaced.map((entry) => entry.key) };
+    });
+    if (!moved) return;
+    forget(url);
+    unremember(moved.from);
+    remember({ url, name: moved.name });
+    // The tab that shows it, or the entry it replaced, follows it.
+    if (shown !== undefined && (shown === key || moved.replaced.includes(shown))) writeTab({ key, url, token });
+    mirror();
+    emit();
+  }
+
+  // Names a server on this device alone, for one too old to keep a name.
+  function rename(key: string, name: string): void {
+    update((state) => {
+      const server = state.servers.find((entry) => entry.key === key);
+      if (server) server.name = name;
+    });
+    emit();
+  }
+
+  // Keeps a name until the server signed in with `token` can be given it.
+  function holdRename(token: string, name: string): void {
+    renames.set(token, name);
   }
 
   // The name to give the server signed in with `token`, answered once. `info` is what it says of
@@ -388,11 +439,15 @@ export function createServerStore({
       const server = state.servers.find((entry) => entry.token === token);
       if (server) server.token = "";
     });
+    const tab = readTab();
+    if (tab?.token === token) writeTab({ ...tab, token: "" });
     if (single.token() === token) single.clearToken();
     emit();
   }
 
-  return { getSnapshot, subscribe, switchTo, signedIn, takeRename, identify, signOut, refused };
+  return { getSnapshot, subscribe, switchTo, signedIn, move, rename, holdRename, takeRename, identify, signOut, refused };
 }
+
+export type ServerStore = ReturnType<typeof createServerStore>;
 
 export const serverStore = createServerStore();

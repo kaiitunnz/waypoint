@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { parseRecentHosts, pushRecentHost, type RecentHost } from "./recentHosts";
+import { parseRecentHosts, pushRecentHost, removeRecentHost, type RecentHost } from "./recentHosts";
 
 const host = (url: string, lastUsedAt: number, name = url): RecentHost => ({
   url,
@@ -40,6 +40,14 @@ describe("pushRecentHost", () => {
       "http://h4:8787",
       "http://h3:8787",
     ]);
+  });
+});
+
+describe("removeRecentHost", () => {
+  it("drops the entry for the same host and port alone", () => {
+    const list = [host("http://a:8787", 2), host("http://a:9000", 1)];
+
+    expect(removeRecentHost(list, "http://a:8787/")).toEqual([list[1]]);
   });
 });
 

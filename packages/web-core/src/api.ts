@@ -131,6 +131,35 @@ export async function probeBackend(host: string, signal?: AbortSignal): Promise<
   }
 }
 
+// The id of the server at `host`, which it says without a sign-in; null from one too old to say it.
+// Throws where no server answers.
+export async function fetchServerId(host: string, signal?: AbortSignal): Promise<string | null> {
+  const response = await fetch(`${host}/health`, { cache: "no-store", signal });
+  await ensureOk(response, "failed to reach the server");
+  const { server_id: id } = (await response.json()) as { server_id?: unknown };
+  return typeof id === "string" && id ? id : null;
+}
+
+// Whether `host` takes the sign-in `token`. Past `request`: an address tried for a saved server is
+// not yet its own, so a refusal there says nothing of the sign-in the device keeps.
+export async function takesSignIn(host: string, token: string, signal?: AbortSignal): Promise<boolean> {
+  const response = await fetch(`${host}/api/server`, {
+    headers: { Authorization: `Bearer ${token}` },
+    cache: "no-store",
+    signal,
+  });
+  if (response.status === 401) return false;
+  await ensureOk(response, "failed to read the server");
+  return true;
+}
+
+// Whether a request failed for want of an answer: fetch throws a TypeError, a DOMException once the
+// time is up, and reading a page where a server's answer should be, as at the app's own port, a
+// SyntaxError.
+export function isNoAnswer(error: unknown): boolean {
+  return error instanceof TypeError || error instanceof DOMException || error instanceof SyntaxError;
+}
+
 export async function login(host: string, password: string, signal?: AbortSignal): Promise<string> {
   const response = await request(`${host}/api/auth/login`, {
     method: "POST",

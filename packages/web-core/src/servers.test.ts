@@ -40,6 +40,7 @@ function device(start: { host?: string; token?: string } = {}) {
   const { keys, single } = singleKeys(start);
   const remembered: { url: string; name: string }[] = [];
   const forgotten: string[] = [];
+  const unremembered: string[] = [];
   const clock = { time: 1_000 };
   let made = 0;
   const tab = (session = new MemoryStorage(), extra: Partial<ServerStoreOptions> = {}) =>
@@ -52,9 +53,10 @@ function device(start: { host?: string; token?: string } = {}) {
       recents: () => [],
       remember: (entry) => remembered.push(entry),
       forget: (url) => forgotten.push(url),
+      unremember: (url) => unremembered.push(url),
       ...extra,
     });
-  return { local, keys, single, remembered, forgotten, tab };
+  return { local, keys, single, remembered, forgotten, unremembered, tab };
 }
 
 const signIn = (store: ReturnType<typeof createServerStore>, url: string, token: string, server: ServerInfo | null = null, name = "host") =>
@@ -473,4 +475,75 @@ it("keeps one snapshot while nothing changes", () => {
   const store = tab();
 
   expect(store.getSnapshot()).toBe(store.getSnapshot());
+});
+
+describe("a server that moves", () => {
+  it("keeps its entry, and the tab showing it goes with it", () => {
+    const { tab, keys, remembered, forgotten, unremembered } = device();
+    const store = tab();
+    const a = signIn(store, A, "ta", info("a", "studio-mac"));
+
+    store.move(a.key, C, "tc");
+
+    expect(store.getSnapshot()).toMatchObject({ host: C, token: "tc", servers: [{ key: a.key, id: "a", url: C }] });
+    expect(keys).toEqual({ host: C, token: "tc" });
+    // Nothing cached for the new address is its own, and the old one is no recent host.
+    expect(forgotten).toContain(C);
+    expect(unremembered).toEqual([A]);
+    expect(remembered.at(-1)).toEqual({ url: C, name: "studio-mac" });
+  });
+
+  it("takes the place of the entry at its new address, and the tab showing that one", () => {
+    const { tab } = device();
+    const store = tab();
+    const a = signIn(store, A, "ta", info("a"));
+    signIn(store, B, "tb", info("b"));
+    store.switchTo(a.key);
+    const b = store.getSnapshot().servers[1];
+
+    store.move(b.key, A, "tb");
+
+    expect(store.getSnapshot()).toMatchObject({ host: A, token: "tb", current: { key: b.key }, servers: [{ key: b.key }] });
+  });
+
+  it("leaves another tab at the old address with the sign-in it had there", () => {
+    const { tab } = device();
+    const first = tab();
+    const a = signIn(first, A, "old", info("a"));
+    const second = tab();
+    second.getSnapshot();
+
+    first.move(a.key, C, "new");
+
+    expect(second.getSnapshot()).toMatchObject({ host: A, token: "old", current: { url: C, token: "new" } });
+    second.switchTo(a.key);
+    expect(second.getSnapshot()).toMatchObject({ host: C, token: "new" });
+  });
+
+  it("gives a tab still at the server's address the sign-in made there since", () => {
+    const { tab } = device();
+    const first = tab();
+    signIn(first, A, "old", info("a"));
+    const second = tab();
+    second.getSnapshot();
+
+    signIn(first, A, "new", info("a"));
+
+    expect(second.getSnapshot()).toMatchObject({ host: A, token: "new" });
+  });
+
+  it("signs a tab left behind out of the old address alone when it is refused there", () => {
+    const { tab } = device();
+    const first = tab();
+    const a = signIn(first, A, "old", info("a"));
+    const second = tab();
+    second.getSnapshot();
+    first.move(a.key, C, "new");
+    second.getSnapshot();
+
+    second.refused("old");
+
+    expect(second.getSnapshot()).toMatchObject({ host: A, token: "" });
+    expect(first.getSnapshot()).toMatchObject({ host: C, token: "new" });
+  });
 });

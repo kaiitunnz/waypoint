@@ -266,6 +266,8 @@ describe("one server, one entry", () => {
     expect(forgotten).toEqual([A]);
     signIn(store, A, "tz", info("z"));
     expect(forgotten).toEqual([A, A]);
+    signIn(store, B, "moved", info("z"));
+    expect(forgotten).toEqual([A, A, B]);
   });
 
   it("keeps the entry of a server updated since it was too old to say its id", () => {
@@ -328,6 +330,7 @@ describe("signing out", () => {
     const store = tab();
     const a = signIn(store, A, "ta", info("a", "studio-mac"));
     remembered.length = 0;
+    forgotten.length = 0;
 
     const ended = store.signOut(a.key);
 
@@ -335,7 +338,7 @@ describe("signing out", () => {
     expect(store.getSnapshot()).toMatchObject({ servers: [], current: null, token: "", host: A, gone: true });
     expect(keys.token).toBe("");
     expect(remembered).toEqual([{ url: A, name: "studio-mac" }]);
-    expect(forgotten).toContain(A);
+    expect(forgotten).toEqual([A]);
   });
 
   it("leaves the others signed in, and shows in every tab on that server", () => {

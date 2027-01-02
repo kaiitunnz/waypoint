@@ -1,4 +1,5 @@
 import { ASSISTANT_MARK } from "../assistant";
+import { serverHref } from "../shellNav";
 
 export interface FixedHeading {
   mark: string;
@@ -30,7 +31,7 @@ export function screenChrome(assistant: boolean): ScreenChrome {
 }
 
 // The page a session's own route gives way to: the current assistant has one of its own.
-export function assistantRedirect(session: { source: string } | null, view: "chat" | "terminal"): string | null {
+export function assistantRedirect(session: { source: string } | null, view: "chat" | "terminal", server: string | null): string | null {
   if (session?.source !== "assistant") return null;
-  return view === "terminal" ? "/assistant?view=terminal" : "/assistant";
+  return serverHref(view === "terminal" ? "/assistant?view=terminal" : "/assistant", server);
 }

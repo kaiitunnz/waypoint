@@ -22,6 +22,8 @@ export interface WorkspaceExplorerOptions {
   host: string;
   token: string;
   sessionId: string;
+  // What links name the server by; without it they leave the server to whoever opens them.
+  server?: string | null;
   // Nothing is read until this is on.
   enabled?: boolean;
   // The explorer is on screen. It reads git and refreshes on a returning window only then; what it
@@ -110,6 +112,7 @@ export function useWorkspaceExplorer({
   host,
   token,
   sessionId,
+  server = null,
   enabled = true,
   active = true,
   statusKey = "",
@@ -318,7 +321,7 @@ export function useWorkspaceExplorer({
     diff,
     rawUrl: openPath ? workspaceRawUrl(host, token, sessionId, openPath) : null,
     mtime: file.data ? mtimeLabel(file.data.mtime) : null,
-    fullPageHref: sessionFilesHref(sessionId, openPath ?? undefined),
+    fullPageHref: sessionFilesHref(sessionId, server, openPath ?? undefined),
     pane,
     setPane,
     selectFile,

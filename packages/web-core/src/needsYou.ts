@@ -14,6 +14,7 @@ import type { AskUserQuestion } from "./session/askQuestion";
 import { plainSummary, plainTitle, type ShownTitle } from "./session/summary";
 import type { AskSession } from "./session/wholeRequest";
 import type { InboxItem, PendingAsk, PendingQuestionAsk } from "./types";
+import { serverHref } from "./shellNav";
 
 export type NeedsSource = "sessions" | "inbox" | "board";
 export type SourceFilter = NeedsSource | "all";
@@ -139,7 +140,7 @@ export function parseNeedsId(id: string): NeedsTarget {
   return id.startsWith("gate:") ? { kind: "gate", id } : { kind: "inbox", id };
 }
 
-export const needsHref = (routeId: string) => `/inbox/${encodeURIComponent(routeId)}`;
+export const needsHref = (routeId: string, server: string | null) => serverHref(`/inbox/${encodeURIComponent(routeId)}`, server);
 
 // A route segment as the browser has it; ids hold `:`, which arrives encoded.
 export function decodeNeedsId(segment: string): string {

@@ -28,12 +28,18 @@ export function ServerLauncher({ server, ...props }: ServerLauncherProps) {
 }
 
 function Launcher({ request, ...props }: Omit<ServerLauncherProps, "server">) {
-  const { host, token, launchTargets } = useShellData();
+  const { host, token, standing, launchTargets } = useShellData();
   const { sessions, schedules } = useSessionsData();
   const launch = useLaunchContext(host, token, launchTargets.targets, launchTargets.activeTargetId);
   // Folders the server knows join the recent folders.
   useEffect(() => {
     if (sessions) seedRecentCwdsFromHistory(host, sessions, schedules);
   }, [host, sessions, schedules]);
-  return <LaunchDialog request={request} launch={launch} fill {...props} />;
+  // A form closes with its server's sign-in: nothing typed for one server goes to another.
+  const signedOut = standing === "signed-out";
+  const { onClose } = props;
+  useEffect(() => {
+    if (signedOut) onClose();
+  }, [signedOut, onClose]);
+  return signedOut ? null : <LaunchDialog request={request} launch={launch} fill {...props} />;
 }

@@ -221,7 +221,8 @@ export function LinkDialog({ link, here, surroundings, reload, onClose, onRemove
         toast({
           key: "link",
           tone: "error",
-          message: `${link.name} did not answer. The link is not finished.`,
+          // A toast capitalises its first letter, so no sentence here starts with a server's name.
+          message: `No answer from ${link.name}. The link is not finished.`,
           action: { label: "Retry", onSelect: () => void tryAgain() },
         });
       }
@@ -318,7 +319,7 @@ export function LinkDialog({ link, here, surroundings, reload, onClose, onRemove
         <p className={styles.notice}>
           {state === "unfinished" ? (
             <span>
-              <StatusLamp state="needs" size="sm" flat />
+              <StatusLamp state="needs" size="sm" />
             </span>
           ) : null}
           <span>{notice}</span>

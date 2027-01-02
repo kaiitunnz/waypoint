@@ -53,6 +53,7 @@
 }
 
 .notice > span:first-child:not(:only-child) {
+  display: flex;
   margin: 6px 2px 0 3px;
 }
 

@@ -290,21 +290,23 @@ export function createServerStore({
     emit();
   }
 
-  // Records a sign-in and shows the server in this tab. One server id is one entry, and an address
-  // belongs to the server last signed in to there. `name` names a server too old to say its own;
-  // `typed` is the name the person entered.
+  // Records a sign-in and, unless `show` is false, shows the server in this tab. One server id is one
+  // entry, and an address belongs to the server last signed in to there. `name` names a server too
+  // old to say its own; `typed` is the name the person entered.
   function signedIn({
     url,
     token,
     info,
     name,
     typed = "",
+    show = true,
   }: {
     url: string;
     token: string;
     info: ServerInfo | null;
     name: string;
     typed?: string;
+    show?: boolean;
   }): SavedServer {
     adopt();
     // `typed` is given to the server after the sign-in; one too old to keep a name takes it on this
@@ -328,12 +330,12 @@ export function createServerStore({
       const kept = state.servers.filter((other) => !replaced(other));
       kept.splice(place < 0 ? kept.length : place, 0, server);
       state.servers = kept;
-      state.last = server.key;
+      if (show) state.last = server.key;
       return { server, stayed: known !== undefined && sameOrigin(known.url, url) };
     });
     if (!stayed) forget(url);
     remember({ url, name: server.name });
-    writeTab({ key: server.key, url, token });
+    if (show) writeTab({ key: server.key, url, token });
     mirror();
     emit();
     return server;

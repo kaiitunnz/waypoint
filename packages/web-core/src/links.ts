@@ -2,7 +2,8 @@
 // A link has up to two ways. `outgoing` is the shown server's way to the other one and
 // `incoming` the other's way to it. What a way allows is kept by the server it reaches.
 import { ageOf, MONTH_DAY } from "./age";
-import { ApiError, checkLinks, createLink, inviteLink, probeLink, removeLink, updateLink } from "./api";
+import { ApiError, checkLinks, createLink, inviteLink, probeLink, removeLink, type ServerHealth, updateLink } from "./api";
+import type { SavedServer } from "./servers";
 import type { LinkGrants, LinkView, PeerSender, ServerRef } from "./types";
 
 export type LinkWayName = "outgoing" | "incoming";
@@ -127,6 +128,32 @@ export function linkWayView(link: LinkView, way: LinkWayName, signedIn: boolean)
     switchable: on || signedIn,
     grantable: on && (way === "incoming" || signedIn),
   };
+}
+
+// Whether a saved server can be picked to link with, and why not.
+export type LinkCandidate = "ready" | "linked" | "update" | "signin" | "checking";
+
+// `health` is what the server says without a sign-in: undefined until asked, null where it did
+// not answer.
+export function linkCandidate(
+  server: Pick<SavedServer, "id" | "token">,
+  health: ServerHealth | null | undefined,
+  links: readonly LinkView[],
+): LinkCandidate {
+  const id = health?.id ?? server.id;
+  const held = links.find((link) => link.server_id === id);
+  if (held && (linkState(held) === "linked" || linkState(held) === "unfinished")) return "linked";
+  if (health === undefined) return "checking";
+  // One too old to say its id is too old to link.
+  if (health ? !health.links : server.id === null) return "update";
+  return server.token ? "ready" : "signin";
+}
+
+// The reason in the dialog of an address that does not work, under "Can't reach <reached>".
+export function unreachedSentence(error: ApiError, caller: string, reached: string): string {
+  if (error.code === "link-untrusted") return `${caller} does not trust the certificate at this address.`;
+  if (error.code === "link-wrong-server") return `This address is not ${reached}.`;
+  return `${caller} got no answer at this address.`;
 }
 
 // A server the app is signed in to.

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { checkLinks, fetchLinks } from "../api";
+import { checkLinks, fetchLinks, fetchServerHealth, type ServerHealth } from "../api";
 import type { LinksResponse } from "../types";
 
 // The server's links, read and then settled: the check finishes what was left unfinished and
@@ -51,4 +51,26 @@ export function useLinks(host: string, token: string): Links {
   }, [reload]);
 
   return { links, failed, reload };
+}
+
+// A server that takes this long to say what it is reads as not answering.
+const HEALTH_TIMEOUT_MS = 6000;
+
+// What each address says without a sign-in, asked once while this is mounted; null where it did
+// not answer, and none until it has.
+export function useServerHealths(urls: readonly string[]): ReadonlyMap<string, ServerHealth | null> {
+  const [healths, setHealths] = useState<ReadonlyMap<string, ServerHealth | null>>(new Map());
+  const asked = useRef(new Set<string>());
+
+  useEffect(() => {
+    for (const url of urls) {
+      if (asked.current.has(url)) continue;
+      asked.current.add(url);
+      void fetchServerHealth(url, AbortSignal.timeout(HEALTH_TIMEOUT_MS))
+        .catch(() => null)
+        .then((health) => setHealths((current) => new Map(current).set(url, health)));
+    }
+  }, [urls]);
+
+  return healths;
 }

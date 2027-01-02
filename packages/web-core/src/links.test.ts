@@ -4,6 +4,7 @@ import { ApiError } from "./api";
 import {
   draftWays,
   linkAgo,
+  linkCandidate,
   type LinkCalls,
   type LinkEnd,
   LinkNameTaken,
@@ -19,6 +20,7 @@ import {
   removeLinkWays,
   setLinkGrant,
   unreachedAddress,
+  unreachedSentence,
 } from "./links";
 import type { LinkView } from "./types";
 
@@ -106,6 +108,41 @@ describe("a way of a link", () => {
       grantable: false,
     });
     expect(linkWayView(link({ outgoing: out() }), "incoming", true).switchable).toBe(true);
+  });
+});
+
+describe("a server to link with", () => {
+  const server = { id: "bbbbbbbb", token: "b" };
+  const health = { id: "bbbbbbbb", links: true };
+
+  it("is ready once it says it knows links and the app is signed in", () => {
+    expect(linkCandidate(server, health, [])).toBe("ready");
+    expect(linkCandidate({ ...server, token: "" }, health, [])).toBe("signin");
+    expect(linkCandidate(server, undefined, [])).toBe("checking");
+    // One that does not answer this device is tried when linking.
+    expect(linkCandidate(server, null, [])).toBe("ready");
+  });
+
+  it("needs an update where it knows no links, signed in or not", () => {
+    expect(linkCandidate(server, { id: "bbbbbbbb", links: false }, [])).toBe("update");
+    expect(linkCandidate({ id: null, token: "" }, { id: null, links: false }, [])).toBe("update");
+    expect(linkCandidate({ id: null, token: "t" }, null, [])).toBe("update");
+  });
+
+  it("is already linked while a link with it works or is being made", () => {
+    expect(linkCandidate(server, health, [link({ outgoing: out() })])).toBe("linked");
+    expect(linkCandidate(server, health, [link({ unfinished: true })])).toBe("linked");
+    expect(linkCandidate(server, health, [link({ ended_at: ago(1) })])).toBe("ready");
+  });
+});
+
+describe("an address that does not work", () => {
+  it("is said for what went wrong", () => {
+    const said = (code: "link-unreachable" | "link-untrusted" | "link-wrong-server") =>
+      unreachedSentence(new ApiError("x", 409, null, { code }), "build-box", "studio-mac");
+    expect(said("link-unreachable")).toBe("build-box got no answer at this address.");
+    expect(said("link-untrusted")).toBe("build-box does not trust the certificate at this address.");
+    expect(said("link-wrong-server")).toBe("This address is not studio-mac.");
   });
 });
 

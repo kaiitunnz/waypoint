@@ -134,6 +134,18 @@ describe("switching between servers", () => {
     expect(keys).toEqual({ host: B, token: "tb" });
   });
 
+  it("records a sign-in that is not to be shown, and stays where it is", () => {
+    const { tab } = device();
+    const store = tab();
+    signIn(store, A, "ta", info("a", "studio-mac"));
+
+    store.signedIn({ url: B, token: "tb", info: info("b", "build-box"), name: "host", show: false });
+
+    expect(store.getSnapshot()).toMatchObject({ host: A, token: "ta", current: { id: "a" } });
+    expect(store.getSnapshot().servers.map((server) => server.id)).toEqual(["a", "b"]);
+    expect(tab().getSnapshot()).toMatchObject({ host: A, token: "ta" });
+  });
+
   it("does not move another tab, and a new tab opens on the last one used", () => {
     const { tab } = device();
     const first = tab();

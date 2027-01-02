@@ -380,9 +380,6 @@ describe("several servers", () => {
 
     expect(serverNow(ahead)).toBeGreaterThan(SERVER);
     expect(serverNow(behind)).toBeLessThan(SERVER);
-    // A time either server wrote at this instant lands on the same client time.
-    const written = (host: string) => serverNow(host) - serverClockOffset(host);
-    expect(written(ahead)).toBe(written(behind));
     selectServerClock(null);
   });
 

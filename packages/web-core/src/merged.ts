@@ -306,4 +306,3 @@ export function resolveRouteServer<T extends Pick<SavedServer, "id" | "key" | "t
 // A server beside anything else reads "<text> @ <server>", as agents address `id@server`. A row
 // too narrow for it cuts the text and never this part.
 export const serverSuffix = (server: string, after: boolean): string => `${after ? " " : ""}@ ${server}`;
-

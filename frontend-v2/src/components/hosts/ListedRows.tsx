@@ -39,9 +39,9 @@ export function ListedRows({ rows, servers, wayBack, onPressAlone, onEdit }: Lis
             <span className={styles.pickWhat}>
               <span className={styles.pickName}>All servers</span>
             </span>
-            <span className={styles.tick}>{hidden.length === 0 ? check : null}</span>
           </button>
-          <span className={styles.pickEnd} />
+          <span className={styles.tick}>{hidden.length === 0 ? check : null}</span>
+          <span className={styles.pickMenu} />
         </li>
         {servers.map((server) => {
           const { key, name } = server.saved;
@@ -69,14 +69,14 @@ export function ListedRows({ rows, servers, wayBack, onPressAlone, onEdit }: Lis
                     <Cut className={cx(styles.pickAddress, "mono")} text={address} mono />
                   )}
                 </span>
-                <span className={styles.tick}>{listed ? check : null}</span>
               </button>
-              <span className={styles.pickEnd}>
-                {way ? (
-                  <ActionChip disabled={way.busy} onClick={way.run}>
-                    {way.label}
-                  </ActionChip>
-                ) : null}
+              {way ? (
+                <ActionChip className={styles.pickWay} disabled={way.busy} onClick={way.run}>
+                  {way.label}
+                </ActionChip>
+              ) : null}
+              <span className={styles.tick}>{listed ? check : null}</span>
+              <span className={styles.pickMenu}>
                 <MenuButton
                   label={`${name} actions`}
                   title={name}

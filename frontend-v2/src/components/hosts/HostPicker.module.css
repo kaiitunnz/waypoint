@@ -88,6 +88,7 @@
 }
 
 .item {
+  position: relative;
   display: flex;
   align-items: center;
   column-gap: 8px;
@@ -182,7 +183,8 @@
   white-space: nowrap;
 }
 
-/* A list over several servers: a row shows or leaves out its server. */
+/* A list over several servers: a press anywhere on a row shows or leaves out its server, so the
+   row's button reaches over what stands beside it, and its other controls stand above that. */
 .pick {
   display: flex;
   flex: 1 1 auto;
@@ -192,6 +194,21 @@
   min-height: 44px;
   color: var(--text);
   text-align: left;
+}
+
+.pick::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.pick:focus-visible {
+  outline: none;
+}
+
+.pick:focus-visible::after {
+  outline: 2px solid var(--text-strong);
+  outline-offset: -2px;
 }
 
 .pick > :first-child {
@@ -227,11 +244,25 @@
   white-space: nowrap;
 }
 
+/* Above the row's button, so that a cut address still shows whole on hover. */
 .pickAddress {
+  position: relative;
+  z-index: 1;
   flex: 1 1 8ch;
   min-width: 0;
   color: var(--muted);
   text-align: right;
+}
+
+/* A state word stands beside its name. */
+.pickWhat:not(.addressed) {
+  justify-content: flex-start;
+  column-gap: 8px;
+}
+
+.pickWay {
+  z-index: 1;
+  flex: none;
 }
 
 .pickWord {
@@ -248,13 +279,14 @@
   color: var(--faint);
 }
 
-.pickEnd {
+/* As wide as the menu button, on a row without one too, so the ticks stand in one column. */
+.pickMenu {
+  position: relative;
+  z-index: 1;
   display: flex;
   flex: none;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 6px;
-  min-width: 28px;
+  justify-content: center;
+  width: 44px;
   color: var(--faint);
 }
 
@@ -303,5 +335,9 @@
   .row,
   .pick {
     min-height: 38px;
+  }
+
+  .pickMenu {
+    width: 36px;
   }
 }

@@ -49,10 +49,21 @@ export interface HostRow {
   lastUsedAt: number | null;
   // Set on SSH target rows.
   targetId?: string;
+  // Set on saved servers' rows: the entry's key.
+  serverKey?: string;
   searchText: string;
 }
 
+// A server this device keeps a sign-in for.
+export interface SavedHost {
+  key: string;
+  name: string;
+  url: string;
+}
+
 export interface HostGroups {
+  // The servers this device keeps, in the order given; no other group repeats one.
+  saved: HostRow[];
   thisDevice: HostRow | null;
   recent: HostRow[];
   online: HostRow[];
@@ -74,6 +85,7 @@ export interface BuildHostGroupsInput {
   // `is_self`; This device is then the peer matching `pageHost`.
   selfIsPageHost?: boolean;
   recents: RecentHost[];
+  saved?: SavedHost[];
   query?: string;
 }
 
@@ -122,8 +134,8 @@ function peerMatching(snapshot: TailnetSnapshot | null, hostname: string): Tailn
   );
 }
 
-// Groups for the picker, top to bottom: This device, Recent (newest first),
-// Online (alphabetical), Offline. A host appears once, in its highest group.
+// Groups for the picker, top to bottom: the saved servers, This device, Recent (newest
+// first), Online (alphabetical), Offline. A host appears once, in its highest group.
 export function buildHostGroups({
   pageHost,
   protocol = "http",
@@ -131,6 +143,7 @@ export function buildHostGroups({
   snapshot,
   selfIsPageHost = true,
   recents,
+  saved = [],
   query = "",
 }: BuildHostGroupsInput): HostGroups {
   const claimed = new Set<string>();
@@ -159,19 +172,44 @@ export function buildHostGroups({
   let deviceLastUsed: number | null = null;
   const foldedHosts: string[] = [];
 
-  // A recent may name a peer by IP, DNS name or short name; that peer is not also
-  // listed under Online or Offline at the port.
+  // A saved server or a recent may name a peer by IP, DNS name or short name; that peer is
+  // not also listed under Online or Offline at the port.
   const claimedPeerPorts = new Set<string>();
+  const onThisDevice = (address: { hostname: string; port: number }) =>
+    address.port === devicePort && deviceHosts.has(address.hostname.toLowerCase());
+  // A saved server on this machine stands for its This device row.
+  let deviceSaved = false;
+  const savedPeerPorts = new Set<string>();
+  const kept: HostRow[] = [];
+  for (const server of saved) {
+    const address = splitBackendUrl(server.url);
+    if (!address) continue;
+    const peer = peerMatching(snapshot, address.hostname);
+    const row = makeRow({
+      name: server.name,
+      url: server.url,
+      online: peer ? (peer.online ? "online" : "offline") : "unknown",
+      lastUsedAt: null,
+      serverKey: server.key,
+      extraSearch: peer ? [peer.dns_name, peer.ip, peer.os] : [],
+    });
+    if (peer) savedPeerPorts.add(`${peer.ip}:${address.port}`);
+    if (onThisDevice(address)) deviceSaved = true;
+    claimed.add(row.key);
+    kept.push(row);
+  }
+
   const recent: HostRow[] = [];
   for (const entry of recents) {
     const address = splitBackendUrl(entry.url);
     if (!address) continue;
-    if (address.port === devicePort && deviceHosts.has(address.hostname.toLowerCase())) {
+    if (onThisDevice(address)) {
       deviceLastUsed = Math.max(deviceLastUsed ?? 0, entry.lastUsedAt);
       foldedHosts.push(address.hostname);
       continue;
     }
     const peer = peerMatching(snapshot, address.hostname);
+    if (peer && savedPeerPorts.has(`${peer.ip}:${address.port}`)) continue;
     const row = makeRow({
       name: entry.name,
       url: entry.url,
@@ -205,7 +243,8 @@ export function buildHostGroups({
       lastUsedAt: null,
       extraSearch: [peer.dns_name, peer.os],
     });
-    if (claimed.has(row.key) || claimedPeerPorts.has(`${peer.ip}:${port}`)) continue;
+    const at = `${peer.ip}:${port}`;
+    if (claimed.has(row.key) || claimedPeerPorts.has(at) || savedPeerPorts.has(at)) continue;
     claimed.add(row.key);
     (peer.online ? online : offline).push(row);
   }
@@ -215,7 +254,8 @@ export function buildHostGroups({
   const tokens = query.toLowerCase().split(/\s+/).filter(Boolean);
   const keep = (row: HostRow) => matchesQuery(row, tokens);
   return {
-    thisDevice: keep(thisDevice) ? thisDevice : null,
+    saved: kept.filter(keep),
+    thisDevice: !deviceSaved && keep(thisDevice) ? thisDevice : null,
     recent: recent.filter(keep),
     online: online.filter(keep),
     offline: offline.filter(keep),

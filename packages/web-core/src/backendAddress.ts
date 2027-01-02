@@ -26,6 +26,20 @@ function protocolDefaultPort(protocol: BackendProtocol): number {
   return protocol === "https" ? 443 : 80;
 }
 
+export const NEEDS_HTTPS_SENTENCE = "This page is on https, so this server needs https too.";
+
+// A name or address that is this computer to the browser.
+export function isLoopbackHost(hostname: string): boolean {
+  return /^(localhost|127(\.\d{1,3}){3}|\[::1\]|.+\.localhost)$/i.test(hostname);
+}
+
+// A browser blocks a page on https from calling plain http, except on the same computer. Some
+// allow it by an address on the local network, so this explains a failure and never prevents a try.
+export function needsHttps(url: string, pageProtocol: BackendProtocol): boolean {
+  const address = splitBackendUrl(url);
+  return pageProtocol === "https" && address?.protocol === "http" && !isLoopbackHost(address.hostname);
+}
+
 // The port is dropped only when it is the protocol default.
 export function buildBackendUrl({ protocol, hostname, port }: BackendAddress): string {
   return port === protocolDefaultPort(protocol)

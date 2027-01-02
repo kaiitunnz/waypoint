@@ -3,12 +3,13 @@
 import { useEffect, useState } from "react";
 
 import { probeBackend } from "../api";
+import { needsHttps } from "../backendAddress";
 
 // A host that never answers (a dropped route) reads as unreachable after this long.
 const PROBE_TIMEOUT_MS = 6000;
 const PROBE_DEBOUNCE_MS = 350;
 
-export type ProbeStatus = "idle" | "checking" | "reachable" | "unreachable";
+export type ProbeStatus = "idle" | "checking" | "reachable" | "unreachable" | "needs-https";
 
 // One reachability probe (GET {url}/health) of the host the user chose. It re-runs
 // only when `url` changes, debounced so typing a port does not probe per keystroke;
@@ -39,6 +40,7 @@ export function useBackendProbe(url: string | null): ProbeStatus {
   }, [url]);
 
   if (!url) return "idle";
-  if (result?.url === url) return result.ok ? "reachable" : "unreachable";
-  return "checking";
+  if (result?.url !== url) return "checking";
+  if (result.ok) return "reachable";
+  return needsHttps(url, window.location.protocol === "https:" ? "https" : "http") ? "needs-https" : "unreachable";
 }

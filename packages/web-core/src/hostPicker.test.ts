@@ -399,3 +399,43 @@ describe("describeHost", () => {
     expect(describeHost("http://studio.tail1234.ts.net:8787")).toBe("studio");
   });
 });
+
+describe("buildHostGroups with saved servers", () => {
+  const peers = [peer("studio", "100.83.12.4", true, { is_self: true }), peer("alpha", "100.64.0.1"), peer("beta", "100.64.0.2", false)];
+  const groups = (saved: { key: string; name: string; url: string }[], recents: RecentHost[] = [], query = "") =>
+    buildHostGroups({ pageHost: "100.83.12.4", snapshot: snapshot(peers), recents, saved, query });
+
+  it("lists them as their own group, which no other group repeats", () => {
+    const built = groups(
+      [{ key: "k1", name: "alpha-box", url: "http://100.64.0.1:8787" }],
+      [recent("http://alpha.tail1234.ts.net:8787", 2), recent("http://elsewhere:8787", 1)],
+    );
+
+    expect(built.saved).toMatchObject([{ name: "alpha-box", serverKey: "k1", online: "online" }]);
+    expect(names(built.recent)).toEqual(["http://elsewhere:8787"]);
+    expect(names(built.online)).toEqual([]);
+    expect(names(built.offline)).toEqual(["beta"]);
+  });
+
+  it("stands for This device where it is this machine's server", () => {
+    const built = groups([{ key: "k1", name: "studio-mac", url: "http://studio:8787" }], [recent("http://studio:8787", 1)]);
+
+    expect(built.thisDevice).toBeNull();
+    expect(names(built.saved)).toEqual(["studio-mac"]);
+    expect(built.recent).toEqual([]);
+  });
+
+  it("keeps This device beside a server on another port of it", () => {
+    const built = groups([{ key: "k1", name: "second", url: "http://100.83.12.4:9000" }]);
+
+    expect(built.thisDevice?.name).toBe("studio");
+    expect(names(built.saved)).toEqual(["second"]);
+  });
+
+  it("is searched with the rest", () => {
+    const built = groups([{ key: "k1", name: "alpha-box", url: "http://100.64.0.1:8787" }], [], "beta");
+
+    expect(built.saved).toEqual([]);
+    expect(names(built.offline)).toEqual(["beta"]);
+  });
+});

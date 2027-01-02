@@ -4,6 +4,8 @@ import {
   buildBackendUrl,
   formatAddress,
   isCompleteHost,
+  isLoopbackHost,
+  needsHttps,
   parseAddress,
   parsePort,
   portAfterHostEdit,
@@ -138,5 +140,23 @@ describe("isCompleteHost", () => {
     expect(isCompleteHost("studio.tail1234.ts.net")).toBe(true);
     expect(isCompleteHost("studio.")).toBe(false);
     expect(isCompleteHost("")).toBe(false);
+  });
+});
+
+describe("needsHttps", () => {
+  it.each(["http://100.84.3.19:8787", "http://build-box:8787", "http://studio.local"])("is an https page calling %s", (url) => {
+    expect(needsHttps(url, "https")).toBe(true);
+    expect(needsHttps(url, "http")).toBe(false);
+  });
+
+  it("is never the same computer, an https address or no address", () => {
+    for (const url of ["http://localhost:8787", "http://127.0.0.1:8787", "http://[::1]:8787", "http://api.localhost", "https://build-box", "nonsense"]) {
+      expect(needsHttps(url, "https")).toBe(false);
+    }
+  });
+
+  it("reads loopback names only as themselves", () => {
+    expect(isLoopbackHost("127.0.0.1.example.com")).toBe(false);
+    expect(isLoopbackHost("notlocalhost")).toBe(false);
   });
 });

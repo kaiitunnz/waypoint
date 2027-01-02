@@ -62,6 +62,13 @@ export function showsTabBar(pathname: string, columns: boolean): boolean {
   return ["/", "/inbox", "/board", "/telemetry"].includes(path);
 }
 
+// Where a switch of server leaves the app: a page of one server's (a session, its files, a
+// needs-you item) gives way to the home, and any other page stays.
+export function hrefAfterSwitch(pathname: string): string {
+  const path = normalize(pathname);
+  return isUnder(path, "/session") || path.startsWith("/inbox/") ? "/" : path;
+}
+
 const MAX_BADGE_COUNT = 99;
 
 // The badge text: absent at zero, capped at 99+.

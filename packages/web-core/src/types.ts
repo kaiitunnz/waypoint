@@ -561,6 +561,12 @@ export interface AssistantAttachRequest extends UsageSourceFields {
   account_profile_id?: string | null;
 }
 
+export interface ServerInfo {
+  id: string;
+  name: string;
+  version: string;
+}
+
 export interface MeResponse {
   authenticated: boolean;
   default_backend: Backend;

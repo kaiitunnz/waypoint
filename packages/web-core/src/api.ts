@@ -25,6 +25,7 @@ import {
   PendingAsksSnapshot,
   PendingQuestionsSnapshot,
   MeResponse,
+  ServerInfo,
   MessageSchedule,
   ScheduleCreateRequest,
   SessionCreateRequest,
@@ -98,26 +99,82 @@ export class ApiError extends Error {
   }
 }
 
+// Who is told of a sign-in a server refused, with the token it refused.
+const tokenRefusedListeners = new Set<(token: string) => void>();
+
+export function onTokenRefused(listener: (token: string) => void): () => void {
+  tokenRefusedListeners.add(listener);
+  return () => tokenRefusedListeners.delete(listener);
+}
+
+function tokenRefused(token: string): void {
+  for (const listener of tokenRefusedListeners) listener(token);
+}
+
+// Every call to a server goes through here, so a refused sign-in is reported with the token
+// it used, whichever screen asked and whichever server is on screen by then.
+async function request(input: string, init?: RequestInit): Promise<Response> {
+  const response = await fetch(input, init);
+  if (response.status === 401) {
+    const bearer = new Headers(init?.headers).get("Authorization");
+    if (bearer?.startsWith("Bearer ")) tokenRefused(bearer.slice("Bearer ".length));
+  }
+  return response;
+}
+
 export async function probeBackend(host: string, signal?: AbortSignal): Promise<boolean> {
   try {
-    const response = await fetch(`${host}/health`, { cache: "no-store", signal });
+    const response = await request(`${host}/health`, { cache: "no-store", signal });
     return response.ok;
   } catch {
     return false;
   }
 }
 
-export async function login(host: string, password: string): Promise<string> {
-  const response = await fetch(`${host}/api/auth/login`, {
+export async function login(host: string, password: string, signal?: AbortSignal): Promise<string> {
+  const response = await request(`${host}/api/auth/login`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ password }),
+    signal,
   });
   const payload = await response.json();
   if (!response.ok || !payload.token) {
     throw new Error(payload.detail ?? "login failed");
   }
   return payload.token as string;
+}
+
+// Ends the sign-in on the server. Nothing waits on it: the device is signed out either way, and
+// a server that does not know the route keeps the token until it expires.
+export async function signOutToken(host: string, token: string): Promise<void> {
+  try {
+    await request(`${host}/api/auth/logout`, { method: "POST", headers: { Authorization: `Bearer ${token}` } });
+  } catch {
+    return;
+  }
+}
+
+// The server's id, name and version; null from a server too old to say.
+export async function fetchServerInfo(host: string, token: string, signal?: AbortSignal): Promise<ServerInfo | null> {
+  const response = await request(`${host}/api/server`, {
+    headers: { Authorization: `Bearer ${token}` },
+    cache: "no-store",
+    signal,
+  });
+  if (response.status === 404) return null;
+  await ensureOk(response, "failed to read the server");
+  return (await response.json()) as ServerInfo;
+}
+
+export async function renameServer(host: string, token: string, name: string): Promise<ServerInfo> {
+  const response = await request(`${host}/api/server`, {
+    method: "PATCH",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ name }),
+  });
+  await ensureOk(response, "failed to rename the server");
+  return (await response.json()) as ServerInfo;
 }
 
 export interface LiveSessionList {
@@ -136,7 +193,7 @@ export function parseLiveSessionList(payload: Record<string, unknown>): LiveSess
 }
 
 export async function fetchLiveSessions(host: string, token: string): Promise<LiveSessionList> {
-  const response = await fetch(`${host}/api/sessions?scope=live`, {
+  const response = await request(`${host}/api/sessions?scope=live`, {
     headers: { Authorization: `Bearer ${token}` },
     cache: "no-store",
   });
@@ -151,7 +208,7 @@ export async function fetchSessionsByIds(
 ): Promise<SessionRecord[]> {
   const params = new URLSearchParams();
   for (const sessionId of sessionIds) params.append("id", sessionId);
-  const response = await fetch(`${host}/api/sessions?${params.toString()}`, {
+  const response = await request(`${host}/api/sessions?${params.toString()}`, {
     headers: { Authorization: `Bearer ${token}` },
     cache: "no-store",
   });
@@ -183,7 +240,7 @@ export async function fetchSessionHistory(
   if (options.cursor) params.set("cursor", options.cursor);
   if (options.limit !== undefined) params.set("limit", String(options.limit));
   for (const source of options.excludeSources ?? []) params.append("exclude_source", source);
-  const response = await fetch(`${host}/api/sessions/history?${params.toString()}`, {
+  const response = await request(`${host}/api/sessions/history?${params.toString()}`, {
     headers: { Authorization: `Bearer ${token}` },
     cache: "no-store",
     signal: options.signal,
@@ -193,7 +250,7 @@ export async function fetchSessionHistory(
 }
 
 export async function deleteExitedSessions(host: string, token: string): Promise<number> {
-  const response = await fetch(`${host}/api/sessions/delete-exited`, {
+  const response = await request(`${host}/api/sessions/delete-exited`, {
     method: "POST",
     headers: { Authorization: `Bearer ${token}` },
   });
@@ -216,7 +273,7 @@ export async function fetchBackendThreads<T = unknown>(
     params.set("account_profile_id", options.accountProfileId);
   }
   const suffix = params.size ? `?${params.toString()}` : "";
-  const response = await fetch(
+  const response = await request(
     `${host}/api/backends/${backend}/threads${suffix}`,
     {
       headers: { Authorization: `Bearer ${token}` },
@@ -229,7 +286,7 @@ export async function fetchBackendThreads<T = unknown>(
 }
 
 export async function fetchMe(host: string, token: string): Promise<MeResponse> {
-  const response = await fetch(`${host}/api/me`, {
+  const response = await request(`${host}/api/me`, {
     headers: { Authorization: `Bearer ${token}` },
     cache: "no-store",
   });
@@ -242,7 +299,7 @@ export async function resetAssistant(
   token: string,
   body: AssistantResetRequest = {},
 ): Promise<AssistantSummary> {
-  const response = await fetch(`${host}/api/assistant/reset`, {
+  const response = await request(`${host}/api/assistant/reset`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${token}`,
@@ -259,7 +316,7 @@ export async function attachAssistant(
   token: string,
   body: AssistantAttachRequest,
 ): Promise<AssistantSummary> {
-  const response = await fetch(`${host}/api/assistant/attach`, {
+  const response = await request(`${host}/api/assistant/attach`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${token}`,
@@ -275,7 +332,7 @@ export async function terminateAssistant(
   host: string,
   token: string,
 ): Promise<AssistantSummary> {
-  const response = await fetch(`${host}/api/assistant/terminate`, {
+  const response = await request(`${host}/api/assistant/terminate`, {
     method: "POST",
     headers: { Authorization: `Bearer ${token}` },
   });
@@ -287,7 +344,7 @@ export async function reattachAssistant(
   host: string,
   token: string,
 ): Promise<AssistantSummary> {
-  const response = await fetch(`${host}/api/assistant/reattach`, {
+  const response = await request(`${host}/api/assistant/reattach`, {
     method: "POST",
     headers: { Authorization: `Bearer ${token}` },
   });
@@ -299,7 +356,7 @@ export async function fetchBackends(
   host: string,
   token: string,
 ): Promise<BackendDescriptor[]> {
-  const response = await fetch(`${host}/api/backends`, {
+  const response = await request(`${host}/api/backends`, {
     headers: { Authorization: `Bearer ${token}` },
     cache: "no-store",
   });
@@ -309,7 +366,7 @@ export async function fetchBackends(
 }
 
 export async function fetchSession(host: string, token: string, sessionId: string): Promise<SessionRecord> {
-  const response = await fetch(`${host}/api/sessions/${sessionId}`, {
+  const response = await request(`${host}/api/sessions/${sessionId}`, {
     headers: { Authorization: `Bearer ${token}` },
     cache: "no-store",
   });
@@ -331,7 +388,7 @@ export async function fetchSessionCompletionsResponse(
   if (forceRefresh) {
     params.set("force_refresh", "true");
   }
-  const response = await fetch(
+  const response = await request(
     `${host}/api/sessions/${sessionId}/completions?${params.toString()}`,
     {
       headers: { Authorization: `Bearer ${token}` },
@@ -366,7 +423,7 @@ export async function fetchEvents(
   }
   const query = params.toString();
   const url = `${host}/api/sessions/${sessionId}/events${query ? `?${query}` : ""}`;
-  const response = await fetch(url, {
+  const response = await request(url, {
     headers: { Authorization: `Bearer ${token}` },
     cache: "no-store",
     signal: options.signal,
@@ -387,7 +444,7 @@ export async function createSession(
   token: string,
   payload: SessionCreateRequest,
 ): Promise<SessionRecord> {
-  const response = await fetch(`${host}/api/sessions`, {
+  const response = await request(`${host}/api/sessions`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${token}`,
@@ -420,7 +477,7 @@ export async function connectLaunchTarget(
   targetId: string,
   password: string,
 ): Promise<LaunchTargetConnectResult> {
-  const response = await fetch(
+  const response = await request(
     `${host}/api/launch-targets/${encodeURIComponent(targetId)}/connect`,
     {
       method: "POST",
@@ -440,7 +497,7 @@ export async function fetchLaunchTargetStatus(
   token: string,
   targetId: string,
 ): Promise<LaunchTargetConnectResult> {
-  const response = await fetch(
+  const response = await request(
     `${host}/api/launch-targets/${encodeURIComponent(targetId)}/status`,
     {
       headers: { Authorization: `Bearer ${token}` },
@@ -456,7 +513,7 @@ export async function disconnectLaunchTarget(
   token: string,
   targetId: string,
 ): Promise<void> {
-  const response = await fetch(
+  const response = await request(
     `${host}/api/launch-targets/${encodeURIComponent(targetId)}/disconnect`,
     {
       method: "POST",
@@ -469,7 +526,7 @@ export async function disconnectLaunchTarget(
 const NO_FORK_OPTIONS: ForkOptions = { messages: null, compaction: null, summary: null };
 
 export async function getForkOptions(host: string, token: string, sessionId: string): Promise<ForkOptions> {
-  const response = await fetch(`${host}/api/sessions/${sessionId}/fork-options`, {
+  const response = await request(`${host}/api/sessions/${sessionId}/fork-options`, {
     headers: { Authorization: `Bearer ${token}` },
     cache: "no-store",
   });
@@ -485,7 +542,7 @@ export async function forkSession(
   sessionId: string,
   points?: ForkPoints,
 ): Promise<SessionRecord> {
-  const response = await fetch(`${host}/api/sessions/${sessionId}/fork`, {
+  const response = await request(`${host}/api/sessions/${sessionId}/fork`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${token}`,
@@ -506,7 +563,7 @@ export async function cloneSession(
   token: string,
   sessionId: string,
 ): Promise<SessionRecord> {
-  const response = await fetch(`${host}/api/sessions/${sessionId}/clone`, {
+  const response = await request(`${host}/api/sessions/${sessionId}/clone`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${token}`,
@@ -523,7 +580,7 @@ export async function attachTmux(
   token: string,
   payload: Record<string, unknown>,
 ): Promise<SessionRecord> {
-  const response = await fetch(`${host}/api/sessions/attach-tmux`, {
+  const response = await request(`${host}/api/sessions/attach-tmux`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${token}`,
@@ -542,7 +599,7 @@ export async function importBackendThread(
   backend: string,
   payload: Record<string, unknown>,
 ): Promise<SessionRecord> {
-  const response = await fetch(
+  const response = await request(
     `${host}/api/backends/${backend}/sessions/import`,
     {
       method: "POST",
@@ -577,7 +634,7 @@ export async function deleteThread(
     params.set("account_profile_id", accountProfileId);
   }
   const suffix = params.size ? `?${params.toString()}` : "";
-  const response = await fetch(
+  const response = await request(
     `${host}/api/backends/${backend}/threads/${encodeURIComponent(threadId)}${suffix}`,
     {
       method: "DELETE",
@@ -600,7 +657,7 @@ export async function fetchDirectorySuggestions(
   if (launchTargetId) {
     params.set("launch_target_id", launchTargetId);
   }
-  const response = await fetch(`${host}/api/directories?${params.toString()}`, {
+  const response = await request(`${host}/api/directories?${params.toString()}`, {
     headers: { Authorization: `Bearer ${token}` },
     cache: "no-store",
     signal,
@@ -616,7 +673,7 @@ export async function postAction(
   sessionId: string,
   action: "interrupt" | "resume" | "terminate" | "reattach",
 ): Promise<void> {
-  const response = await fetch(`${host}/api/sessions/${sessionId}/${action}`, {
+  const response = await request(`${host}/api/sessions/${sessionId}/${action}`, {
     method: "POST",
     headers: { Authorization: `Bearer ${token}` },
   });
@@ -628,7 +685,7 @@ export async function refreshSessionRateLimitUsage(
   token: string,
   sessionId: string,
 ): Promise<SessionRecord> {
-  const response = await fetch(
+  const response = await request(
     `${host}/api/sessions/${sessionId}/rate-limit-usage/refresh`,
     {
       method: "POST",
@@ -646,7 +703,7 @@ export async function setContextWatchPhase(
   sessionId: string,
   phase: "user-held" | "normal",
 ): Promise<void> {
-  const response = await fetch(`${host}/api/sessions/${sessionId}/context-watch/phase`, {
+  const response = await request(`${host}/api/sessions/${sessionId}/context-watch/phase`, {
     method: "PUT",
     headers: {
       Authorization: `Bearer ${token}`,
@@ -658,7 +715,7 @@ export async function setContextWatchPhase(
 }
 
 export async function stopContextWatch(host: string, token: string, sessionId: string): Promise<void> {
-  const response = await fetch(`${host}/api/sessions/${sessionId}/context-watch`, {
+  const response = await request(`${host}/api/sessions/${sessionId}/context-watch`, {
     method: "DELETE",
     headers: { Authorization: `Bearer ${token}` },
   });
@@ -669,7 +726,7 @@ export async function fetchUsageDashboard(
   host: string,
   token: string,
 ): Promise<UsageDashboardResponse> {
-  const response = await fetch(`${host}/api/usage`, {
+  const response = await request(`${host}/api/usage`, {
     headers: { Authorization: `Bearer ${token}` },
     cache: "no-store",
   });
@@ -681,7 +738,7 @@ export async function refreshUsageDashboard(
   host: string,
   token: string,
 ): Promise<UsageDashboardResponse> {
-  const response = await fetch(`${host}/api/usage/refresh`, {
+  const response = await request(`${host}/api/usage/refresh`, {
     method: "POST",
     headers: { Authorization: `Bearer ${token}` },
   });
@@ -693,7 +750,7 @@ export async function fetchUsageProviderOptions(
   host: string,
   token: string,
 ): Promise<UsageProviderOption[]> {
-  const response = await fetch(`${host}/api/usage-provider-options`, {
+  const response = await request(`${host}/api/usage-provider-options`, {
     headers: { Authorization: `Bearer ${token}` },
     cache: "no-store",
   });
@@ -712,7 +769,7 @@ export async function setUsageLimitSource(
     usage_provider_account_key?: string | null;
   },
 ): Promise<SessionRecord> {
-  const response = await fetch(
+  const response = await request(
     `${host}/api/sessions/${sessionId}/usage-limit-source`,
     {
       method: "PATCH",
@@ -736,7 +793,7 @@ export async function fetchTelemetryOverview(
   range: TelemetryRangeState,
   filters: TelemetryFiltersState,
 ): Promise<TelemetryOverview> {
-  const response = await fetch(
+  const response = await request(
     `${host}/api/telemetry/overview?${telemetryParams(range, filters).toString()}`,
     { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" },
   );
@@ -752,7 +809,7 @@ export async function fetchTelemetryTokens(
   groupBy: TokenGroupBy,
 ): Promise<TelemetryTokens> {
   const params = telemetryParams(range, filters, { group_by: groupBy });
-  const response = await fetch(`${host}/api/telemetry/tokens?${params.toString()}`, {
+  const response = await request(`${host}/api/telemetry/tokens?${params.toString()}`, {
     headers: { Authorization: `Bearer ${token}` },
     cache: "no-store",
   });
@@ -766,7 +823,7 @@ export async function fetchTelemetryActivity(
   range: TelemetryRangeState,
   filters: TelemetryFiltersState,
 ): Promise<TelemetryActivity> {
-  const response = await fetch(
+  const response = await request(
     `${host}/api/telemetry/activity?${telemetryParams(range, filters).toString()}`,
     { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" },
   );
@@ -780,7 +837,7 @@ export async function fetchTelemetryHealth(
   range: TelemetryRangeState,
   filters: TelemetryFiltersState,
 ): Promise<TelemetryHealth> {
-  const response = await fetch(
+  const response = await request(
     `${host}/api/telemetry/health?${telemetryParams(range, filters).toString()}`,
     { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" },
   );
@@ -802,7 +859,7 @@ export async function fetchTelemetryDrilldown(
     page,
     page_size: pageSize,
   });
-  const response = await fetch(`${host}/api/telemetry/drilldown?${params.toString()}`, {
+  const response = await request(`${host}/api/telemetry/drilldown?${params.toString()}`, {
     headers: { Authorization: `Bearer ${token}` },
     cache: "no-store",
   });
@@ -816,7 +873,7 @@ export async function fetchTelemetryInsights(
   range: TelemetryRangeState,
   filters: TelemetryFiltersState,
 ): Promise<Insight[]> {
-  const response = await fetch(
+  const response = await request(
     `${host}/api/telemetry/insights?${telemetryParams(range, filters).toString()}`,
     { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" },
   );
@@ -833,7 +890,7 @@ export async function dismissTelemetryInsight(
   signature: string,
 ): Promise<void> {
   const params = telemetryParams(range, filters);
-  const response = await fetch(
+  const response = await request(
     `${host}/api/telemetry/insights/${encodeURIComponent(signature)}/dismiss?${params.toString()}`,
     { method: "POST", headers: { Authorization: `Bearer ${token}` } },
   );
@@ -844,7 +901,7 @@ export async function fetchTelemetrySettings(
   host: string,
   token: string,
 ): Promise<TelemetrySettingsResponse> {
-  const response = await fetch(`${host}/api/telemetry/settings`, {
+  const response = await request(`${host}/api/telemetry/settings`, {
     headers: { Authorization: `Bearer ${token}` },
     cache: "no-store",
   });
@@ -856,7 +913,7 @@ export async function deleteTelemetry(
   host: string,
   token: string,
 ): Promise<TelemetryDeleteResponse> {
-  const response = await fetch(`${host}/api/telemetry`, {
+  const response = await request(`${host}/api/telemetry`, {
     method: "DELETE",
     headers: { Authorization: `Bearer ${token}` },
   });
@@ -870,7 +927,7 @@ export async function fetchTelemetryInstance(
   host: string,
   token: string,
 ): Promise<TelemetryInstance> {
-  const response = await fetch(`${host}/api/telemetry/instance`, {
+  const response = await request(`${host}/api/telemetry/instance`, {
     headers: { Authorization: `Bearer ${token}` },
     cache: "no-store",
   });
@@ -882,7 +939,7 @@ export async function refreshTelemetryInstance(
   host: string,
   token: string,
 ): Promise<TelemetryInstance> {
-  const response = await fetch(`${host}/api/telemetry/instance/refresh`, {
+  const response = await request(`${host}/api/telemetry/instance/refresh`, {
     method: "POST",
     headers: { Authorization: `Bearer ${token}` },
   });
@@ -901,7 +958,7 @@ export async function fetchNLInsight(
   host: string,
   token: string,
 ): Promise<NLInsightResponse | null> {
-  const response = await fetch(`${host}/api/telemetry/nl-insight`, {
+  const response = await request(`${host}/api/telemetry/nl-insight`, {
     headers: { Authorization: `Bearer ${token}` },
     cache: "no-store",
   });
@@ -923,7 +980,7 @@ export async function generateNLInsight(
   filters: TelemetryFiltersState,
 ): Promise<NLGenerateAck | null> {
   const params = telemetryParams(range, filters);
-  const response = await fetch(`${host}/api/telemetry/nl-insight?${params.toString()}`, {
+  const response = await request(`${host}/api/telemetry/nl-insight?${params.toString()}`, {
     method: "POST",
     headers: { Authorization: `Bearer ${token}` },
   });
@@ -941,7 +998,7 @@ export async function registerSessionPresence(
   sessionId: string,
   viewerId: string,
 ): Promise<void> {
-  const response = await fetch(`${host}/api/sessions/${sessionId}/presence`, {
+  const response = await request(`${host}/api/sessions/${sessionId}/presence`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${token}`,
@@ -961,7 +1018,7 @@ export async function releaseSessionPresence(
   viewerId: string,
   options: { keepalive?: boolean } = {},
 ): Promise<void> {
-  const response = await fetch(
+  const response = await request(
     `${host}/api/sessions/${sessionId}/presence/${encodeURIComponent(viewerId)}`,
     {
       method: "DELETE",
@@ -978,7 +1035,7 @@ export async function setSessionPermissionMode(
   sessionId: string,
   mode: string,
 ): Promise<SessionRecord> {
-  const response = await fetch(`${host}/api/sessions/${sessionId}/mode`, {
+  const response = await request(`${host}/api/sessions/${sessionId}/mode`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${token}`,
@@ -996,7 +1053,7 @@ export async function fetchLaunchSettings(
   token: string,
   sessionId: string,
 ): Promise<SessionLaunchSettings> {
-  const response = await fetch(
+  const response = await request(
     `${host}/api/sessions/${sessionId}/launch-settings`,
     { headers: { Authorization: `Bearer ${token}` } },
   );
@@ -1010,7 +1067,7 @@ export async function updateLaunchSettings(
   sessionId: string,
   update: LaunchSettingsUpdate,
 ): Promise<SessionRecord> {
-  const response = await fetch(
+  const response = await request(
     `${host}/api/sessions/${sessionId}/launch-settings`,
     {
       method: "PATCH",
@@ -1042,7 +1099,7 @@ export async function setSessionModel(
   // False has the backend refuse a change that would restart the session.
   { allowRestart = true }: { allowRestart?: boolean } = {},
 ): Promise<SessionRecord> {
-  const response = await fetch(`${host}/api/sessions/${sessionId}/model`, {
+  const response = await request(`${host}/api/sessions/${sessionId}/model`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${token}`,
@@ -1061,7 +1118,7 @@ export async function setSessionEffort(
   sessionId: string,
   effort: string | null,
 ): Promise<SessionRecord> {
-  const response = await fetch(`${host}/api/sessions/${sessionId}/effort`, {
+  const response = await request(`${host}/api/sessions/${sessionId}/effort`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${token}`,
@@ -1095,7 +1152,7 @@ export async function fetchBackendModels(
     params.set("account_profile_id", options.accountProfileId);
   }
   const suffix = params.size ? `?${params.toString()}` : "";
-  const response = await fetch(`${host}/api/backends/${backend}/models${suffix}`, {
+  const response = await request(`${host}/api/backends/${backend}/models${suffix}`, {
     headers: { Authorization: `Bearer ${token}` },
     cache: "no-store",
   });
@@ -1109,7 +1166,7 @@ export async function setSessionTitle(
   sessionId: string,
   title: string,
 ): Promise<SessionRecord> {
-  const response = await fetch(`${host}/api/sessions/${sessionId}/title`, {
+  const response = await request(`${host}/api/sessions/${sessionId}/title`, {
     method: "PATCH",
     headers: {
       Authorization: `Bearer ${token}`,
@@ -1128,7 +1185,7 @@ export async function setSessionPinned(
   sessionId: string,
   pinned: boolean,
 ): Promise<SessionRecord> {
-  const response = await fetch(`${host}/api/sessions/${sessionId}/pin`, {
+  const response = await request(`${host}/api/sessions/${sessionId}/pin`, {
     method: pinned ? "POST" : "DELETE",
     headers: { Authorization: `Bearer ${token}` },
   });
@@ -1143,7 +1200,7 @@ export async function setSessionFocus(
   sessionId: string,
   enabled: boolean,
 ): Promise<SessionRecord> {
-  const response = await fetch(`${host}/api/sessions/${sessionId}/focus`, {
+  const response = await request(`${host}/api/sessions/${sessionId}/focus`, {
     method: enabled ? "POST" : "DELETE",
     headers: { Authorization: `Bearer ${token}` },
   });
@@ -1158,7 +1215,7 @@ export async function setTaskDockDismissed(
   sessionId: string,
   sequence: number | null,
 ): Promise<SessionRecord> {
-  const response = await fetch(`${host}/api/sessions/${sessionId}/task-dock/dismiss`, {
+  const response = await request(`${host}/api/sessions/${sessionId}/task-dock/dismiss`, {
     method: sequence === null ? "DELETE" : "POST",
     headers:
       sequence === null
@@ -1183,7 +1240,7 @@ export async function releaseHeldMessages(
     "heldId" in target
       ? `/api/held-messages/${encodeURIComponent(target.heldId)}/release`
       : `/api/sessions/${target.sessionId}/held-messages/release`;
-  const response = await fetch(`${host}${path}`, {
+  const response = await request(`${host}${path}`, {
     method: "POST",
     headers: { Authorization: `Bearer ${token}` },
   });
@@ -1199,7 +1256,7 @@ export async function cancelHeldMessages(
     "heldId" in target
       ? `/api/held-messages/${encodeURIComponent(target.heldId)}`
       : `/api/sessions/${target.sessionId}/held-messages`;
-  const response = await fetch(`${host}${path}`, {
+  const response = await request(`${host}${path}`, {
     method: "DELETE",
     headers: { Authorization: `Bearer ${token}` },
   });
@@ -1207,7 +1264,7 @@ export async function cancelHeldMessages(
 }
 
 export async function fetchSchedules(host: string, token: string): Promise<ScheduledSession[]> {
-  const response = await fetch(`${host}/api/schedules`, {
+  const response = await request(`${host}/api/schedules`, {
     headers: { Authorization: `Bearer ${token}` },
     cache: "no-store",
   });
@@ -1221,7 +1278,7 @@ export async function createSchedule(
   token: string,
   payload: ScheduleCreateRequest,
 ): Promise<ScheduledSession> {
-  const response = await fetch(`${host}/api/schedules`, {
+  const response = await request(`${host}/api/schedules`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${token}`,
@@ -1242,7 +1299,7 @@ export async function previewSchedule(
   startAt?: string | null,
   count = 3,
 ): Promise<string[]> {
-  const response = await fetch(`${host}/api/schedules/preview`, {
+  const response = await request(`${host}/api/schedules/preview`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${token}`,
@@ -1256,7 +1313,7 @@ export async function previewSchedule(
 }
 
 export async function cancelSchedule(host: string, token: string, scheduleId: string): Promise<void> {
-  const response = await fetch(`${host}/api/schedules/${scheduleId}`, {
+  const response = await request(`${host}/api/schedules/${scheduleId}`, {
     method: "DELETE",
     headers: { Authorization: `Bearer ${token}` },
   });
@@ -1264,7 +1321,7 @@ export async function cancelSchedule(host: string, token: string, scheduleId: st
 }
 
 export async function clearScheduleHistory(host: string, token: string): Promise<number> {
-  const response = await fetch(`${host}/api/schedules/clear-history`, {
+  const response = await request(`${host}/api/schedules/clear-history`, {
     method: "POST",
     headers: { Authorization: `Bearer ${token}` },
   });
@@ -1285,7 +1342,7 @@ export async function fetchSessionPreset(
   includeSecretValues = false,
 ): Promise<SessionPreset> {
   const query = includeSecretValues ? "?include_secret_values=true" : "";
-  const response = await fetch(
+  const response = await request(
     `${host}/api/session-presets/${presetId}${query}`,
     { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" },
   );
@@ -1299,7 +1356,7 @@ export async function createSessionPreset(
   token: string,
   payload: SessionPresetWriteRequest,
 ): Promise<SessionPresetSummary> {
-  const response = await fetch(`${host}/api/session-presets`, {
+  const response = await request(`${host}/api/session-presets`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${token}`,
@@ -1318,7 +1375,7 @@ export async function updateSessionPreset(
   presetId: string,
   payload: SessionPresetWriteRequest,
 ): Promise<SessionPresetSummary> {
-  const response = await fetch(`${host}/api/session-presets/${presetId}`, {
+  const response = await request(`${host}/api/session-presets/${presetId}`, {
     method: "PATCH",
     headers: {
       Authorization: `Bearer ${token}`,
@@ -1336,7 +1393,7 @@ export async function deleteSessionPreset(
   token: string,
   presetId: string,
 ): Promise<void> {
-  const response = await fetch(`${host}/api/session-presets/${presetId}`, {
+  const response = await request(`${host}/api/session-presets/${presetId}`, {
     method: "DELETE",
     headers: { Authorization: `Bearer ${token}` },
   });
@@ -1348,7 +1405,7 @@ export async function setDefaultSessionPreset(
   token: string,
   presetId: string,
 ): Promise<SessionPresetSummary> {
-  const response = await fetch(
+  const response = await request(
     `${host}/api/session-presets/${presetId}/default`,
     { method: "POST", headers: { Authorization: `Bearer ${token}` } },
   );
@@ -1361,7 +1418,7 @@ export async function clearDefaultSessionPreset(
   host: string,
   token: string,
 ): Promise<void> {
-  const response = await fetch(`${host}/api/session-presets/default`, {
+  const response = await request(`${host}/api/session-presets/default`, {
     method: "DELETE",
     headers: { Authorization: `Bearer ${token}` },
   });
@@ -1374,7 +1431,7 @@ export async function fetchMessageSchedules(
   sessionId?: string,
 ): Promise<MessageSchedule[]> {
   const params = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : "";
-  const response = await fetch(`${host}/api/message-schedules${params}`, {
+  const response = await request(`${host}/api/message-schedules${params}`, {
     headers: { Authorization: `Bearer ${token}` },
     cache: "no-store",
   });
@@ -1412,7 +1469,7 @@ export async function createMessageSchedule(
   if (options.command != null) body.command = options.command;
   if (options.attachments != null && options.attachments.length)
     body.attachments = options.attachments;
-  const response = await fetch(
+  const response = await request(
     `${host}/api/sessions/${sessionId}/message-schedules`,
     {
       method: "POST",
@@ -1433,7 +1490,7 @@ export async function deleteMessageSchedule(
   token: string,
   scheduleId: string,
 ): Promise<MessageSchedule> {
-  const response = await fetch(
+  const response = await request(
     `${host}/api/message-schedules/${encodeURIComponent(scheduleId)}`,
     {
       method: "DELETE",
@@ -1452,7 +1509,7 @@ export async function sendMessageScheduleNow(
   token: string,
   scheduleId: string,
 ): Promise<{ message_schedule: MessageSchedule; held: boolean }> {
-  const response = await fetch(
+  const response = await request(
     `${host}/api/message-schedules/${encodeURIComponent(scheduleId)}/send-now`,
     {
       method: "POST",
@@ -1469,7 +1526,7 @@ export async function clearMessageScheduleHistory(
   sessionId?: string,
 ): Promise<number> {
   const params = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : "";
-  const response = await fetch(
+  const response = await request(
     `${host}/api/message-schedules/clear-history${params}`,
     {
       method: "POST",
@@ -1485,7 +1542,7 @@ export async function fetchBoardChannels(
   host: string,
   token: string,
 ): Promise<BoardChannel[]> {
-  const response = await fetch(`${host}/api/board`, {
+  const response = await request(`${host}/api/board`, {
     headers: { Authorization: `Bearer ${token}` },
     cache: "no-store",
   });
@@ -1513,7 +1570,7 @@ export async function fetchBoardChannel(
     params.set("before", String(options.before));
   }
   const suffix = params.size ? `?${params.toString()}` : "";
-  const response = await fetch(
+  const response = await request(
     `${host}/api/board/${encodeURIComponent(channel)}${suffix}`,
     {
       headers: { Authorization: `Bearer ${token}` },
@@ -1536,7 +1593,7 @@ export async function postBoardEntry(
   channel: string,
   body: { text: string; key?: string | null; metadata?: Record<string, unknown> },
 ): Promise<BoardEntry> {
-  const response = await fetch(
+  const response = await request(
     `${host}/api/board/${encodeURIComponent(channel)}`,
     {
       method: "POST",
@@ -1561,7 +1618,7 @@ export async function clearBoardChannel(
   token: string,
   channel: string,
 ): Promise<number> {
-  const response = await fetch(
+  const response = await request(
     `${host}/api/board/${encodeURIComponent(channel)}/clear`,
     {
       method: "POST",
@@ -1578,7 +1635,7 @@ export async function deleteBoardChannel(
   token: string,
   channel: string,
 ): Promise<number> {
-  const response = await fetch(
+  const response = await request(
     `${host}/api/board/${encodeURIComponent(channel)}`,
     {
       method: "DELETE",
@@ -1596,7 +1653,7 @@ export async function deleteBoardEntry(
   channel: string,
   entryId: number,
 ): Promise<void> {
-  const response = await fetch(
+  const response = await request(
     `${host}/api/board/${encodeURIComponent(channel)}/entries/${entryId}`,
     {
       method: "DELETE",
@@ -1613,7 +1670,7 @@ export async function updateBoardEntry(
   entryId: number,
   body: { text: string; metadata?: Record<string, unknown> },
 ): Promise<BoardEntry> {
-  const response = await fetch(
+  const response = await request(
     `${host}/api/board/${encodeURIComponent(channel)}/entries/${entryId}`,
     {
       method: "PATCH",
@@ -1638,7 +1695,7 @@ export async function fetchManagers(
   host: string,
   token: string,
 ): Promise<ManagerSummary[]> {
-  const response = await fetch(`${host}/api/manager`, {
+  const response = await request(`${host}/api/manager`, {
     headers: { Authorization: `Bearer ${token}` },
     cache: "no-store",
   });
@@ -1665,7 +1722,7 @@ export async function fetchManagerTickets(
   params.set("direction", query.direction);
   if (options.limit !== undefined) params.set("limit", String(options.limit));
   if (options.cursor) params.set("cursor", options.cursor);
-  const response = await fetch(
+  const response = await request(
     `${host}/api/manager/${encodeURIComponent(managerId)}/tickets?${params.toString()}`,
     {
       headers: { Authorization: `Bearer ${token}` },
@@ -1683,7 +1740,7 @@ export async function fetchManagerState(
   token: string,
   managerId: string,
 ): Promise<ManagerStateResponse> {
-  const response = await fetch(
+  const response = await request(
     `${host}/api/manager/${encodeURIComponent(managerId)}/state`,
     {
       headers: { Authorization: `Bearer ${token}` },
@@ -1695,7 +1752,7 @@ export async function fetchManagerState(
 }
 
 export async function deleteSession(host: string, token: string, sessionId: string): Promise<void> {
-  const response = await fetch(`${host}/api/sessions/${sessionId}`, {
+  const response = await request(`${host}/api/sessions/${sessionId}`, {
     method: "DELETE",
     headers: { Authorization: `Bearer ${token}` },
   });
@@ -1710,7 +1767,7 @@ export async function approveSession(
   text?: string,
   approvalId?: string,
 ): Promise<void> {
-  const response = await fetch(`${host}/api/sessions/${sessionId}/approve`, {
+  const response = await request(`${host}/api/sessions/${sessionId}/approve`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${token}`,
@@ -1729,7 +1786,7 @@ export async function approvePlan(
   decision: "accept" | "acceptForSession" | "decline" | "cancel",
   text?: string,
 ): Promise<SessionRecord> {
-  const response = await fetch(`${host}/api/sessions/${sessionId}/approve-plan`, {
+  const response = await request(`${host}/api/sessions/${sessionId}/approve-plan`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${token}`,
@@ -1757,7 +1814,7 @@ export async function answerAskQuestion(
   toolUseId?: string,
   answers?: AskAnswerPayload[],
 ): Promise<string | null> {
-  const response = await fetch(
+  const response = await request(
     `${host}/api/sessions/${sessionId}/answer-question`,
     {
       method: "POST",
@@ -1783,7 +1840,7 @@ export async function cancelAskQuestion(
   sessionId: string,
   toolUseId: string,
 ): Promise<void> {
-  const response = await fetch(
+  const response = await request(
     `${host}/api/sessions/${sessionId}/cancel-question`,
     {
       method: "POST",
@@ -1807,7 +1864,7 @@ export async function sendInput(
   // Recorded on the message's event; a repeat of a delivered one is not sent again.
   clientId?: string,
 ): Promise<void> {
-  const response = await fetch(`${host}/api/sessions/${sessionId}/input`, {
+  const response = await request(`${host}/api/sessions/${sessionId}/input`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${token}`,
@@ -1833,7 +1890,7 @@ export async function runShell(
   command: string,
   clientId?: string,
 ): Promise<void> {
-  const response = await fetch(`${host}/api/sessions/${sessionId}/shell`, {
+  const response = await request(`${host}/api/sessions/${sessionId}/shell`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${token}`,
@@ -1858,7 +1915,7 @@ export async function uploadAttachment(
   if (options.pin) {
     body.append("pin", "true");
   }
-  const response = await fetch(
+  const response = await request(
     `${host}/api/sessions/${sessionId}/attachments`,
     {
       method: "POST",
@@ -1877,7 +1934,7 @@ export async function fetchSessionAttachments(
   token: string,
   sessionId: string,
 ): Promise<SessionAttachment[]> {
-  const response = await fetch(
+  const response = await request(
     `${host}/api/sessions/${sessionId}/attachments`,
     {
       headers: { Authorization: `Bearer ${token}` },
@@ -1893,7 +1950,7 @@ export async function deleteAllAttachments(
   token: string,
   sessionId: string,
 ): Promise<void> {
-  const response = await fetch(
+  const response = await request(
     `${host}/api/sessions/${sessionId}/attachments`,
     {
       method: "DELETE",
@@ -1913,7 +1970,7 @@ export async function deleteAttachment(
   // Lets the request outlive a page that is going away.
   { keepalive }: { keepalive?: boolean } = {},
 ): Promise<void> {
-  const response = await fetch(
+  const response = await request(
     `${host}/api/sessions/${sessionId}/attachments/${attachmentId}`,
     {
       method: "DELETE",
@@ -1970,7 +2027,7 @@ export async function fetchWorkspaceTree(
   if (opts.limit) params.set("limit", String(opts.limit));
   if (opts.namePrefix) params.set("name_prefix", opts.namePrefix);
   const suffix = params.size ? `?${params.toString()}` : "";
-  const response = await fetch(
+  const response = await request(
     `${host}/api/sessions/${sessionId}/workspace/tree${suffix}`,
     {
       headers: { Authorization: `Bearer ${token}` },
@@ -2009,7 +2066,7 @@ export async function resolveWorkspacePath(
   path: string,
 ): Promise<WorkspaceResolve> {
   const params = new URLSearchParams({ path });
-  const response = await fetch(
+  const response = await request(
     `${host}/api/sessions/${sessionId}/workspace/resolve?${params.toString()}`,
     {
       headers: { Authorization: `Bearer ${token}` },
@@ -2031,7 +2088,7 @@ export async function fetchWorkspaceFile(
   relPath: string,
 ): Promise<WorkspaceFile> {
   const params = new URLSearchParams({ path: relPath });
-  const response = await fetch(
+  const response = await request(
     `${host}/api/sessions/${sessionId}/workspace/file?${params.toString()}`,
     {
       headers: { Authorization: `Bearer ${token}` },
@@ -2075,7 +2132,7 @@ export async function fetchWorkspaceGitStatus(
   token: string,
   sessionId: string,
 ): Promise<WorkspaceGitStatus> {
-  const response = await fetch(
+  const response = await request(
     `${host}/api/sessions/${sessionId}/workspace/git/status`,
     {
       headers: { Authorization: `Bearer ${token}` },
@@ -2111,7 +2168,7 @@ export async function fetchWorkspaceGitDiff(
 ): Promise<EventDiffPreview | null> {
   const params = new URLSearchParams({ path: relPath });
   if (staged) params.set("staged", "1");
-  const response = await fetch(
+  const response = await request(
     `${host}/api/sessions/${sessionId}/workspace/git/diff?${params.toString()}`,
     {
       headers: { Authorization: `Bearer ${token}` },
@@ -2177,7 +2234,7 @@ async function readWorkspaceFind(
   params: URLSearchParams,
   signal?: AbortSignal,
 ): Promise<Record<string, unknown>> {
-  const response = await fetch(
+  const response = await request(
     `${host}/api/sessions/${sessionId}/workspace/${route}?${params.toString()}`,
     {
       headers: { Authorization: `Bearer ${token}` },
@@ -2250,7 +2307,7 @@ export async function fetchAttachmentPreview(
   opts: { signal?: AbortSignal; maxBytes?: number } = {},
 ): Promise<AttachmentPreview> {
   const query = opts.maxBytes === undefined ? "" : `?max_bytes=${opts.maxBytes}`;
-  const response = await fetch(
+  const response = await request(
     `${host}/api/sessions/${sessionId}/attachments/${attachmentId}/preview${query}`,
     {
       headers: { Authorization: `Bearer ${token}` },
@@ -2269,7 +2326,7 @@ interface SocketHandlers {
   onClose?: (event: CloseEvent) => void;
 }
 
-function openSocket(host: string, path: string, handlers: SocketHandlers): WebSocket {
+function openSocket(host: string, token: string, path: string, handlers: SocketHandlers): WebSocket {
   const socket = new WebSocket(`${host.replace(/^http/, "ws")}${path}`);
   socket.onmessage = (event) => {
     handlers.onMessage(JSON.parse(event.data) as SessionEnvelope);
@@ -2280,6 +2337,7 @@ function openSocket(host: string, path: string, handlers: SocketHandlers): WebSo
   };
   socket.onclose = (event) => {
     if (event.code === 4401) {
+      tokenRefused(token);
       handlers.onAuthFailure?.();
       return;
     }
@@ -2296,7 +2354,7 @@ export function connectSessionsSocket(
   extra: { onOpen?: () => void; onClose?: (event: CloseEvent) => void } = {},
 ): WebSocket {
   const path = `/ws/sessions?token=${encodeURIComponent(token)}`;
-  return openSocket(host, path, { onMessage, onAuthFailure, ...extra });
+  return openSocket(host, token, path, { onMessage, onAuthFailure, ...extra });
 }
 
 export function connectSessionSocket(
@@ -2308,7 +2366,7 @@ export function connectSessionSocket(
   extra: { onOpen?: () => void; onClose?: (event: CloseEvent) => void } = {},
 ): WebSocket {
   const path = `/ws/sessions/${sessionId}?token=${encodeURIComponent(token)}`;
-  return openSocket(host, path, { onMessage, onAuthFailure, ...extra });
+  return openSocket(host, token, path, { onMessage, onAuthFailure, ...extra });
 }
 
 export interface InboxListPage {
@@ -2333,7 +2391,7 @@ export async function fetchInboxList(
   if (options.limit !== undefined) params.set("limit", String(options.limit));
   if (options.cursor) params.set("cursor", options.cursor);
   const suffix = params.size ? `?${params.toString()}` : "";
-  const response = await fetch(`${host}/api/inbox${suffix}`, {
+  const response = await request(`${host}/api/inbox${suffix}`, {
     headers: { Authorization: `Bearer ${token}` },
     cache: "no-store",
   });
@@ -2351,7 +2409,7 @@ export async function fetchInboxItem(
   token: string,
   id: string,
 ): Promise<InboxItem> {
-  const response = await fetch(`${host}/api/inbox/${id}`, {
+  const response = await request(`${host}/api/inbox/${id}`, {
     headers: { Authorization: `Bearer ${token}` },
     cache: "no-store",
   });
@@ -2365,7 +2423,7 @@ export async function fetchPendingAsks(
   token: string,
   signal?: AbortSignal,
 ): Promise<PendingAsksSnapshot> {
-  const response = await fetch(`${host}/api/pending-asks`, {
+  const response = await request(`${host}/api/pending-asks`, {
     headers: { Authorization: `Bearer ${token}` },
     cache: "no-store",
     signal,
@@ -2378,7 +2436,7 @@ export async function fetchInboxUnresolvedCount(
   host: string,
   token: string,
 ): Promise<number> {
-  const response = await fetch(`${host}/api/inbox/unresolved-count`, {
+  const response = await request(`${host}/api/inbox/unresolved-count`, {
     headers: { Authorization: `Bearer ${token}` },
     cache: "no-store",
   });
@@ -2394,7 +2452,7 @@ export async function submitInboxBlock(
   blockId: string,
   body: InboxBlockSubmit,
 ): Promise<InboxItem> {
-  const response = await fetch(`${host}/api/inbox/${id}/blocks/${blockId}`, {
+  const response = await request(`${host}/api/inbox/${id}/blocks/${blockId}`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${token}`,
@@ -2412,7 +2470,7 @@ export async function markInboxRead(
   token: string,
   id: string,
 ): Promise<InboxItem> {
-  const response = await fetch(`${host}/api/inbox/${id}/read`, {
+  const response = await request(`${host}/api/inbox/${id}/read`, {
     method: "POST",
     headers: { Authorization: `Bearer ${token}` },
   });
@@ -2426,7 +2484,7 @@ export async function deleteInboxItem(
   token: string,
   id: string,
 ): Promise<void> {
-  const response = await fetch(`${host}/api/inbox/${id}`, {
+  const response = await request(`${host}/api/inbox/${id}`, {
     method: "DELETE",
     headers: { Authorization: `Bearer ${token}` },
   });
@@ -2441,7 +2499,7 @@ export async function batchDeleteInboxItems(
   token: string,
   ids: string[],
 ): Promise<string[]> {
-  const response = await fetch(`${host}/api/inbox/batch-delete`, {
+  const response = await request(`${host}/api/inbox/batch-delete`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${token}`,
@@ -2460,7 +2518,7 @@ export async function deleteResolvedInboxItems(
   host: string,
   token: string,
 ): Promise<string[]> {
-  const response = await fetch(`${host}/api/inbox/delete-resolved`, {
+  const response = await request(`${host}/api/inbox/delete-resolved`, {
     method: "POST",
     headers: { Authorization: `Bearer ${token}` },
   });
@@ -2478,7 +2536,7 @@ export function connectInboxSocket(
   extra: { onOpen?: () => void; onClose?: (event: CloseEvent) => void } = {},
 ): WebSocket {
   const path = `/ws/inbox/${id}?token=${encodeURIComponent(token)}`;
-  return openSocket(host, path, { onMessage, onAuthFailure, ...extra });
+  return openSocket(host, token, path, { onMessage, onAuthFailure, ...extra });
 }
 
 interface TerminalSocketHandlers {
@@ -2521,6 +2579,7 @@ export function connectTerminalSocket(
   };
   socket.onclose = (event) => {
     if (event.code === 4401) {
+      tokenRefused(token);
       handlers.onAuthFailure?.();
       return;
     }
@@ -2558,7 +2617,7 @@ export async function forkSideQuestion(
   sessionId: string,
   sqid: string,
 ): Promise<SessionRecord> {
-  const response = await fetch(
+  const response = await request(
     `${host}/api/sessions/${sessionId}/side-questions/${sqid}/fork`,
     {
       method: "POST",
@@ -2576,7 +2635,7 @@ export async function dismissSideQuestion(
   sessionId: string,
   sqid: string,
 ): Promise<void> {
-  const response = await fetch(
+  const response = await request(
     `${host}/api/sessions/${sessionId}/side-questions/${sqid}`,
     {
       method: "DELETE",

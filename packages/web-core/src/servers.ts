@@ -6,6 +6,7 @@
 import { sameOrigin } from "./backendAddress";
 import { describeHost } from "./hostPicker";
 import { forgetRecentHost, readRecentHosts, writeRecentHost, type RecentHost } from "./recentHosts";
+import { fileByServer, type FiledServer } from "./session/storageScope";
 import { clearSessionHistory } from "./sessionHistory";
 import { clearToken, readSavedHost, readToken, writeHost, writeToken } from "./store";
 import { browserStorage, readItem, windowStorage, writeItem } from "./storedFlag";
@@ -62,6 +63,15 @@ export interface SingleSignIn {
   clearToken: () => void;
 }
 
+// What links and stored text name a server by: its own id, or this device's key for one too old to
+// say it.
+export const serverRef = (server: Pick<SavedServer, "id" | "key">): string => server.id ?? server.key;
+
+// The saved server a link or a stored name means; null for one this device has no sign-in for.
+export function findServer<T extends Pick<SavedServer, "id" | "key">>(servers: readonly T[], ref: string): T | null {
+  return servers.find((server) => server.id === ref) ?? servers.find((server) => server.key === ref) ?? null;
+}
+
 export interface ServerStoreOptions {
   local?: () => Storage | null;
   session?: () => Storage | null;
@@ -73,6 +83,8 @@ export interface ServerStoreOptions {
   unremember?: (url: string) => void;
   // Drops what is cached for an address, once it may be another server's or is signed out of.
   forget?: (url: string) => void;
+  // Files stored text under the servers' names, as the list or an address changes.
+  file?: (servers: FiledServer[]) => void;
 }
 
 const singleSignIn: SingleSignIn = {
@@ -165,6 +177,7 @@ export function createServerStore({
   remember = writeRecentHost,
   unremember = forgetRecentHost,
   forget = clearSessionHistory,
+  file = fileByServer,
 }: ServerStoreOptions = {}) {
   const listeners = new Set<() => void>();
   // Held in memory only where storage fails.
@@ -255,6 +268,14 @@ export function createServerStore({
     }
     const signature = `${raw}\n${JSON.stringify(tab)}`;
     if (cached?.signature === signature) return cached.snapshot;
+    // Before anything reads stored text for a server the list names.
+    file(
+      state.servers.map((server) => ({
+        key: server.key,
+        ref: serverRef(server),
+        urls: tab?.key === server.key ? [server.url, tab.url] : [server.url],
+      })),
+    );
     const snapshot: ServersSnapshot = {
       servers: state.servers,
       current,

@@ -4,8 +4,7 @@
 // degrades to no persistence and never throws.
 
 import { browserStorage } from "../storedFlag";
-
-const PREFIX = "waypoint.draft/";
+import { DRAFT_PREFIX as PREFIX, storageScope } from "./storageScope";
 
 export const DRAFT_MAX_COUNT = 50;
 export const DRAFT_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
@@ -44,9 +43,9 @@ function parse(raw: string | null): { t: number; v: string; r: boolean } | null 
   }
 }
 
-// The key carries the backend's host, so two backends never mix.
+// The key carries the name of the server at `host`, so two servers never mix.
 export function draftKey(host: string, sessionId: string): string {
-  return `${PREFIX}${encodeURIComponent(host)}/${encodeURIComponent(sessionId)}`;
+  return `${PREFIX}${encodeURIComponent(storageScope(host))}/${encodeURIComponent(sessionId)}`;
 }
 
 // Keeps what is under `prefix` within the drafts' bounds: drops what is too old or unreadable

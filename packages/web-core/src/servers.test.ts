@@ -586,3 +586,32 @@ describe("a server that moves", () => {
     expect(keys).toEqual({ host: C, token: "ta" });
   });
 });
+
+describe("naming stored text", () => {
+  it("files by the device's key until the server says its id, then by the id", () => {
+    const { tab } = device({ host: A, token: "ta" });
+    const filed: { key: string; ref: string; urls: string[] }[][] = [];
+    const store = tab(undefined, { file: (servers) => filed.push(servers) });
+
+    const { current } = store.getSnapshot();
+    expect(filed.at(-1)).toEqual([{ key: current!.key, ref: current!.key, urls: [A, A] }]);
+
+    store.identify("ta", info("a", "studio-mac"));
+    store.getSnapshot();
+
+    expect(filed.at(-1)).toEqual([{ key: current!.key, ref: "a", urls: [A, A] }]);
+  });
+
+  it("names an address a tab was left on after its server moved", () => {
+    const { tab } = device();
+    const left = new MemoryStorage();
+    signIn(tab(left), A, "ta", info("a"));
+    const other = tab();
+    other.move(other.getSnapshot().servers[0].key, B, "ta2");
+    const filed: { key: string; ref: string; urls: string[] }[][] = [];
+
+    tab(left, { file: (servers) => filed.push(servers) }).getSnapshot();
+
+    expect(filed.at(-1)).toEqual([expect.objectContaining({ ref: "a", urls: [B, A] })]);
+  });
+});

@@ -1,7 +1,8 @@
 "use client";
 
-import { createContext, useContext, useMemo, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 
+import { fetchServerInfo } from "@waypoint/web-core/api";
 import { useBackendCatalog, type BackendCatalog } from "@waypoint/web-core/backends";
 import type { BoardGate } from "@waypoint/web-core/board";
 import { useBoardGates } from "@waypoint/web-core/hooks/useBoardGates";
@@ -11,14 +12,17 @@ import { useSessionsFeed, type SessionsFeed } from "@waypoint/web-core/hooks/use
 import type { ConnectionState } from "@waypoint/web-core/session/connection";
 import { needsCounts, type NeedsCounts } from "@waypoint/web-core/needsYou";
 import { pendingAsksCount } from "@waypoint/web-core/pendingAsks";
+import { serverStore, type SavedServer } from "@waypoint/web-core/servers";
 import { visibleSessions } from "@waypoint/web-core/sessionSections";
 import type { SessionRecord } from "@waypoint/web-core/types";
 
-import { handleAuthFailure } from "@/lib/auth";
+import { useGiveServerName } from "@/lib/useGiveServerName";
 
 export interface ShellData {
   host: string;
   token: string;
+  // This device's entry for the server on screen.
+  saved: SavedServer;
   // Pending asks, open inbox items and board gates: everything waiting on the human.
   waiting: NeedsCounts;
   // Null until first read.
@@ -30,6 +34,8 @@ export interface ShellData {
   launchTargets: LaunchTargetsState;
   // Read once here for the surfaces that repeat per session.
   catalog: BackendCatalog;
+  // Null until read, and from a server too old to say.
+  serverVersion: string | null;
 }
 
 const ShellDataContext = createContext<ShellData | null>(null);
@@ -60,32 +66,60 @@ export function useShellData(): ShellData {
   return value;
 }
 
+// Records in the device's list what the server says of itself, gives it the name held for it, and
+// returns its version.
+function useServerVersion(host: string, token: string): string | null {
+  const [version, setVersion] = useState<string | null>(null);
+  const giveName = useGiveServerName();
+  useEffect(() => {
+    let active = true;
+    fetchServerInfo(host, token)
+      // Unread, the list keeps what it had, and the next visit asks again.
+      .catch(() => undefined)
+      .then((info) => {
+        if (active && info) {
+          serverStore.identify(token, info);
+          setVersion(info.version);
+        }
+        const typed = serverStore.takeRename(token, info);
+        if (typed) void giveName(host, token, typed);
+      });
+    return () => {
+      active = false;
+    };
+  }, [host, token, giveName]);
+  return version;
+}
+
 // Mounted once per signed-in host, so route changes keep its sockets and counts.
 export function ShellDataProvider({
   host,
   token,
+  saved,
   children,
 }: {
   host: string;
   token: string;
+  saved: SavedServer;
   children: ReactNode;
 }) {
-  const inboxCount = useInboxCount(host, token, handleAuthFailure);
-  const feed = useSessionsFeed(host, token, handleAuthFailure);
-  const launchTargets = useLaunchTargets(host, token, handleAuthFailure);
+  const inboxCount = useInboxCount(host, token);
+  const feed = useSessionsFeed(host, token);
+  const launchTargets = useLaunchTargets(host, token);
   const catalog = useBackendCatalog(host, token, null);
+  const serverVersion = useServerVersion(host, token);
   const {
     gates,
     failed: gatesFailed,
     retry: retryGates,
-  } = useBoardGates(host, token, feed.boardRevision + feed.inboxRevision, handleAuthFailure);
+  } = useBoardGates(host, token, feed.boardRevision + feed.inboxRevision);
   const asks = pendingAsksCount(feed.pendingAsks);
   const waiting = useMemo(() => needsCounts(asks, inboxCount, gates ?? []), [asks, inboxCount, gates]);
   const { connection } = feed;
 
   const shell = useMemo(
-    () => ({ host, token, waiting, gates, gatesFailed, retryGates, connection, launchTargets, catalog }),
-    [host, token, waiting, gates, gatesFailed, retryGates, connection, launchTargets, catalog],
+    () => ({ host, token, saved, waiting, gates, gatesFailed, retryGates, connection, launchTargets, catalog, serverVersion }),
+    [host, token, saved, waiting, gates, gatesFailed, retryGates, connection, launchTargets, catalog, serverVersion],
   );
   const sessions = useMemo<SessionsData>(
     () => ({

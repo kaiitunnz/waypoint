@@ -29,12 +29,10 @@ interface AttachmentTextOptions {
   token: string;
   sessionId: string;
   attachmentId: string;
-  // Must be stable.
-  onAuthFailure: () => void;
 }
 
 // The head of a stored text file, read once per mount; `retry` reads it again after an error.
-export function useAttachmentText({ host, token, sessionId, attachmentId, onAuthFailure }: AttachmentTextOptions) {
+export function useAttachmentText({ host, token, sessionId, attachmentId }: AttachmentTextOptions) {
   const [state, setState] = useState<AttachmentText>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
   const retry = useCallback(() => setAttempt((count) => count + 1), []);
@@ -50,10 +48,9 @@ export function useAttachmentText({ host, token, sessionId, attachmentId, onAuth
         if (controller.signal.aborted) return;
         const failed = failedRead(reason);
         if (failed) setState(failed);
-        else onAuthFailure();
       });
     return () => controller.abort();
-  }, [host, token, sessionId, attachmentId, attempt, onAuthFailure]);
+  }, [host, token, sessionId, attachmentId, attempt]);
 
   return { state, retry };
 }

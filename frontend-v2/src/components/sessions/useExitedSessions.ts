@@ -6,7 +6,6 @@ import { useSessionHistory, useMergedSessionPage } from "@waypoint/web-core/sess
 import { HOME_HIDDEN_SOURCES } from "@waypoint/web-core/sessionSections";
 import type { SessionRecord } from "@waypoint/web-core/types";
 
-import { handleAuthFailure } from "@/lib/auth";
 import { useSessionsData, useShellData } from "@/lib/shell-data";
 
 export const EXITED_PAGE_SIZE = 10;
@@ -50,7 +49,6 @@ export function useExitedSessions({ query, live, lead, enabled, remember }: Exit
     token,
     revision: feed.historyRevision,
     excludeSources: HOME_HIDDEN_SOURCES,
-    onAuthError: handleAuthFailure,
   };
   const counted = useSessionHistory({ ...common, query: "", withItems: false });
   const history = useSessionHistory({ ...common, query, withItems: true, enabled, pageSize: EXITED_PAGE_SIZE });

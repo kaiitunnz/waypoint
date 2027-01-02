@@ -18,7 +18,6 @@ import { Icon } from "@/components/ui/Icon";
 import { StatusLamp } from "@/components/ui/StatusLamp";
 import { useOpenPictures } from "@/components/viewer/PictureViewerProvider";
 import { cx } from "@/lib/cx";
-import { handleAuthFailure } from "@/lib/auth";
 import { usePointerUI } from "@/lib/layout";
 import { useShellData } from "@/lib/shell-data";
 
@@ -100,7 +99,6 @@ export function InboxDetail({ id }: { id: string }) {
     host,
     token,
     itemId: id,
-    onAuthFailure: handleAuthFailure,
   });
   const [confirming, setConfirming] = useState(false);
   const gate = gates?.find((entry) => entry.item?.id === id);

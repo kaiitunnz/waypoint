@@ -24,7 +24,7 @@ interface InboxListOptions {
   // The search as typed; requests follow it once it settles.
   q: string;
   // Must be stable: a new one restarts the requests and the socket.
-  onAuthFailure: () => void;
+  onAuthFailure?: () => void;
   // Without it the list opens its own socket. Must be stable.
   subscribe?: InboxSubscribe;
   enabled?: boolean;
@@ -108,7 +108,7 @@ export function useInboxList({
       })
       .catch((reason) => {
         if (!active) return;
-        if (isAuthError(reason)) onAuthFailure();
+        if (isAuthError(reason)) onAuthFailure?.();
         else setError(reason instanceof Error ? reason.message : "failed to fetch inbox");
       })
       .finally(() => {
@@ -136,7 +136,7 @@ export function useInboxList({
         setLoadedFor(filterKey(status, query));
       })
       .catch((reason) => {
-        if (isAuthError(reason)) onAuthFailure();
+        if (isAuthError(reason)) onAuthFailure?.();
       });
   }, [host, token, status, query, params, onAuthFailure]);
   const refreshRef = useRef(refresh);
@@ -170,7 +170,7 @@ export function useInboxList({
           apply(parseInboxUpdate(message.payload));
         },
         () => {
-          if (active) onAuthFailure();
+          if (active) onAuthFailure?.();
         },
         {
           onOpen: () => {
@@ -206,7 +206,7 @@ export function useInboxList({
         setHasMore(page.hasMore);
       })
       .catch((reason) => {
-        if (isAuthError(reason)) onAuthFailure();
+        if (isAuthError(reason)) onAuthFailure?.();
       })
       .finally(() => {
         if (started === generation.current) setLoading(false);

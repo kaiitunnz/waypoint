@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 
-import { fetchUsageDashboard, isAuthError, refreshUsageDashboard } from "../api";
+import { fetchUsageDashboard, refreshUsageDashboard } from "../api";
 import type { UsageDashboardResponse } from "../types";
 import { UsageRequests } from "../usageRequests";
 import { useFocusRefresh } from "./useFocusRefresh";
@@ -25,8 +25,8 @@ const POLL_MS = 60_000;
 const FOCUS_THROTTLE_MS = 15_000;
 
 // The whole /api/usage answer for the Usage page: read on mount, again when the window returns to view and
-// every minute while it is visible. `onAuthFailure` must be stable.
-export function useUsagePage(host: string, token: string, onAuthFailure?: () => void): UsagePageState {
+// every minute while it is visible.
+export function useUsagePage(host: string, token: string): UsagePageState {
   const [response, setResponse] = useState<UsageDashboardResponse | null>(null);
   const [failed, setFailed] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -47,13 +47,11 @@ export function useUsagePage(host: string, token: string, onAuthFailure?: () => 
       .then((next) => {
         if (requests.pollLands(ticket)) accept(next);
       })
-      .catch((error) => {
-        if (!requests.pollLands(ticket)) return;
-        if (isAuthError(error)) onAuthFailure?.();
-        setFailed(true);
+      .catch(() => {
+        if (requests.pollLands(ticket)) setFailed(true);
       })
       .finally(() => requests.endPoll(ticket));
-  }, [host, token, onAuthFailure, accept, requests]);
+  }, [host, token, accept, requests]);
 
   const refresh = useCallback(() => {
     if (!host || !token) return;
@@ -65,9 +63,8 @@ export function useUsagePage(host: string, token: string, onAuthFailure?: () => 
       .then((next) => {
         if (requests.refreshLands(ticket)) accept(next);
       })
-      .catch((error) => {
+      .catch(() => {
         if (!requests.refreshLands(ticket)) return;
-        if (isAuthError(error)) onAuthFailure?.();
         setRefreshFailed(true);
         setFailed(true);
       })
@@ -76,7 +73,7 @@ export function useUsagePage(host: string, token: string, onAuthFailure?: () => 
         requests.endRefresh(ticket);
         setRefreshing(false);
       });
-  }, [host, token, onAuthFailure, accept, requests]);
+  }, [host, token, accept, requests]);
 
   const retry = useCallback(() => {
     setFailed(false);

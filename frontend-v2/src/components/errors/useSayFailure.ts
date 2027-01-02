@@ -7,7 +7,6 @@ import { ConnectCancelled, errorSentence, refusalKind, type RefusalKind } from "
 
 import type { Refusal } from "@/components/ui/ConfirmDialog";
 import { useToast } from "@/components/ui/Toast";
-import { handleAuthFailure } from "@/lib/auth";
 import { useMountedRef } from "@/lib/useMountedRef";
 
 import { useErrorDialogs } from "./ErrorDialogs";
@@ -39,10 +38,7 @@ export function useSayFailure() {
   return useCallback(
     (error: unknown, { fallback, refused, key, message, retry }: FailureWords): boolean => {
       if (error instanceof ConnectCancelled) return false;
-      if (isAuthError(error)) {
-        handleAuthFailure();
-        return false;
-      }
+      if (isAuthError(error)) return false;
       const detail = errorSentence(error, fallback);
       const kind = refusalKind(error);
       if (kind) {

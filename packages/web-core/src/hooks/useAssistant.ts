@@ -9,7 +9,7 @@ export interface UseAssistantParams {
   host: string;
   token: string;
   // Must be stable.
-  onAuthFailure: () => void;
+  onAuthFailure?: () => void;
   // The live session list. With it, the assistant is read again when the list names another one.
   sessions?: readonly Pick<SessionRecord, "id" | "source">[] | null;
 }

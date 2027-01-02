@@ -30,6 +30,8 @@ interface SettingsRowProps {
   onPress?: () => void;
   // The press opens a menu at the row, which its mark says.
   menu?: boolean;
+  // The press acts at once, so the row has no mark.
+  action?: boolean;
   // The detail is a machine string, such as a path.
   mono?: boolean;
   disabled?: boolean;
@@ -38,7 +40,7 @@ interface SettingsRowProps {
   buttonRef?: Ref<HTMLButtonElement>;
 }
 
-export function SettingsRow({ label, detail, control, href, onNavigate, onPress, menu, mono, disabled, staged, buttonRef }: SettingsRowProps) {
+export function SettingsRow({ label, detail, control, href, onNavigate, onPress, menu, action, mono, disabled, staged, buttonRef }: SettingsRowProps) {
   const valued = detail ? styles.valued : undefined;
   const content = (
     <>
@@ -50,7 +52,7 @@ export function SettingsRow({ label, detail, control, href, onNavigate, onPress,
         </Cut>
       ) : null}
       {control}
-      {href || onPress ? (
+      {href || (onPress && !action) ? (
         <span className={styles.chev} aria-hidden="true">
           <Icon name={menu ? "chevrons-up-down" : "chevron-right"} size={16} strokeWidth={2} />
         </span>

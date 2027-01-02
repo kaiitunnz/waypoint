@@ -72,6 +72,7 @@
 }
 
 .rows {
+  --picker-end: 14px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -81,26 +82,76 @@
   border-top: 1px solid var(--line);
 }
 
-.row {
-  display: grid;
-  grid-template-columns: 8px minmax(5rem, 1fr) auto 14px;
-  align-items: center;
-  column-gap: 12px;
-  width: 100%;
-  min-height: 44px;
-  color: var(--text);
+/* A list with servers ends each row in a cell that holds its check and menu. */
+.withControls .rows {
+  --picker-end: 60px;
 }
 
-.row > :last-child {
+.item {
+  display: flex;
+  align-items: center;
+  column-gap: 8px;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: 8px minmax(5rem, 1fr) auto var(--picker-end);
+  flex: 1 1 auto;
+  align-items: center;
+  column-gap: 12px;
+  min-width: 0;
+  min-height: 44px;
+  color: var(--text);
+  text-align: left;
+}
+
+/* The row's controls stand beside its button, in the cell the button leaves. */
+.beside {
+  grid-template-columns: 8px minmax(5rem, 1fr) auto;
+}
+
+.end {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  width: var(--picker-end);
   color: var(--faint);
+}
+
+/* The button's column gap and the item's put the controls where a chevron would end. */
+.item > .end {
+  margin-left: 4px;
+}
+
+.chip {
+  padding: 3px 9px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r);
+  font-size: var(--f-meta);
+  color: var(--text);
+  white-space: nowrap;
 }
 
 .selected {
   margin: 0 -10px;
   padding: 0 10px;
-  width: calc(100% + 20px);
   border-radius: var(--r);
   background: var(--fill-quiet);
+}
+
+.nameCell {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.nameCell small {
+  flex: none;
+  font-size: var(--f-meta);
+  color: var(--faint);
 }
 
 .name {
@@ -121,12 +172,6 @@
 .selected .name {
   color: var(--text-strong);
   font-weight: 600;
-}
-
-.name small {
-  margin-left: 8px;
-  font-size: var(--f-meta);
-  color: var(--faint);
 }
 
 .address {

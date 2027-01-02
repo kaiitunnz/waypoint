@@ -1,11 +1,11 @@
 "use client";
 
 import { useCallback, useMemo } from "react";
-import { useRouter } from "next/navigation";
 
 import { sessionHref, sessionTerminalHref } from "@waypoint/web-core/shellNav";
 
 import { useToast } from "@/components/ui/Toast";
+import { useServerRouter } from "@/lib/server-router";
 
 import { useSayFailure } from "./useSayFailure";
 
@@ -26,7 +26,7 @@ export interface ReplyFailureOptions {
 export function useReplyFailure() {
   const { dismiss } = useToast();
   const sayFailure = useSayFailure();
-  const router = useRouter();
+  const router = useServerRouter();
   const report = useCallback(
     (error: unknown, ask: string, { sessionId, retry, openTerminal, again }: ReplyFailureOptions) => {
       sayFailure(error, {

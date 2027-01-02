@@ -19,7 +19,6 @@ import { Icon } from "@/components/ui/Icon";
 import { IconButton, IconLink } from "@/components/ui/IconButton";
 import { useToast } from "@/components/ui/Toast";
 import { FileContent } from "@/components/workspace/FileContent";
-import { handleAuthFailure } from "@/lib/auth";
 import { usePointerUI } from "@/lib/layout";
 
 import type { TextFile } from "./TextFileProvider";
@@ -36,7 +35,7 @@ export function TextFileWindow({ file, onClose }: TextFileWindowProps) {
   const { host, token, sessionId, attachmentId, name } = file;
   const pointer = usePointerUI();
   const { toast } = useToast();
-  const { state, retry } = useAttachmentText({ host, token, sessionId, attachmentId, onAuthFailure: handleAuthFailure });
+  const { state, retry } = useAttachmentText({ host, token, sessionId, attachmentId });
   const preview = state.status === "ready" ? state.preview : null;
   const rawUrl = attachmentUrl(host, token, sessionId, attachmentId);
   // With no session named, its Markdown paths stay text.

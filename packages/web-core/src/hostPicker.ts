@@ -49,10 +49,39 @@ export interface HostRow {
   lastUsedAt: number | null;
   // Set on SSH target rows.
   targetId?: string;
+  // Set on saved servers' rows: the entry's key.
+  serverKey?: string;
   searchText: string;
 }
 
+// A server this device keeps a sign-in for.
+export interface SavedHost {
+  key: string;
+  name: string;
+  url: string;
+}
+
+// What asking a saved server found.
+export type ServerReach = "reachable" | "unreachable" | "needs-https";
+
+export interface ServerRowState {
+  lamp: HostOnline;
+  // The word beside the name of a server that cannot be reached.
+  note: "Unreachable" | "Needs https" | null;
+  press: "switch" | "sign-in" | "explain";
+}
+
+// A saved server's row, from its sign-in, what asking it found and what the tailnet last saw.
+export function serverRowState(signedIn: boolean, reach: ServerReach | undefined, seen: HostOnline): ServerRowState {
+  if (!signedIn) return { lamp: "unknown", note: null, press: "sign-in" };
+  if (reach === "unreachable") return { lamp: "offline", note: "Unreachable", press: "explain" };
+  if (reach === "needs-https") return { lamp: "offline", note: "Needs https", press: "explain" };
+  return { lamp: reach === "reachable" ? "online" : seen, note: null, press: "switch" };
+}
+
 export interface HostGroups {
+  // The servers this device keeps, in the order given; no other group repeats one.
+  saved: HostRow[];
   thisDevice: HostRow | null;
   recent: HostRow[];
   online: HostRow[];
@@ -74,6 +103,7 @@ export interface BuildHostGroupsInput {
   // `is_self`; This device is then the peer matching `pageHost`.
   selfIsPageHost?: boolean;
   recents: RecentHost[];
+  saved?: SavedHost[];
   query?: string;
 }
 
@@ -122,8 +152,16 @@ function peerMatching(snapshot: TailnetSnapshot | null, hostname: string): Tailn
   );
 }
 
-// Groups for the picker, top to bottom: This device, Recent (newest first),
-// Online (alphabetical), Offline. A host appears once, in its highest group.
+// A row's state and search words from the tailnet's view of its machine, where it has one.
+function seenAs(peer: TailnetPeer | null): { online: HostOnline; extraSearch: (string | null)[] } {
+  if (!peer) return { online: "unknown", extraSearch: [] };
+  return { online: peer.online ? "online" : "offline", extraSearch: [peer.dns_name, peer.ip, peer.os] };
+}
+
+const peerAt = (peer: TailnetPeer, port: number) => `${peer.ip}:${port}`;
+
+// Groups for the picker, top to bottom: the saved servers, This device, Recent (newest
+// first), Online (alphabetical), Offline. A host appears once, in its highest group.
 export function buildHostGroups({
   pageHost,
   protocol = "http",
@@ -131,6 +169,7 @@ export function buildHostGroups({
   snapshot,
   selfIsPageHost = true,
   recents,
+  saved = [],
   query = "",
 }: BuildHostGroupsInput): HostGroups {
   const claimed = new Set<string>();
@@ -159,28 +198,51 @@ export function buildHostGroups({
   let deviceLastUsed: number | null = null;
   const foldedHosts: string[] = [];
 
-  // A recent may name a peer by IP, DNS name or short name; that peer is not also
-  // listed under Online or Offline at the port.
+  // A saved server or a recent may name a peer by IP, DNS name or short name; that peer is
+  // not also listed under Online or Offline at the port.
   const claimedPeerPorts = new Set<string>();
+  const onThisDevice = (address: { hostname: string; port: number }) =>
+    address.port === devicePort && deviceHosts.has(address.hostname.toLowerCase());
+  // A saved server on this machine stands for its This device row.
+  let deviceSaved = false;
+  const savedPeerPorts = new Set<string>();
+  const kept: HostRow[] = [];
+  for (const server of saved) {
+    const address = splitBackendUrl(server.url);
+    if (!address) continue;
+    const peer = peerMatching(snapshot, address.hostname);
+    const row = makeRow({
+      ...seenAs(peer),
+      name: server.name,
+      url: server.url,
+      lastUsedAt: null,
+      serverKey: server.key,
+    });
+    if (peer) savedPeerPorts.add(peerAt(peer, address.port));
+    if (onThisDevice(address)) deviceSaved = true;
+    claimed.add(row.key);
+    kept.push(row);
+  }
+
   const recent: HostRow[] = [];
   for (const entry of recents) {
     const address = splitBackendUrl(entry.url);
     if (!address) continue;
-    if (address.port === devicePort && deviceHosts.has(address.hostname.toLowerCase())) {
+    if (onThisDevice(address)) {
       deviceLastUsed = Math.max(deviceLastUsed ?? 0, entry.lastUsedAt);
       foldedHosts.push(address.hostname);
       continue;
     }
     const peer = peerMatching(snapshot, address.hostname);
+    if (peer && savedPeerPorts.has(peerAt(peer, address.port))) continue;
     const row = makeRow({
+      ...seenAs(peer),
       name: entry.name,
       url: entry.url,
-      online: peer ? (peer.online ? "online" : "offline") : "unknown",
       lastUsedAt: entry.lastUsedAt,
-      extraSearch: peer ? [peer.dns_name, peer.ip, peer.os] : [],
     });
     if (claimed.has(row.key)) continue;
-    if (peer) claimedPeerPorts.add(`${peer.ip}:${address.port}`);
+    if (peer) claimedPeerPorts.add(peerAt(peer, address.port));
     claimed.add(row.key);
     recent.push(row);
   }
@@ -198,14 +260,16 @@ export function buildHostGroups({
   for (const peer of available?.peers ?? []) {
     if (peer === selfPeer) continue;
     const port = portForHost([peer.ip, peer.dns_name, peer.name], recents);
+    // A certificate names a machine by its tailnet name, never by its address.
+    const hostname = protocol === "https" ? (peer.dns_name ?? peer.ip) : peer.ip;
     const row = makeRow({
+      ...seenAs(peer),
       name: peer.name,
-      url: buildBackendUrl({ protocol, hostname: peer.ip, port }),
-      online: peer.online ? "online" : "offline",
+      url: buildBackendUrl({ protocol, hostname, port }),
       lastUsedAt: null,
-      extraSearch: [peer.dns_name, peer.os],
     });
-    if (claimed.has(row.key) || claimedPeerPorts.has(`${peer.ip}:${port}`)) continue;
+    const at = peerAt(peer, port);
+    if (claimed.has(row.key) || claimedPeerPorts.has(at) || savedPeerPorts.has(at)) continue;
     claimed.add(row.key);
     (peer.online ? online : offline).push(row);
   }
@@ -215,7 +279,8 @@ export function buildHostGroups({
   const tokens = query.toLowerCase().split(/\s+/).filter(Boolean);
   const keep = (row: HostRow) => matchesQuery(row, tokens);
   return {
-    thisDevice: keep(thisDevice) ? thisDevice : null,
+    saved: kept.filter(keep),
+    thisDevice: !deviceSaved && keep(thisDevice) ? thisDevice : null,
     recent: recent.filter(keep),
     online: online.filter(keep),
     offline: offline.filter(keep),
@@ -282,15 +347,9 @@ export function formatLastUsed(timestamp: number, now: number = Date.now()): str
   return date.toLocaleDateString("en-US", { month: "short", day: "numeric" });
 }
 
-// The host chip's label: the SSH target's name, the name recorded at sign-in,
-// "Local" for loopback, the whole hostname for an IP, else the first DNS label.
-export function describeHost(
-  url: string,
-  options: { targetName?: string | null; recents?: RecentHost[] } = {},
-): string {
-  if (options.targetName) {
-    return options.targetName;
-  }
+// What to call an address: the name recorded at sign-in, "Local" for loopback, the whole
+// hostname for an IP, else the first DNS label.
+export function describeHost(url: string, options: { recents?: RecentHost[] } = {}): string {
   const recent = options.recents?.find((entry) => sameBackendUrl(entry.url, url));
   if (recent?.name) {
     return recent.name;

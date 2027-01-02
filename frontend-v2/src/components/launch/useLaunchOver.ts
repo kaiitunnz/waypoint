@@ -10,7 +10,6 @@ import { isSessionTarget } from "@waypoint/web-core/launchTargets";
 import { agentModelLabel } from "@waypoint/web-core/sessionPresentation";
 import type { Backend, SessionRecord } from "@waypoint/web-core/types";
 
-import { handleAuthFailure } from "@/lib/auth";
 import { useShellData } from "@/lib/shell-data";
 
 // A launch form over an open session: the session it starts from, and the launch target it has of its
@@ -51,7 +50,7 @@ export function useLaunchOver(over: LaunchOver | undefined, launch: LaunchContex
   // The assistant's variables are never inherited, so nothing is read for it.
   const offered = own !== null && canStartFromSession(own);
   const unsupported = own && offered ? sessionBackendUnsupported(own, launch.defaults.launchableBackends) : null;
-  const settings = useLaunchSource(host, token, own?.id ?? "", offered && unsupported === null, handleAuthFailure);
+  const settings = useLaunchSource(host, token, own?.id ?? "", offered && unsupported === null);
   const source: SessionSourceInput | null =
     own && offered ? { session: own, sub: agentModelLabel(own, launch.catalog), unsupported, settings } : null;
   return { targetId, selectTarget, activeTarget, folder: own?.cwd ?? null, source };

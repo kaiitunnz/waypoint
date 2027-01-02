@@ -11,7 +11,6 @@ import { loadPresetSpec, presetBackendUnsupported, presetNeedsFullSpec } from "@
 import type { SessionPresetSummary, SessionPresetWriteRequest } from "@waypoint/web-core/types";
 
 import { useToast } from "@/components/ui/Toast";
-import { handleAuthFailure } from "@/lib/auth";
 import { useFormFailure } from "@/components/errors/useFormFailure";
 
 import type { SessionSourceInput } from "./useLaunchOver";
@@ -109,10 +108,7 @@ export function usePresetControls(
   const fromSession = sourceSelected && sessionId !== null && inheritFrom === sessionId;
 
   function fail(error: unknown, fallback: string) {
-    if (isAuthError(error)) {
-      handleAuthFailure();
-      return;
-    }
+    if (isAuthError(error)) return;
     toast({ message: error instanceof Error ? error.message : fallback, tone: "error" });
   }
 

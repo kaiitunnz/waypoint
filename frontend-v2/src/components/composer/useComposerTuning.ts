@@ -18,8 +18,6 @@ import {
 } from "@waypoint/web-core/session/tuning";
 import type { SessionRecord } from "@waypoint/web-core/types";
 
-import { handleAuthFailure } from "@/lib/auth";
-
 interface Options {
   host: string;
   token: string;
@@ -39,7 +37,7 @@ export function useComposerTuning({ host, token, session, catalog, onSession, on
   const interrupt = useConfirmation<string>();
   // The mode Shift+Tab last picked, in words for a screen reader.
   const [announcement, setAnnouncement] = useState("");
-  const models = useSessionModels(host, token, session, handleAuthFailure);
+  const models = useSessionModels(host, token, session);
   const fallback = modelFallback(session, catalog, models.modelOptions);
   // The restart question after a switch back that could not be picked in place.
   const restartConfirm = useSwitchBackConfirmation(session, catalog);
@@ -51,7 +49,6 @@ export function useComposerTuning({ host, token, session, catalog, onSession, on
     modelOptions: models.modelOptions,
     onSession,
     onError,
-    onAuthFailure: handleAuthFailure,
     confirmInterrupt: interrupt.ask,
     confirmRestart: restartConfirm.ask,
   });

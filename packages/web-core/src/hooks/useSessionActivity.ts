@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { ActivityLoader, deriveActivity, type SessionActivity } from "../activity";
-import { fetchEvents, isAuthError } from "../api";
+import { fetchEvents } from "../api";
 import type { EventsPage, SessionRecord } from "../types";
 
 // A session's activity, null when it could not be loaded; no entry while it loads.
@@ -30,12 +30,11 @@ function cachedActivities(host: string): SessionActivities {
 
 // The one-line activity and task progress for each session given, loaded from its
 // latest events when its `last_event_at` moves. Pass only the rows on screen; when
-// not `enabled`, nothing is fetched. `onAuthFailure` must be stable.
+// not `enabled`, nothing is fetched.
 export function useSessionActivity(
   host: string,
   token: string,
   sessions: SessionRecord[],
-  onAuthFailure?: () => void,
   enabled = true,
 ): SessionActivities {
   const [activities, setActivities] = useState(() => cachedActivities(host));
@@ -45,11 +44,7 @@ export function useSessionActivity(
   useEffect(() => {
     if (!host || !token || !enabled) return;
     const created = new ActivityLoader<EventsPage>({
-      fetch: (id, signal) =>
-        fetchEvents(host, token, id, { messages: ACTIVITY_MESSAGES, signal }).catch((error) => {
-          if (isAuthError(error)) onAuthFailure?.();
-          throw error;
-        }),
+      fetch: (id, signal) => fetchEvents(host, token, id, { messages: ACTIVITY_MESSAGES, signal }),
       onResult: (id, page, lastEventAt) => {
         const activity = deriveActivity(page.events, page.latest_todo, statuses.current.get(id));
         const held = cache.get(host) ?? new Map<string, CachedActivity>();
@@ -64,7 +59,7 @@ export function useSessionActivity(
       created.dispose();
       loader.current = null;
     };
-  }, [host, token, onAuthFailure, enabled]);
+  }, [host, token, enabled]);
 
   useEffect(() => {
     statuses.current = new Map(sessions.map((session) => [session.id, session.status]));

@@ -7,7 +7,6 @@ import { resolveSessionTarget } from "@waypoint/web-core/launchTargets";
 import type { SessionRecord } from "@waypoint/web-core/types";
 
 import { LaunchDialog, type LaunchRequest } from "@/components/launch/LaunchDialog";
-import { handleAuthFailure } from "@/lib/auth";
 import { useShellData } from "@/lib/shell-data";
 
 const REQUEST: LaunchRequest = { mode: "new", preset: { kind: "default" } };
@@ -33,7 +32,7 @@ export default function SessionLauncher({ session, waiting, returnFocus, onClose
     (session
       ? resolveSessionTarget(launchTargets.targets, session.launch_target_id, launchTargets.activeTargetId)
       : launchTargets.activeTargetId);
-  const launch = useLaunchContext(host, token, launchTargets.targets, targetId, handleAuthFailure);
+  const launch = useLaunchContext(host, token, launchTargets.targets, targetId);
   const over = useMemo(
     () => ({ session, waiting, activeTargetId: targetId, selectTarget: setPicked }),
     [session, waiting, targetId],

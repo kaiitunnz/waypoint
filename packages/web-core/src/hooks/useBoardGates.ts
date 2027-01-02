@@ -51,12 +51,10 @@ export interface BoardGates {
 
 // The tickets waiting on the human across managers, each with its inbox item.
 // Re-reads when `revision` moves and when the page is shown again.
-// `onAuthFailure` must be stable: a new one drops the gates and reads again.
 export function useBoardGates(
   host: string,
   token: string,
   revision: number,
-  onAuthFailure: () => void,
 ): BoardGates {
   const [gates, setGates] = useState<BoardGate[] | null>(null);
   const [failed, setFailed] = useState(false);
@@ -103,9 +101,8 @@ export function useBoardGates(
           setFailed(next.failed.length > 0);
         })
         .catch((error) => {
-          if (!active || mine < shown) return;
-          if (isAuthError(error)) onAuthFailure();
-          else setFailed(true);
+          if (!active || mine < shown || isAuthError(error)) return;
+          setFailed(true);
         });
     };
     return () => {
@@ -114,7 +111,7 @@ export function useBoardGates(
       if (queued.current !== null) clearTimeout(queued.current);
       queued.current = null;
     };
-  }, [host, token, onAuthFailure]);
+  }, [host, token]);
 
   useEffect(() => {
     // A change while a read is queued rides along with it, so changes that keep
@@ -125,7 +122,7 @@ export function useBoardGates(
     }, DEBOUNCE_MS);
     const settled = setTimeout(() => read.current?.(), SETTLE_MS);
     return () => clearTimeout(settled);
-  }, [host, token, revision, tick, onAuthFailure]);
+  }, [host, token, revision, tick]);
 
   return { gates, failed, retry };
 }

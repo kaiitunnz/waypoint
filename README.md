@@ -142,12 +142,29 @@ Frontend dev notes:
 - If you still need extra origins, set `NEXT_ALLOWED_DEV_ORIGINS` (comma-separated) in your shell or in a `.env.local` you create yourself in the app directory (`frontend/` or `frontend-v2/`).
 - For the most reliable phone check-in flow, prefer `npm run build && npm run start` over `npm run dev`.
 
-The frontend stores the backend base URL and bearer token in local storage.
+The frontend stores each backend's base URL and bearer token in local storage.
 
 When the frontend is opened from a phone, it now infers the backend URL from the current page host and port `8787`. Example:
 
 - frontend: `http://100.x.y.z:3000`
 - inferred backend: `http://100.x.y.z:8787`
+
+The v2 app keeps a sign-in for each of several servers: add one from the server switcher, and move between them without their passwords. Edit changes a saved server's name or address. An address where another server answers is refused. No password is asked where the same server answers there and takes the saved sign-in; to tell, `/health` gives each server's random id without a sign-in.
+
+#### HTTPS over Tailscale
+
+The app works over plain HTTP. To serve it over HTTPS, enable MagicDNS and HTTPS certificates for your tailnet, then run on the machine that runs Waypoint:
+
+```bash
+tailscale serve --bg --https=3000 http://127.0.0.1:3000   # the app
+tailscale serve --bg --https=8787 http://127.0.0.1:8787   # the server: API, sockets, files and terminal
+```
+
+Open the app at `https://<machine>.<tailnet>.ts.net:3000`. It calls its server at the same name on port 8787, so keep that port number. `tailscale serve reset` removes both, along with anything else the machine serves.
+
+Most browsers block an HTTPS page from calling a plain-HTTP server on another machine, so every server the app is to reach from there needs HTTPS too: run the second command on each, and add it by its full `ts.net` name. A page on HTTP reaches servers over either.
+
+The server accepts pages on `ts.net` names, Tailscale addresses and short host names. For a page served from any other origin, set `cors_origins` or `cors_allow_origin_regex` in `waypoint.yaml` (or `WAYPOINT_CORS_ORIGINS` / `WAYPOINT_CORS_ORIGIN_REGEX`).
 
 ### Multiple tailnets per host
 

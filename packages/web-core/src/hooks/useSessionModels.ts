@@ -26,7 +26,7 @@ export function useSessionModels(
   host: string,
   token: string,
   session: SessionRecord | null,
-  onAuthFailure: () => void,
+  onAuthFailure?: () => void,
 ): SessionModels {
   const [models, setModels] = useState<SessionModels>(NO_MODELS);
   // Only the fields the request reads: the record itself changes on every frame.
@@ -51,7 +51,7 @@ export function useSessionModels(
       .catch((error) => {
         if (cancelled) return;
         if (isAuthError(error)) {
-          onAuthFailure();
+          onAuthFailure?.();
           return;
         }
         // Discovery failure is not fatal: the picker shows the session's own model.

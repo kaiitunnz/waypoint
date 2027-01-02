@@ -78,6 +78,7 @@ from waypoint.schemas import (
     TokenUsageRecord,
     WakeSubscription,
 )
+from waypoint.server_identity import ServerIdentity, new_identity
 from waypoint.telemetry.store import TelemetryStore
 from waypoint.usage_providers.store import UsageProviderStore
 
@@ -585,6 +586,13 @@ class Storage:
             CREATE INDEX IF NOT EXISTS idx_notification_deliveries_ready
                 ON notification_deliveries(status, next_attempt_at);
 
+            -- One row, made once: what every client knows this server by.
+            CREATE TABLE IF NOT EXISTS server_identity (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                server_id TEXT NOT NULL,
+                name TEXT NOT NULL
+            );
+
             CREATE TABLE IF NOT EXISTS auth_tokens (
                 token TEXT PRIMARY KEY,
                 expires_at TEXT NOT NULL,
@@ -938,6 +946,28 @@ class Storage:
         if token_usage_column_is_new:
             self._mark_sessions_pretracked()
         self._strip_launch_target_from_session_presets()
+        self._ensure_server_identity()
+        self.connection.commit()
+
+    def _ensure_server_identity(self) -> None:
+        identity = new_identity()
+        self.connection.execute(
+            "INSERT OR IGNORE INTO server_identity (id, server_id, name) VALUES (1, ?, ?)",
+            (identity.id, identity.name),
+        )
+
+    @_synchronized
+    def server_identity(self) -> ServerIdentity:
+        row = self.connection.execute(
+            "SELECT server_id, name FROM server_identity WHERE id = 1"
+        ).fetchone()
+        return ServerIdentity(id=row["server_id"], name=row["name"])
+
+    @_synchronized
+    def rename_server(self, name: str) -> None:
+        self.connection.execute(
+            "UPDATE server_identity SET name = ? WHERE id = 1", (name,)
+        )
         self.connection.commit()
 
     def _has_column(self, table: str, column: str) -> bool:

@@ -26,6 +26,35 @@ function protocolDefaultPort(protocol: BackendProtocol): number {
   return protocol === "https" ? 443 : 80;
 }
 
+export const NEEDS_HTTPS_SENTENCE = "This page is on https, so this server needs https too.";
+
+export function isLoopbackHost(hostname: string): boolean {
+  return /^(localhost|127(\.\d{1,3}){3}|\[::1\]|.+\.localhost)$/i.test(hostname);
+}
+
+// A browser blocks a page on https from calling plain http, except on the same computer. Some
+// allow it by an address on the local network, so this explains a failure and never prevents a try.
+export function needsHttps(url: string, pageProtocol: BackendProtocol): boolean {
+  const address = splitBackendUrl(url);
+  return pageProtocol === "https" && address?.protocol === "http" && !isLoopbackHost(address.hostname);
+}
+
+// The URL an address field's text names: the scheme in it wins, else the page's own, and where it
+// names no port `portFor` says. Null while the text is not a finished address.
+export function addressUrl(text: string, pageProtocol: BackendProtocol, portFor: (hostname: string) => number): string | null {
+  const parsed = parseAddress(text);
+  if (!parsed || !isCompleteHost(parsed.hostname)) return null;
+  const { hostname } = parsed;
+  return buildBackendUrl({ protocol: parsed.protocol ?? pageProtocol, hostname, port: parsed.port ?? portFor(hostname) });
+}
+
+// The shortest text `addressUrl` reads back as `url`, for a field filled from a known address.
+export function addressText(url: string, pageProtocol: BackendProtocol, portFor: (hostname: string) => number): string {
+  const address = splitBackendUrl(url);
+  if (!address || address.protocol !== pageProtocol) return url;
+  return address.port === portFor(address.hostname) ? address.hostname : `${address.hostname}:${address.port}`;
+}
+
 // The port is dropped only when it is the protocol default.
 export function buildBackendUrl({ protocol, hostname, port }: BackendAddress): string {
   return port === protocolDefaultPort(protocol)
@@ -50,16 +79,26 @@ export function splitBackendUrl(url: string): BackendAddress | null {
   }
 }
 
+// Whether two URLs share a scheme, host and port.
+export function sameOrigin(a: string, b: string): boolean {
+  try {
+    return new URL(a).origin === new URL(b).origin;
+  } catch {
+    return a === b;
+  }
+}
+
 // A host made of digits and dots must be a whole IPv4 address, and none may end
 // in a dot: anything less is still being typed.
 export function isCompleteHost(hostname: string): boolean {
   if (!hostname || hostname.endsWith(".")) {
     return false;
   }
-  if (/^[\d.]+$/.test(hostname)) {
-    return /^(?:\d{1,3}\.){3}\d{1,3}$/.test(hostname);
+  if (/^[\d.]+$/.test(hostname) && !/^(?:\d{1,3}\.){3}\d{1,3}$/.test(hostname)) {
+    return false;
   }
-  return true;
+  // A host can look whole and still be none, as 300.1.1.1 is.
+  return splitBackendUrl(`http://${hostname}`) !== null;
 }
 
 export interface ParsedAddress {
@@ -113,8 +152,7 @@ export interface TypedAddress {
   portText: string;
 }
 
-// The scheme in the text wins, else `pageProtocol` (an https page cannot reach an
-// http backend).
+// The scheme in the text wins, else `pageProtocol`.
 export function resolveTypedAddress(
   hostText: string,
   portText: string,

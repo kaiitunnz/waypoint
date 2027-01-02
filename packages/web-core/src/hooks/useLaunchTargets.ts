@@ -31,12 +31,8 @@ export interface LaunchTargetsState {
 }
 
 // SSH launch targets of the signed-in backend, the active one per host, and the
-// password-auth connect flow. `onAuthFailure` must be stable.
-export function useLaunchTargets(
-  host: string,
-  token: string,
-  onAuthFailure?: () => void,
-): LaunchTargetsState {
+// password-auth connect flow.
+export function useLaunchTargets(host: string, token: string): LaunchTargetsState {
   const [targets, setTargets] = useState<LaunchTargetSummary[]>([]);
   const [activeTargetId, setActiveTargetId] = useState("");
 
@@ -51,16 +47,14 @@ export function useLaunchTargets(
         setTargets(me.launch_targets);
         setActiveTargetId(resolveActiveTargetId(me.launch_targets, readLaunchTarget(host)));
       })
-      .catch((fetchError) => {
-        if (!active) return;
-        if (isAuthError(fetchError)) onAuthFailure?.();
-      });
+      // The targets stay empty.
+      .catch(() => undefined);
     return () => {
       active = false;
       setTargets([]);
       setActiveTargetId("");
     };
-  }, [host, token, onAuthFailure]);
+  }, [host, token]);
 
   // A password-auth target may have lost its ControlMaster since the last look. The connection is a
   // fact about the target, so a check for any target updates the shared list.
@@ -71,11 +65,10 @@ export function useLaunchTargets(
         .then((status) => {
           if (isCurrent()) setTargets((current) => markTargetConnected(current, targetId, status.connected));
         })
-        .catch((statusError) => {
-          if (isCurrent() && isAuthError(statusError)) onAuthFailure?.();
-        });
+        // The connection stays as last read.
+        .catch(() => undefined);
     },
-    [host, token, onAuthFailure],
+    [host, token],
   );
 
   // Ask once when the shared target becomes active.
@@ -104,16 +97,13 @@ export function useLaunchTargets(
         setTargets((current) => markTargetConnected(current, targetId, result.connected));
         return { connected: result.connected, detail: result.detail ?? null };
       } catch (connectError) {
-        if (isAuthError(connectError)) {
-          onAuthFailure?.();
-        }
         return {
           connected: false,
           detail: connectError instanceof Error ? connectError.message : "failed to connect",
         };
       }
     },
-    [host, token, onAuthFailure],
+    [host, token],
   );
 
   const disconnect = useCallback(
@@ -123,14 +113,11 @@ export function useLaunchTargets(
         setTargets((current) => markTargetConnected(current, targetId, false));
         return null;
       } catch (disconnectError) {
-        if (isAuthError(disconnectError)) {
-          onAuthFailure?.();
-          return null;
-        }
+        if (isAuthError(disconnectError)) return null;
         return disconnectError instanceof Error ? disconnectError.message : "failed to disconnect";
       }
     },
-    [host, token, onAuthFailure],
+    [host, token],
   );
 
   return useMemo(

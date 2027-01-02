@@ -14,7 +14,7 @@ export function useLaunchModels(
   backend: Backend,
   launchTargetId: string | null,
   accountProfileId: string | null,
-  onAuthFailure: () => void,
+  onAuthFailure?: () => void,
   enabled = true,
 ): BackendModelListResponse | null {
   const [loaded, setLoaded] = useState<{ key: string; response: BackendModelListResponse | null } | null>(null);
@@ -30,7 +30,7 @@ export function useLaunchModels(
       .catch((error) => {
         if (cancelled) return;
         if (isAuthError(error)) {
-          onAuthFailure();
+          onAuthFailure?.();
           return;
         }
         setLoaded({ key, response: null });

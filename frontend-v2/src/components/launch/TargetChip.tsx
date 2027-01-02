@@ -2,8 +2,6 @@
 
 import { useRef, useState } from "react";
 
-import { describeHost } from "@waypoint/web-core/hostPicker";
-import { readRecentHosts } from "@waypoint/web-core/recentHosts";
 import type { LaunchTargetSummary } from "@waypoint/web-core/types";
 
 import { SshConnectDialog } from "@/components/hosts/SshConnectDialog";
@@ -20,7 +18,7 @@ import styles from "./TargetChip.module.css";
 const needsPassword = (target: LaunchTargetSummary | null) => target?.auth === "password" && !target.connected;
 
 function lampFor(target: LaunchTargetSummary | null): { state: LampState; label: string } {
-  if (!target) return { state: "online", label: "This host" };
+  if (!target) return { state: "online", label: "This server" };
   if (needsPassword(target)) return { state: "error", label: "SSH password required" };
   return { state: sshLamp(target), label: "SSH target" };
 }
@@ -35,12 +33,11 @@ interface TargetChipProps {
 // "on <target> ▾": where the session launches, this host or an SSH target. A
 // password-auth target is connected from here.
 export function TargetChip({ activeId, onSelect, disabled }: TargetChipProps) {
-  const { host, launchTargets } = useShellData();
+  const { saved, launchTargets } = useShellData();
   const [open, setOpen] = useState(false);
   const [connecting, setConnecting] = useState<string | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const active = launchTargets.targets.find((target) => target.id === activeId) ?? null;
-  const hostName = describeHost(host, { recents: readRecentHosts() });
   const lamp = lampFor(active);
   const connectingTarget = launchTargets.targets.find((target) => target.id === connecting) ?? null;
 
@@ -52,7 +49,7 @@ export function TargetChip({ activeId, onSelect, disabled }: TargetChipProps) {
   };
 
   const rows: { key: string; target: LaunchTargetSummary | null; name: string }[] = [
-    { key: "", target: null, name: hostName },
+    { key: "", target: null, name: saved.name },
     ...launchTargets.targets.map((target) => ({ key: target.id, target, name: target.name })),
   ];
 
@@ -66,12 +63,12 @@ export function TargetChip({ activeId, onSelect, disabled }: TargetChipProps) {
           className={styles.chip}
           aria-haspopup="dialog"
           aria-expanded={open}
-          aria-label={`Launch on ${active?.name ?? hostName}, ${lamp.label}. Change`}
+          aria-label={`Launch on ${active?.name ?? saved.name}, ${lamp.label}. Change`}
           disabled={disabled}
           onClick={() => setOpen((value) => !value)}
         >
           <StatusLamp state={lamp.state} size="sm" />
-          <span className={styles.name}>{active?.name ?? hostName}</span>
+          <span className={styles.name}>{active?.name ?? saved.name}</span>
           <Icon name="chevron-down" size={15} strokeWidth={2} />
         </button>
       </span>

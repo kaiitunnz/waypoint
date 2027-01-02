@@ -4,7 +4,7 @@ import { connectInboxSocket, connectSessionSocket, connectSessionsSocket } from 
 import { formatInboxTime, inboxRelativeTime, updatedToday } from "./inbox";
 import { formatThreadTime } from "./launch/threads";
 import { formatClock, formatRelative } from "./scheduleTime";
-import { serverClockOffset, serverNow, subscribeServerClock, syncServerClock } from "./serverClock";
+import { selectServerClock, serverClockOffset, serverNow, subscribeServerClock, syncServerClock } from "./serverClock";
 import { relativeFromNow, schedulePreview } from "./session/scheduleMessage";
 import { schedulePollIntervalMs } from "./session/scheduledMessages";
 import { formatElapsed } from "./session/workingRow";
@@ -203,7 +203,7 @@ describe("syncServerClock", () => {
     expect(serverClockOffset()).toBe(held);
   });
 
-  it("drops an answer from a host that is no longer the one connected", async () => {
+  it("leaves the offset alone on a late answer from the host connected before", async () => {
     vi.setSystemTime(SERVER + MINUTES_3);
     let answer: (response: unknown) => void = () => {};
     vi.stubGlobal("fetch", vi.fn(() => new Promise((resolve) => (answer = resolve))));
@@ -323,5 +323,45 @@ describe.each([
     const local = new Date(picked.getTime() - picked.getTimezoneOffset() * 60_000).toISOString().slice(0, 19);
     expect(schedulePreview("datetime", "", local, new Date())?.relative).toBe("in 10 min");
     expect(schedulePreview("delay", "15", "", new Date())?.relative).toBe("in 15 min");
+  });
+});
+
+describe("several servers", () => {
+  it("reads the clock of the server selected, whichever is measured later", async () => {
+    vi.setSystemTime(SERVER);
+    const ahead = freshHost();
+    const behind = freshHost();
+    serve(SERVER + MINUTES_3);
+    await syncServerClock(ahead);
+    selectServerClock(ahead);
+    const held = serverClockOffset();
+    expect(held).not.toBe(0);
+
+    serve(SERVER - MINUTES_3);
+    await syncServerClock(behind);
+    expect(serverClockOffset()).toBe(held);
+
+    selectServerClock(behind);
+    expect(serverClockOffset()).toBeLessThan(0);
+    // Back to the first, whose offset is known before it is measured again.
+    selectServerClock(ahead);
+    expect(serverClockOffset()).toBe(held);
+    selectServerClock(null);
+  });
+
+  it("tells subscribers when the selection moves the offset", async () => {
+    vi.setSystemTime(SERVER);
+    const host = freshHost();
+    serve(SERVER + MINUTES_3);
+    await syncServerClock(host);
+    selectServerClock(freshHost());
+    const listener = vi.fn();
+    const stop = subscribeServerClock(listener);
+
+    selectServerClock(host);
+
+    expect(listener).toHaveBeenCalledTimes(1);
+    stop();
+    selectServerClock(null);
   });
 });

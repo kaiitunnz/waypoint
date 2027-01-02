@@ -1,6 +1,5 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useCallback, useMemo, useRef, type KeyboardEvent, type Ref } from "react";
 
 import { fidelityFor, supportsAttachments, supportsShellCommands, type BackendCatalog } from "@waypoint/web-core/backends";
@@ -15,6 +14,7 @@ import type { EventRecord, SessionRecord } from "@waypoint/web-core/types";
 
 import type { Refusal } from "@/components/ui/ConfirmDialog";
 import { usePointerUI } from "@/lib/layout";
+import { useServerRouter } from "@/lib/server-router";
 import { useShellData } from "@/lib/shell-data";
 import { useFailureToast } from "@/lib/useFailureToast";
 
@@ -78,7 +78,7 @@ export function Composer({
   blockedWayOut,
 }: ComposerProps) {
   const { host, token } = useShellData();
-  const router = useRouter();
+  const router = useServerRouter();
   const pointer = usePointerUI();
   const root = useRef<HTMLDivElement>(null);
   const tuneTrigger = useRef<HTMLButtonElement>(null);

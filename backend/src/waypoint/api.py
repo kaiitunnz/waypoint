@@ -32,6 +32,7 @@ from fastapi.responses import (
 )
 from pydantic import TypeAdapter
 
+from waypoint import __version__
 from waypoint.asyncio_tasks import cancel_and_wait
 from waypoint.auth import TokenStore, keep_cli_token, require_token
 from waypoint.backends import BackendRegistry
@@ -123,6 +124,8 @@ from waypoint.schemas import (
     SchedulePreviewRequest,
     SchedulePreviewResponse,
     SchedulerState,
+    ServerInfo,
+    ServerUpdateRequest,
     SessionAnswerQuestionRequest,
     SessionApprovalRequest,
     SessionAttachRequest,
@@ -165,6 +168,7 @@ from waypoint.served_files import (
     served_file_headers,
     stays_at_token_address,
 )
+from waypoint.server_identity import SERVER_ID_HEALTH_KEY
 from waypoint.session_search import SearchBudgetExceeded
 from waypoint.settings import Settings, load_settings
 from waypoint.storage import (
@@ -404,10 +408,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         return wrapper
 
+    # Made once and never changed.
+    server_id = context.storage.server_identity().id
+
     @app.get("/health")
     async def health() -> dict[str, Any]:
+        # A client reads the id to know a server before it sends that server's sign-in.
         return {
             "status": "ok",
+            SERVER_ID_HEALTH_KEY: server_id,
             MERGES_ITEMS_HEALTH_KEY: True,
             KEEPS_TOOL_PICTURES_HEALTH_KEY: True,
         }
@@ -419,6 +428,28 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid password"
             )
         return context.tokens.issue()
+
+    @app.post("/api/auth/logout", status_code=status.HTTP_204_NO_CONTENT)
+    async def logout(token: Annotated[str, Depends(token_dependency())]) -> None:
+        context.tokens.revoke(token)
+
+    def server_info() -> ServerInfo:
+        identity = context.storage.server_identity()
+        return ServerInfo(id=identity.id, name=identity.name, version=__version__)
+
+    @app.get("/api/server", response_model=ServerInfo)
+    async def get_server(
+        _: Annotated[str, Depends(token_dependency())],
+    ) -> ServerInfo:
+        return server_info()
+
+    @app.patch("/api/server", response_model=ServerInfo)
+    async def update_server(
+        request: ServerUpdateRequest,
+        _: Annotated[str, Depends(token_dependency())],
+    ) -> ServerInfo:
+        context.storage.rename_server(request.name)
+        return server_info()
 
     @app.get("/api/me", response_model=MeResponse)
     async def me(_: Annotated[str, Depends(token_dependency())]) -> MeResponse:

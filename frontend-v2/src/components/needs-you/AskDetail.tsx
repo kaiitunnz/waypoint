@@ -28,7 +28,6 @@ import { useAskSessions } from "@/components/sessions/useAskSessions";
 import { LoadFailed } from "@/components/ui/LoadFailed";
 import { StatusLamp } from "@/components/ui/StatusLamp";
 import { TitleText } from "@/components/ui/SummaryText";
-import { handleAuthFailure } from "@/lib/auth";
 import { usePointerUI } from "@/lib/layout";
 import { useSessionsData, useShellData } from "@/lib/shell-data";
 
@@ -63,7 +62,6 @@ function QuestionDetail({ ask }: { ask: PendingQuestionAsk }) {
     events: NO_EVENTS,
     canReattach: false,
     reattach: noop,
-    onRequestError: handleAuthFailure,
     onFailure,
   });
   // The row's notice shares the form's key, so a changed answer drops that too.
@@ -97,7 +95,7 @@ interface RequestDetailProps {
 
 function RequestDetail({ ask, session, agent }: RequestDetailProps) {
   const { host, token } = useShellData();
-  const { request, retry } = useApprovalRequest(host, token, ask, session, handleAuthFailure);
+  const { request, retry } = useApprovalRequest(host, token, ask, session);
   const shown = request.status === "ready" ? request : null;
   // A tool without a view of its own is shown by its fields, and so is what was only
   // read off the screen.

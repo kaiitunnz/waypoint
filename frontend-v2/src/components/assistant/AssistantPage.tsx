@@ -11,7 +11,6 @@ import type { AssistantSide } from "@/components/session/assistantSide";
 import { SessionScreen } from "@/components/session/SessionScreen";
 import type { SessionView } from "@/components/session/ViewSwitch";
 import { SessionPresence } from "@/components/shell/SessionPresence";
-import { handleAuthFailure } from "@/lib/auth";
 import { usePointerUI } from "@/lib/layout";
 import { useSessionsData, useShellData } from "@/lib/shell-data";
 
@@ -24,7 +23,6 @@ export function AssistantPage({ initialView }: { initialView: SessionView }) {
   const { status, assistant, backends, reload, refresh, reset, attach, terminate, reattach, listThreads } = useAssistant({
     host,
     token,
-    onAuthFailure: handleAuthFailure,
     sessions,
   });
   useFocusRefresh(() => void refresh(), status !== "loading");

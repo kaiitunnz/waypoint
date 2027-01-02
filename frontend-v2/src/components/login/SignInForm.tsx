@@ -1,16 +1,18 @@
 "use client";
 
-import { useId, type FormEvent } from "react";
+import { useId, type ComponentProps, type FormEvent } from "react";
 
 import type { ProbeStatus } from "@waypoint/web-core/hooks/useBackendProbe";
 import { revealRegionProps } from "@waypoint/web-core/revealField";
 
 import { Button } from "@/components/ui/Button";
-import { Field, PasswordInput, TextInput } from "@/components/ui/Field";
+import { TextInput } from "@/components/ui/Field";
 import { Icon } from "@/components/ui/Icon";
 import { StatusLamp, type LampState } from "@/components/ui/StatusLamp";
 import { cx } from "@/lib/cx";
 import { PROBE_LABEL } from "@/lib/probe";
+
+import { ConnectFields } from "./ConnectFields";
 
 import styles from "./SignInForm.module.css";
 
@@ -20,24 +22,19 @@ interface SignInFormProps {
   hostname: string;
   portText: string;
   portValid: boolean;
-  // A finished host and a valid port.
-  canConnect: boolean;
-  autoFocusPassword: boolean;
   onPortChange: (text: string) => void;
   onChangeHost: () => void;
   probe: ProbeStatus;
-  password: string;
-  onPasswordChange: (password: string) => void;
+  fields: ComponentProps<typeof ConnectFields>;
   onSubmit: () => void;
-  busy: boolean;
-  error: string;
 }
 
 const PROBE_LAMP: Record<ProbeStatus, LampState> = {
   idle: "unknown",
   checking: "unknown",
   reachable: "online",
-  unreachable: "error",
+  unreachable: "offline",
+  "needs-https": "offline",
 };
 
 export function SignInForm({
@@ -46,23 +43,17 @@ export function SignInForm({
   hostname,
   portText,
   portValid,
-  canConnect,
-  autoFocusPassword,
   onPortChange,
   onChangeHost,
   probe,
-  password,
-  onPasswordChange,
+  fields,
   onSubmit,
-  busy,
-  error,
 }: SignInFormProps) {
   const portId = useId();
-  const passwordId = useId();
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (!busy && canConnect && password) onSubmit();
+    if (!fields.busy && fields.canConnect && fields.password) onSubmit();
   };
 
   return (
@@ -96,24 +87,7 @@ export function SignInForm({
           {PROBE_LABEL[probe]}
         </span>
       </div>
-      <Field label="Password" htmlFor={passwordId} className={styles.password}>
-        <PasswordInput
-          id={passwordId}
-          name="password"
-          autoComplete="current-password"
-          autoFocus={autoFocusPassword}
-          value={password}
-          onChange={(event) => onPasswordChange(event.target.value)}
-        />
-      </Field>
-      {error ? (
-        <p className={styles.error} role="alert">
-          {error}
-        </p>
-      ) : null}
-      <Button variant="primary" block type="submit" busy={busy} disabled={!password || !canConnect}>
-        {busy ? "Connecting" : "Connect"}
-      </Button>
+      <ConnectFields {...fields} />
     </form>
   );
 }

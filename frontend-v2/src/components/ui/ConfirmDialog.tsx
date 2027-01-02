@@ -5,8 +5,6 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 import { isAuthError } from "@waypoint/web-core/api";
 import { ConnectCancelled, errorSentence, refusalKind, titledSentence } from "@waypoint/web-core/errors";
 
-import { handleAuthFailure } from "@/lib/auth";
-
 import { Button } from "./Button";
 import { Modal } from "./Dialog";
 import { useToast } from "./Toast";
@@ -82,8 +80,7 @@ export function ConfirmDialog({
     try {
       stays = (await onConfirm()) === false;
     } catch (error) {
-      if (isAuthError(error)) handleAuthFailure();
-      else if (!(error instanceof ConnectCancelled)) {
+      if (!isAuthError(error) && !(error instanceof ConnectCancelled)) {
         const title = failureTitle ?? `Couldn't ${confirmLabel.toLowerCase()}`;
         const detail = errorSentence(error, title);
         if (closings.current !== asked) toast({ message: titledSentence(title, detail), tone: "error" });

@@ -11,10 +11,12 @@ from pydantic import (
     Field,
     StringConstraints,
     ValidationInfo,
+    field_validator,
     model_validator,
 )
 
 from waypoint.launch_env import LaunchEnv
+from waypoint.server_identity import SERVER_NAME_RULE, is_server_name
 
 # Validation context for a stored row, which stays readable when it names a
 # plugin that is not loaded, so the runtime can report it.
@@ -774,6 +776,23 @@ class LoginRequest(BaseModel):
 class LoginResponse(BaseModel):
     token: str
     expires_at: datetime
+
+
+class ServerInfo(BaseModel):
+    id: str
+    name: str
+    version: str
+
+
+class ServerUpdateRequest(BaseModel):
+    name: str
+
+    @field_validator("name")
+    @classmethod
+    def _check_name(cls, value: str) -> str:
+        if not is_server_name(value):
+            raise ValueError(SERVER_NAME_RULE)
+        return value
 
 
 class AccountProfileMeta(BaseModel):

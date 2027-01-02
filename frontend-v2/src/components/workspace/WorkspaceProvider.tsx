@@ -64,14 +64,13 @@ interface WorkspaceProviderProps {
   // Git and the open diffs are read again when this changes, such as the session's status.
   statusKey: string;
   bridgeRef: MutableRefObject<WorkspaceBridge | null>;
-  onAuthFailure?: () => void;
   children: ReactNode;
 }
 
 // Sits above the surfaces that show the explorer, so closing the pane or switching tabs keeps its state.
 // It wraps the screen's children and holds each hook's result while unchanged, so a Go to file keystroke
 // or a streamed event re-renders only the consumers.
-export function WorkspaceProvider({ host, token, sessionId, active, statusKey, bridgeRef, onAuthFailure, children }: WorkspaceProviderProps) {
+export function WorkspaceProvider({ host, token, sessionId, active, statusKey, bridgeRef, children }: WorkspaceProviderProps) {
   // Nothing is read before a surface first shows the explorer; it stays loaded after.
   const [enabled, setEnabled] = useState(false);
   if (active && !enabled) setEnabled(true);
@@ -87,7 +86,6 @@ export function WorkspaceProvider({ host, token, sessionId, active, statusKey, b
       revealSeq: explorer.revealSeq,
       refreshSeq: explorer.treeRefreshSeq,
       onRootLoaded: explorer.onRootLoaded,
-      onAuthError: onAuthFailure,
     }),
   );
   // Counts and the Changes diff are read again whenever git is: for a refresh and for a new status of the session.

@@ -15,7 +15,6 @@ import type { SessionRecord } from "@waypoint/web-core/types";
 import { SwitchBackDialog } from "@/components/session/SwitchBackDialog";
 import { Icon } from "@/components/ui/Icon";
 import { useToast } from "@/components/ui/Toast";
-import { handleAuthFailure } from "@/lib/auth";
 import { useShellData } from "@/lib/shell-data";
 
 import { Strip } from "./Strip";
@@ -30,7 +29,7 @@ interface ModelDockProps {
 export function ModelDock({ session, catalog, onSession }: ModelDockProps) {
   const { host, token } = useShellData();
   const { toast } = useToast();
-  const { modelOptions } = useSessionModels(host, token, session, handleAuthFailure);
+  const { modelOptions } = useSessionModels(host, token, session);
   const onError = useCallback(
     (message: string) => {
       if (message) toast({ message, tone: "error", key: "switch-back" });
@@ -51,7 +50,6 @@ export function ModelDock({ session, catalog, onSession }: ModelDockProps) {
     modelOptions,
     onSession,
     onError,
-    onAuthFailure: handleAuthFailure,
     confirmRestart: ask,
   });
   if (!fallback) return null;

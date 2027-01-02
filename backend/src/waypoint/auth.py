@@ -31,6 +31,9 @@ class TokenStore:
         self.storage.insert_token(token, expires_at)
         return LoginResponse(token=token, expires_at=expires_at)
 
+    def revoke(self, token: str) -> None:
+        self.storage.delete_token(token)
+
     def validate(self, token: str) -> bool:
         expires_at = self.storage.get_token_expiry(token)
         if expires_at is None:

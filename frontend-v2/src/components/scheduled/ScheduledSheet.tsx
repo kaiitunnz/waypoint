@@ -1,6 +1,5 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 import {
@@ -37,6 +36,7 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { useErrorDialogs } from "@/components/errors/ErrorDialogs";
 import { useToast } from "@/components/ui/Toast";
 import { cx } from "@/lib/cx";
+import { useServerRouter } from "@/lib/server-router";
 import { useShellData } from "@/lib/shell-data";
 import { useFailureToast } from "@/lib/useFailureToast";
 
@@ -158,7 +158,7 @@ function Group({ kind, rows, onClose }: GroupProps) {
 
 function Row({ row, onClose }: { row: RowView; onClose: () => void }) {
   const { host, token } = useShellData();
-  const router = useRouter();
+  const router = useServerRouter();
   const { toast } = useToast();
   const fail = useFailureToast();
   const { connected } = useErrorDialogs();

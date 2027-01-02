@@ -1,0 +1,10 @@
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.ask {
+  margin-bottom: 12px;
+  color: var(--muted);
+}

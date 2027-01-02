@@ -9,7 +9,6 @@ import { deliverInput } from "@waypoint/web-core/sessionDelivery";
 import type { SessionRecord } from "@waypoint/web-core/types";
 
 import { useToast } from "@/components/ui/Toast";
-import { handleAuthFailure } from "@/lib/auth";
 
 interface StarterSendOptions {
   host: string;
@@ -35,8 +34,7 @@ export function useStarterSend({ host, token, sessionId, session, catalog, contr
         .then(() => settle(true))
         .catch((error: unknown) => {
           settle(false);
-          if (isAuthError(error)) handleAuthFailure();
-          else toast({ message: error instanceof Error ? error.message : "failed to send input", tone: "error" });
+          if (!isAuthError(error)) toast({ message: error instanceof Error ? error.message : "failed to send input", tone: "error" });
         })
         .finally(() => {
           inFlight.current = false;

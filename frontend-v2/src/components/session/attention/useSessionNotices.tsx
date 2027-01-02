@@ -9,7 +9,6 @@ import type { ModelNotice } from "@waypoint/web-core/session/modelNotice";
 import type { SessionRecord } from "@waypoint/web-core/types";
 
 import { COPIED_TOAST, useToast } from "@/components/ui/Toast";
-import { handleAuthFailure } from "@/lib/auth";
 
 import styles from "./SessionNotices.module.css";
 
@@ -18,7 +17,7 @@ const CLIPBOARD_KEY = "session-clipboard";
 
 // Mounted only while its toast shows, so the model list loads only for a notice.
 function ModelNoticeText({ notice, host, token, session }: { notice: ModelNotice; host: string; token: string; session: SessionRecord | null }) {
-  const { modelOptions } = useSessionModels(host, token, session, handleAuthFailure);
+  const { modelOptions } = useSessionModels(host, token, session);
   const label = (id: string) => modelLabelFor(id, modelOptions);
   if (notice.reason === "switch") {
     return (

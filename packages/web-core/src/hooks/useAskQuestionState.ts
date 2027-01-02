@@ -47,7 +47,7 @@ interface AskQuestionStateOptions {
   canReattach: boolean;
   reattach: () => void;
   // Gets every failure without `onFailure`; with it, only auth failures.
-  onRequestError: (error: unknown, fallback: string) => void;
+  onRequestError?: (error: unknown, fallback: string) => void;
   // Takes each failure, after retrying while the agent is not ready. `again`:
   // the request was sent from `sendAgain`.
   onFailure?: (error: unknown, toolUseId: string, sendAgain: () => Promise<boolean>, again: boolean) => void;
@@ -64,7 +64,7 @@ export interface AskRequestPolicy {
   fallback: string;
   retry: boolean;
   onStart: () => void;
-  onRequestError: (error: unknown, fallback: string) => void;
+  onRequestError?: (error: unknown, fallback: string) => void;
   retryOptions?: RetryOptions;
 }
 
@@ -85,7 +85,7 @@ export async function sendAskRequest(
     return { status: "sent" };
   } catch (error) {
     if (retry && !isAuthError(error)) return { status: "failed", reported: false, error };
-    onRequestError(error, fallback);
+    onRequestError?.(error, fallback);
     return { status: "failed", reported: true, error };
   } finally {
     inFlight.delete(toolUseId);

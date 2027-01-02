@@ -7,21 +7,28 @@ const DATE_LAG_MS = 2_000;
 // A slower answer says too little about the clocks to replace the offset held.
 const MAX_ROUND_TRIP_MS = 5_000;
 
-// The server's clock minus this client's, in ms.
-let offset = 0;
-// What the headers read from the host so far allow the offset to be.
-let bounds: { least: number; most: number } | null = null;
-let measured: string | null = null;
+// What is known of one server's clock.
+interface Clock {
+  // The server's clock minus this client's, in ms.
+  offset: number;
+  // What the headers read from the host so far allow the offset to be.
+  bounds: { least: number; most: number } | null;
+}
+
+const clocks = new Map<string, Clock>();
+// The host synced last, and the host an app that keeps several servers has on screen.
+let latest = "";
+let selected: string | null = null;
 const listeners = new Set<() => void>();
 const inFlight = new Map<string, Promise<void>>();
 
 export function serverClockOffset(): number {
-  return offset;
+  return clocks.get(selected ?? latest)?.offset ?? 0;
 }
 
 // A time on this client's clock, on the server's.
 export function toServerTime(clientMs: number): number {
-  return clientMs + offset;
+  return clientMs + serverClockOffset();
 }
 
 export function serverNow(): number {
@@ -33,26 +40,44 @@ export function subscribeServerClock(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
-function setOffset(next: number): void {
-  if (next === offset) return;
-  offset = next;
+function clockOf(host: string): Clock {
+  let clock = clocks.get(host);
+  if (!clock) {
+    clock = { offset: 0, bounds: null };
+    clocks.set(host, clock);
+  }
+  return clock;
+}
+
+// Makes a change and tells the listeners where it moved the offset they read.
+function changing(change: () => void): void {
+  const before = serverClockOffset();
+  change();
+  if (serverClockOffset() === before) return;
   for (const listener of listeners) listener();
+}
+
+// Keeps `serverNow` to one server, whichever is synced later; null follows the last synced.
+export function selectServerClock(host: string | null): void {
+  changing(() => {
+    selected = host;
+  });
 }
 
 // Takes in the `Date` header of a request sent and answered at these client times, and
 // gives the offset the headers so far show.
-function readDate(date: string | null, sentAt: number, receivedAt: number): number {
+function readDate(clock: Clock, date: string | null, sentAt: number, receivedAt: number): number {
   const header = date ? Date.parse(date) : Number.NaN;
   // A server that does not expose its `Date` is taken to agree.
   if (!Number.isFinite(header)) return 0;
   let least = header - receivedAt;
   let most = header + DATE_LAG_MS - sentAt;
   // Headers narrow one another while they overlap; one that does not means a clock moved.
-  if (bounds && least <= bounds.most && most >= bounds.least) {
-    least = Math.max(least, bounds.least);
-    most = Math.min(most, bounds.most);
+  if (clock.bounds && least <= clock.bounds.most && most >= clock.bounds.least) {
+    least = Math.max(least, clock.bounds.least);
+    most = Math.min(most, clock.bounds.most);
   }
-  bounds = { least, most };
+  clock.bounds = { least, most };
   if (least <= 0 && most >= 0) return 0;
   // The latest the server can be, so a time it has just written never reads as the future.
   return most;
@@ -73,17 +98,16 @@ async function measure(host: string): Promise<void> {
   const receivedAt = Date.now();
   // A suspended page's timer can let an answer through long after the timeout.
   if (receivedAt - sentAt > MAX_ROUND_TRIP_MS) return;
-  // Another host was connected to meanwhile.
-  if (measured !== host) return;
-  setOffset(readDate(date, sentAt, receivedAt));
+  changing(() => {
+    const clock = clockOf(host);
+    clock.offset = readDate(clock, date, sentAt, receivedAt);
+  });
 }
 
 export function syncServerClock(host: string): Promise<void> {
-  if (measured !== host) {
-    measured = host;
-    bounds = null;
-    setOffset(0);
-  }
+  changing(() => {
+    latest = host;
+  });
   const running = inFlight.get(host);
   if (running) return running;
   const next = measure(host).finally(() => inFlight.delete(host));

@@ -14,7 +14,7 @@ import { useMultiColumn, usePhoneLayout } from "@/lib/layout";
 import { settingsSection, SETTINGS_SECTIONS, type SettingsScope, type SettingsSectionSpec } from "./sections";
 import styles from "./SettingsScreen.module.css";
 
-const SCOPE_TITLES: Record<SettingsScope, string> = { device: "This device", server: "Server" };
+const SCOPE_TITLES: Record<SettingsScope, string> = { device: "This device", server: "This server" };
 const BACK_HOME = { href: "/", label: "Sessions" };
 
 // Scopes are named only once there is more than one.

@@ -175,7 +175,7 @@ export function invalidateSessionHistory(host: string): void {
   if (changed) emit();
 }
 
-/** Forget every cached history view for `host` (logout, auth failure). */
+/** Forget every cached history view for `host`. */
 export function clearSessionHistory(host: string): void {
   for (const [key, entry] of entries) {
     if (entry.host !== host) continue;

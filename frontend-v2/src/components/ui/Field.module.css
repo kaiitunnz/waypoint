@@ -185,3 +185,8 @@
 .staged {
   margin-left: 8px;
 }
+
+.error {
+  font-size: var(--f-meta);
+  color: var(--error);
+}

@@ -21,7 +21,7 @@ interface ResumableThreadsOptions {
   // A change refetches, such as a launch target connecting.
   revision: unknown;
   // Both must be stable.
-  onAuthFailure: () => void;
+  onAuthFailure?: () => void;
   onError?: (message: string) => void;
 }
 
@@ -81,7 +81,7 @@ export function useResumableThreads({
         .catch((fetchError) => {
           if (!active) return;
           if (isAuthError(fetchError)) {
-            onAuthFailure();
+            onAuthFailure?.();
             return;
           }
           const message = fetchError instanceof Error ? fetchError.message : `failed to fetch ${id} threads`;

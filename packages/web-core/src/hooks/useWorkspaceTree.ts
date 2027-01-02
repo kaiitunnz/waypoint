@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 
-import { fetchWorkspaceTree, isAuthError, type WorkspaceTreePage } from "../api";
+import { fetchWorkspaceTree, type WorkspaceTreePage } from "../api";
 import { ancestorDirs, initialTreeState, refreshLimit, treeReducer, type DirState, type TreeAction, type TreeState } from "../workspace/tree";
 
 export interface WorkspaceTreeOptions {
@@ -17,7 +17,6 @@ export interface WorkspaceTreeOptions {
   // Every open folder is read again when this changes, keeping what is open and selected.
   refreshSeq?: number;
   onRootLoaded?: (root: WorkspaceTreePage["root"]) => void;
-  onAuthError?: () => void;
 }
 
 export interface WorkspaceTree {
@@ -32,6 +31,8 @@ export interface WorkspaceTree {
   clearReveal: () => void;
 }
 
+const failureText = (error: unknown) => (error instanceof Error ? error.message : "Failed to load");
+
 // The lazily loaded folder tree of a session's workspace. Decisions (is it cached, is a request out)
 // read the latest state synchronously, so two quick taps cannot start two requests.
 export function useWorkspaceTree({
@@ -43,26 +44,20 @@ export function useWorkspaceTree({
   revealSeq,
   refreshSeq,
   onRootLoaded,
-  onAuthError,
 }: WorkspaceTreeOptions): WorkspaceTree {
   const [state, dispatchState] = useReducer(treeReducer, undefined, initialTreeState);
   const latest = useRef<TreeState>(state);
   const [activeReveal, setActiveReveal] = useState<string | null>(null);
   // Answers for a session or host the tree has since left are dropped.
   const generation = useRef(0);
-  const callbacks = useRef({ onRootLoaded, onAuthError });
+  const rootLoaded = useRef(onRootLoaded);
   useEffect(() => {
-    callbacks.current = { onRootLoaded, onAuthError };
+    rootLoaded.current = onRootLoaded;
   });
 
   const dispatch = useCallback((action: TreeAction) => {
     latest.current = treeReducer(latest.current, action);
     dispatchState(action);
-  }, []);
-
-  const fail = useCallback((e: unknown) => {
-    if (isAuthError(e)) callbacks.current.onAuthError?.();
-    return e instanceof Error ? e.message : "Failed to load";
   }, []);
 
   const fetchDir = useCallback(
@@ -72,14 +67,14 @@ export function useWorkspaceTree({
       try {
         const page = await fetchWorkspaceTree(host, token, sessionId, dir, { limit });
         if (generation.current !== mine) return;
-        if (dir === "") callbacks.current.onRootLoaded?.(page.root);
+        if (dir === "") rootLoaded.current?.(page.root);
         dispatch({ type: "load-ok", dir, page: { entries: page.entries, overflow: page.overflow } });
       } catch (e) {
         if (generation.current !== mine) return;
-        dispatch({ type: "load-fail", dir, error: fail(e) });
+        dispatch({ type: "load-fail", dir, error: failureText(e) });
       }
     },
-    [host, token, sessionId, dispatch, fail],
+    [host, token, sessionId, dispatch],
   );
 
   const loadMore = useCallback(
@@ -93,10 +88,10 @@ export function useWorkspaceTree({
         dispatch({ type: "more-ok", dir, page: { entries: page.entries, overflow: page.overflow } });
       } catch (e) {
         if (generation.current !== mine) return;
-        dispatch({ type: "more-fail", dir, error: fail(e) });
+        dispatch({ type: "more-fail", dir, error: failureText(e) });
       }
     },
-    [host, token, sessionId, dispatch, fail],
+    [host, token, sessionId, dispatch],
   );
 
   // A new session or host starts the tree over from its root.

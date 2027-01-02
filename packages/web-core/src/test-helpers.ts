@@ -161,6 +161,9 @@ export class MemoryStorage {
   get length() {
     return this.data.size;
   }
+  clear() {
+    this.data.clear();
+  }
   key(index: number) {
     return [...this.data.keys()][index] ?? null;
   }

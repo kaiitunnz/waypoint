@@ -27,7 +27,7 @@ interface Options {
   catalog: BackendCatalog;
   // The pane is on screen; the socket is open only then.
   active: boolean;
-  onAuthFailure: () => void;
+  onAuthFailure?: () => void;
 }
 
 // A session's terminal pane: its capabilities, input lock and socket. The
@@ -83,7 +83,7 @@ export function useTerminalPane({ host, token, sessionId, session, catalog, acti
       sink: () => term.current,
       onState: setState,
       onAppearance: setAppearance,
-      onAuthFailure: () => authFailure.current(),
+      onAuthFailure: () => authFailure.current?.(),
     });
     connection.current = opened;
     return () => {

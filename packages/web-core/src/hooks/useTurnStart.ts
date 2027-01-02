@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { fetchEvents, isAuthError } from "../api";
+import { fetchEvents } from "../api";
 import { findTurnStart, turnStart } from "../session/workingRow";
 import type { EventRecord } from "../types";
 
@@ -15,7 +15,6 @@ interface TurnStartInput {
   oldestSequence: number | null;
   hasOlder: boolean;
   running: boolean;
-  onAuthFailure: () => void;
 }
 
 interface LoadedTurn {
@@ -44,7 +43,6 @@ export function useTurnStart({
   oldestSequence,
   hasOlder,
   running,
-  onAuthFailure,
 }: TurnStartInput): number | null {
   const loaded = useMemo(() => turnStart(events), [events]);
   // A search's answer; its start is null where that is out of reach.
@@ -67,13 +65,11 @@ export function useTurnStart({
       (startedAt) => {
         if (!signal.aborted) setAnswer({ startedAt });
       },
-      // Any other failure leaves the row without a time.
-      (error) => {
-        if (!signal.aborted && isAuthError(error)) onAuthFailure();
-      },
+      // A failure leaves the row without a time.
+      () => undefined,
     );
     return () => controller.abort();
-  }, [search, host, token, sessionId, onAuthFailure]);
+  }, [search, host, token, sessionId]);
 
   return hasOlder && !loaded.bounded ? (answer?.startedAt ?? null) : loaded.startedAt;
 }

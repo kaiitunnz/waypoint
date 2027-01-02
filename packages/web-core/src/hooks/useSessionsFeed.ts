@@ -52,12 +52,7 @@ const NO_MESSAGE_SCHEDULES: MessageSchedule[] = [];
 
 // Everything `/ws/sessions` carries, over one connection: the live session list,
 // pending asks (docs/pending_asks.md), schedules, inbox and board activity.
-// `onAuthFailure` must be stable: a new one restarts the socket.
-export function useSessionsFeed(
-  host: string,
-  token: string,
-  onAuthFailure?: () => void,
-): SessionsFeed {
+export function useSessionsFeed(host: string, token: string): SessionsFeed {
   const [sessions, setSessions] = useState<SessionRecord[] | null>(null);
   const [loadError, setLoadError] = useState<unknown>(null);
   const readList = useRef<() => void>(() => {});
@@ -84,12 +79,6 @@ export function useSessionsFeed(
     let scheduleFrameSeen = false;
     let opened = false;
 
-    const failAuth = () => {
-      if (active) onAuthFailure?.();
-    };
-    const ignoreAuth = (error: unknown) => {
-      if (isAuthError(error)) failAuth();
-    };
     const applyAsks = (incoming: PendingAsksSnapshot) => {
       if (active) setPendingAsks((held) => applyPendingAsksSnapshot(held, incoming));
     };
@@ -97,7 +86,7 @@ export function useSessionsFeed(
       askAbort?.abort();
       const controller = new AbortController();
       askAbort = controller;
-      fetchPendingAsks(host, token, controller.signal).then(applyAsks).catch(ignoreAuth);
+      fetchPendingAsks(host, token, controller.signal).then(applyAsks).catch(() => undefined);
     };
 
     const seedList = () => {
@@ -109,8 +98,7 @@ export function useSessionsFeed(
           setHistoryRevision(live.historyRevision);
         })
         .catch((error: unknown) => {
-          if (isAuthError(error)) failAuth();
-          else if (active && !listFrameSeen) setLoadError(error);
+          if (!isAuthError(error) && active && !listFrameSeen) setLoadError(error);
         });
     };
     readList.current = seedList;
@@ -122,7 +110,7 @@ export function useSessionsFeed(
           setSchedules(launches);
           setMessageSchedules(messages);
         })
-        .catch(ignoreAuth);
+        .catch(() => undefined);
     seedSchedules(false);
     refreshAsks();
 
@@ -132,9 +120,6 @@ export function useSessionsFeed(
         token,
         (message: SessionEnvelope) => {
           switch (message.type) {
-            case "auth_revoked":
-              failAuth();
-              break;
             case "session_list_update": {
               const live = parseLiveSessionList(message.payload);
               listFrameSeen = true;
@@ -168,7 +153,7 @@ export function useSessionsFeed(
             }
           }
         },
-        failAuth,
+        undefined,
         {
           onOpen: () => {
             attempt = 0;
@@ -210,7 +195,7 @@ export function useSessionsFeed(
       setMessageSchedules(NO_MESSAGE_SCHEDULES);
       setConnection("connecting");
     };
-  }, [host, token, onAuthFailure]);
+  }, [host, token]);
 
   const subscribeInbox = useCallback<InboxSubscribe>((listener) => {
     const listeners = inboxListeners.current;

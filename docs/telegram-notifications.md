@@ -186,8 +186,9 @@ Run `waypoint notifications status` to see channel health and delivery counts.
 - **`counts.suppressed` grows** — expected when a session page is open or a
   signal is off. A suppressed message is intentionally not sent.
 - **The Open button asks for login or 404s** — expected: links carry no token,
-  so log in as usual. A 404 means `public_base_url` is wrong or the
-  item/session no longer exists.
+  so log in as usual. A 404 means `public_base_url` is wrong, the item or
+  session was deleted, or the app is showing another server: switch to the one
+  that sent the message.
 
 ## Limitations (v1)
 

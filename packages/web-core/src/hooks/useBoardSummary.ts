@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 
-import { fetchBoardChannels, fetchManagers, fetchManagerTickets, isAuthError } from "../api";
+import { fetchBoardChannels, fetchManagers, fetchManagerTickets } from "../api";
 import { DEFAULT_TICKET_QUERY } from "../board";
 import { summarizeChannels, type ChannelSummary } from "../usageSummary";
 
@@ -43,12 +43,11 @@ async function loadBoardSummary(host: string, token: string): Promise<BoardSumma
 }
 
 // Refetches when `boardRevision` moves (a `board_update` frame), settled so a
-// burst of posts costs one request. `onAuthFailure` must be stable.
+// burst of posts costs one request.
 export function useBoardSummary(
   host: string,
   token: string,
   boardRevision: number,
-  onAuthFailure?: () => void,
 ): BoardSummary | null {
   const [summary, setSummary] = useState<BoardSummary | null>(null);
 
@@ -61,9 +60,8 @@ export function useBoardSummary(
           .then((next) => {
             if (active) setSummary(next);
           })
-          .catch((error) => {
-            if (active && isAuthError(error)) onAuthFailure?.();
-          });
+          // A failed read keeps the last summary.
+          .catch(() => undefined);
       },
       boardRevision === 0 ? 0 : REFRESH_DEBOUNCE_MS,
     );
@@ -71,7 +69,7 @@ export function useBoardSummary(
       active = false;
       clearTimeout(timer);
     };
-  }, [host, token, boardRevision, onAuthFailure]);
+  }, [host, token, boardRevision]);
 
   return summary;
 }

@@ -20,7 +20,6 @@ import type { SessionRecord } from "@waypoint/web-core/types";
 
 import { StatusLamp } from "@/components/ui/StatusLamp";
 import { TitleText } from "@/components/ui/SummaryText";
-import { handleAuthFailure } from "@/lib/auth";
 import { cx } from "@/lib/cx";
 import { useSessionsData, useShellData } from "@/lib/shell-data";
 
@@ -34,7 +33,7 @@ export function useRailRows(previewed: SessionRecord[]) {
   const { host, token } = useShellData();
   const { askSessionIds, pendingAsks } = useSessionsData();
   const [previews] = useConversationPreviews();
-  const activities = useSessionActivity(host, token, previewed, handleAuthFailure, previews);
+  const activities = useSessionActivity(host, token, previewed, previews);
   return (session: SessionRecord, section: SwitcherSection): { lamp: SessionLamp; sub: ReactNode } => {
     const lamp = sessionLamp(session, askSessionIds.has(session.id));
     if (section === "exited" || (!previews && section !== "needs")) return { lamp, sub: null };

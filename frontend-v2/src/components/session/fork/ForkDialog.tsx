@@ -25,7 +25,6 @@ import { Dialog } from "@/components/ui/Dialog";
 import { TextInput } from "@/components/ui/Field";
 import { LoadFailed } from "@/components/ui/LoadFailed";
 import { SettingsRow, SettingsSection } from "@/components/ui/Settings";
-import { handleAuthFailure } from "@/lib/auth";
 import { useShellData } from "@/lib/shell-data";
 
 import { useForkSession } from "./forkHandoff";
@@ -40,7 +39,7 @@ function quoted(text: string): string {
 export function ForkDialog({ session, onClose }: { session: SessionRecord; onClose: () => void }) {
   const { host, token } = useShellData();
   const fork = useForkSession(session.id);
-  const source = useForkDialog(host, token, session.id, handleAuthFailure);
+  const source = useForkDialog(host, token, session.id);
   const failed = source.failed ? errorSentence(source.failed, "Couldn't read the conversation") : null;
   // ``null`` while the person has chosen none.
   const [chosen, setChosen] = useState<ForkFrom | null>(null);

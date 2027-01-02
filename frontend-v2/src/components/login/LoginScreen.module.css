@@ -77,6 +77,11 @@
   padding: 12px 16px 0;
 }
 
+/* The page pads itself, so the notice shares the title's and the card's left edge. */
+.passScreen .notice {
+  padding-inline: 0;
+}
+
 .signinTitle {
   font-family: var(--serif);
   font-size: var(--f-page);

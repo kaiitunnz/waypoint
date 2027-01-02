@@ -11,18 +11,22 @@ import { ShellDataProvider } from "@/lib/shell-data";
 import { AppShell } from "./AppShell";
 import styles from "./AuthGate.module.css";
 
-// Shows the login screen in place of the requested route until there is a token,
+export function Splash() {
+  return <div className={styles.splash} />;
+}
+
+// Shows the sign-in screen in place of the requested route until there is a token,
 // so a deep link survives signing in.
 export function AuthGate({ children }: { children: ReactNode }) {
   const auth = useAuth();
   if (!auth.ready) {
-    return <div className={styles.splash} />;
+    return <Splash />;
   }
-  if (!auth.token) {
-    return <LoginScreen defaultHost={auth.host} hostName={auth.hostName} notice={auth.notice} />;
+  if (!auth.token || !auth.current) {
+    return <LoginScreen />;
   }
   return (
-    <ShellDataProvider host={auth.host} token={auth.token}>
+    <ShellDataProvider host={auth.host} token={auth.token} saved={auth.current}>
       <ErrorDialogsProvider>
         <SwitcherProvider>
           <AppShell>{children}</AppShell>

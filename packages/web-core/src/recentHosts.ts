@@ -37,6 +37,10 @@ export function pushRecentHost(list: RecentHost[], entry: RecentHost): RecentHos
   return dedupe([entry, ...list]).slice(0, RECENT_HOSTS_LIMIT);
 }
 
+export function removeRecentHost(list: RecentHost[], url: string): RecentHost[] {
+  return list.filter((entry) => !sameBackendUrl(entry.url, url));
+}
+
 export function readRecentHosts(): RecentHost[] {
   if (typeof window === "undefined") {
     return [];
@@ -50,11 +54,18 @@ export function readRecentHosts(): RecentHost[] {
 }
 
 export function writeRecentHost(entry: Omit<RecentHost, "lastUsedAt">): void {
-  const next = pushRecentHost(readRecentHosts(), { ...entry, lastUsedAt: Date.now() });
+  storeRecentHosts(pushRecentHost(readRecentHosts(), { ...entry, lastUsedAt: Date.now() }));
+}
+
+export function forgetRecentHost(url: string): void {
+  storeRecentHosts(removeRecentHost(readRecentHosts(), url));
+}
+
+function storeRecentHosts(list: RecentHost[]): void {
   try {
-    window.localStorage.setItem(RECENT_HOSTS_KEY, JSON.stringify(next));
+    window.localStorage.setItem(RECENT_HOSTS_KEY, JSON.stringify(list));
   } catch {
-    // Best effort; the entry is dropped when storage is unavailable.
+    // Best effort; the change is lost when storage is unavailable.
   }
 }
 

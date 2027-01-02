@@ -78,19 +78,6 @@
   color: var(--done);
 }
 
-.probe[data-state="unreachable"] {
-  color: var(--error);
-}
-
-.password {
-  margin-top: 4px;
-}
-
-.error {
-  font-size: var(--f-body);
-  color: var(--error);
-}
-
 @media (hover: hover) and (pointer: fine) {
   .port input {
     width: 68px;

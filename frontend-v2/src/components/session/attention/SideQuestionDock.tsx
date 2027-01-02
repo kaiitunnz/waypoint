@@ -1,6 +1,5 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 
 import { dismissSideQuestion, forkSideQuestion } from "@waypoint/web-core/api";
@@ -9,6 +8,7 @@ import type { SideQuestion } from "@waypoint/web-core/types";
 
 import { Button } from "@/components/ui/Button";
 import { Flyout } from "@/components/ui/Flyout";
+import { useServerRouter } from "@/lib/server-router";
 import { useFailureToast } from "@/lib/useFailureToast";
 
 import { useSessionContext } from "../SessionContext";
@@ -25,7 +25,7 @@ interface SideQuestionDockProps {
 
 export function SideQuestionDock({ questions, open, autoFocus, onOpenChange }: SideQuestionDockProps) {
   const { host, token, sessionId } = useSessionContext();
-  const router = useRouter();
+  const router = useServerRouter();
   const fail = useFailureToast();
   const [dismissing, setDismissing] = useState<Set<string>>(new Set());
   const [forking, setForking] = useState<string | null>(null);

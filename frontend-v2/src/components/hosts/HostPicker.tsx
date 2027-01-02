@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 
 import {
   isCompleteHost,
@@ -21,10 +21,10 @@ import { DEFAULT_BACKEND_PORT } from "@waypoint/web-core/tailnet";
 import { Button } from "@/components/ui/Button";
 import { Field, SearchInput, TextInput } from "@/components/ui/Field";
 import { Icon } from "@/components/ui/Icon";
-import { StatusLamp } from "@/components/ui/StatusLamp";
 import { cx } from "@/lib/cx";
 
 import styles from "./HostPicker.module.css";
+import { PickerRow, type PickerRowEnd } from "./PickerRow";
 
 interface ExtraGroup {
   id: string;
@@ -34,14 +34,20 @@ interface ExtraGroup {
 
 interface HostPickerProps {
   groups: HostGroups;
+  // The saved servers' list, above every other group.
+  servers?: ReactNode;
+  // A row's own mark or controls, in place of the chevron.
+  endFor?: (row: HostRow) => PickerRowEnd | undefined;
   // Groups listed between Online and Offline, e.g. the host switcher's SSH targets.
   extraGroups?: ExtraGroup[];
   query: string;
   onQueryChange: (query: string) => void;
-  selectedKey: string | null;
+  selectedKey?: string | null;
   onSelect: (row: HostRow) => void;
+  // Takes the place of the address fields with a way to add a server.
+  onAdd?: () => void;
   // Called with a typed address: on every edit with `liveAddress`, otherwise on submit.
-  onAddress: (address: TypedAddress | null) => void;
+  onAddress?: (address: TypedAddress | null) => void;
   liveAddress?: boolean;
   // The port field's value, when the caller keeps it in step with another port field.
   port?: { text: string; onChange: (text: string) => void };
@@ -52,11 +58,14 @@ interface HostPickerProps {
 
 export function HostPicker({
   groups,
+  servers,
+  endFor,
   extraGroups = [],
   query,
   onQueryChange,
   selectedKey,
   onSelect,
+  onAdd,
   onAddress,
   liveAddress,
   port,
@@ -70,6 +79,7 @@ export function HostPicker({
   const searching = query.trim() !== "";
   const showOffline = offlineOpen || searching;
   const empty =
+    groups.saved.length === 0 &&
     !groups.thisDevice &&
     groups.recent.length === 0 &&
     groups.online.length === 0 &&
@@ -79,27 +89,20 @@ export function HostPicker({
   const renderRows = (rows: HostRow[]) => (
     <ul className={styles.rows}>
       {rows.map((row) => (
-        <li key={row.key}>
-          <button
-            type="button"
-            className={cx(styles.row, row.online === "offline" && styles.offline, row.key === selectedKey && styles.selected)}
-            aria-current={row.key === selectedKey ? "true" : undefined}
-            onClick={() => {
-              setPicks((count) => count + 1);
-              onSelect(row);
-            }}
-          >
-            <StatusLamp state={row.online} size="sm" label={row.online} />
-            <span className={styles.name}>
-              {row.name}
-              {row.lastUsedAt !== null ? (
-                <small>{formatLastUsed(row.lastUsedAt, now)}</small>
-              ) : null}
-            </span>
-            <span className={cx(styles.address, "mono")}>{row.address}</span>
-            <Icon name="chevron-right" size={14} strokeWidth={2} />
-          </button>
-        </li>
+        <PickerRow
+          key={row.key}
+          {...endFor?.(row)}
+          lamp={row.online}
+          name={row.name}
+          note={row.lastUsedAt !== null ? formatLastUsed(row.lastUsedAt, now) : null}
+          address={row.address}
+          selected={row.key === selectedKey}
+          dim={row.online === "offline"}
+          onPress={() => {
+            setPicks((count) => count + 1);
+            onSelect(row);
+          }}
+        />
       ))}
     </ul>
   );
@@ -109,14 +112,27 @@ export function HostPicker({
       <div className={styles.controls}>
         <SearchInput
           ref={searchRef}
-          aria-label="Search hosts"
-          placeholder="Search hosts"
+          aria-label="Search servers"
+          placeholder="Search"
           value={query}
           onChange={(event) => onQueryChange(event.target.value)}
         />
-        <AddressEntry key={picks} onAddress={onAddress} live={liveAddress} port={port} />
+        {onAdd ? (
+          <div className={styles.addressForm}>
+            <button type="button" className={styles.toggle} onClick={onAdd}>
+              <span className={styles.toggleIcon}>
+                <Icon name="plus" size={17} />
+              </span>
+              Add server
+              <Icon name="chevron-right" size={15} strokeWidth={2} />
+            </button>
+          </div>
+        ) : onAddress ? (
+          <AddressEntry key={picks} onAddress={onAddress} live={liveAddress} port={port} />
+        ) : null}
       </div>
-      <div className={styles.scroll}>
+      <div className={cx(styles.scroll, groups.saved.length > 0 && styles.withControls)}>
+        {servers}
         {groups.thisDevice ? (
           <section aria-label="This device">
             <Heading className={styles.head}>This device</Heading>
@@ -167,7 +183,7 @@ export function HostPicker({
             {showOffline ? renderRows(groups.offline) : null}
           </section>
         ) : null}
-        {empty ? <p className={styles.none}>No matching hosts</p> : null}
+        {empty ? <p className={styles.none}>No matching servers</p> : null}
       </div>
     </div>
   );

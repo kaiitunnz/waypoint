@@ -1,3 +1,5 @@
+import { request } from "./api";
+
 export interface TailnetPeer {
   name: string;
   dns_name: string | null;
@@ -45,7 +47,7 @@ export function canonicalBackendKey(url: string): string {
   }
 }
 
-// The login header's line about Tailscale; empty until a snapshot has loaded.
+// The sign-in screen's line about Tailscale; empty until a snapshot has loaded.
 export function tailnetSummary(snapshot: TailnetSnapshot | null): string {
   if (!snapshot) return "";
   if (!snapshot.available) return "Tailscale not detected";
@@ -78,7 +80,7 @@ export async function fetchBackendTailnetSnapshot(
   token: string,
   signal?: AbortSignal,
 ): Promise<TailnetSnapshot> {
-  const response = await fetch(`${host}/api/tailnet/peers`, {
+  const response = await request(`${host}/api/tailnet/peers`, {
     headers: { Authorization: `Bearer ${token}` },
     cache: "no-store",
     signal,

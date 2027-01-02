@@ -84,6 +84,52 @@ function move(store: StorageLike, from: string, to: string): void {
   }
 }
 
+interface StoredKey {
+  key: string;
+  // What it is filed under.
+  scope: string;
+  // The key it takes under another name.
+  under: (scope: string) => string;
+}
+
+// Every stored text, or none where storage fails.
+function storedKeys(store: StorageLike): StoredKey[] {
+  const found: StoredKey[] = [];
+  for (let index = 0; index < store.length; index += 1) {
+    const key = store.key(index);
+    const prefix = [DRAFT_PREFIX, UNSENT_PREFIX].find((candidate) => key?.startsWith(candidate));
+    if (!key || !prefix) continue;
+    const rest = key.slice(prefix.length);
+    const slash = rest.indexOf("/");
+    if (slash < 0) continue;
+    const under = (scope: string) => `${prefix}${encodeURIComponent(scope)}${rest.slice(slash)}`;
+    found.push({ key, scope: decoded(rest.slice(0, slash)), under });
+  }
+  return found;
+}
+
+// Moves each stored text to the name `rename` gives for the one it is under.
+function refile(rename: (scope: string) => string | null, storage: () => StorageLike | null): void {
+  let store: StorageLike | null;
+  let moves: [string, string][];
+  try {
+    store = storage();
+    if (!store) return;
+    moves = storedKeys(store).flatMap(({ key, scope, under }): [string, string][] => {
+      const name = rename(scope);
+      return name === null || name === scope ? [] : [[key, under(name)]];
+    });
+  } catch {
+    return;
+  }
+  for (const [from, to] of moves) move(store, from, to);
+}
+
+// Moves the text filed under `from` to `to`, as an entry that leaves the list hands it on.
+export function refileText(from: string, to: string, storage: () => StorageLike | null = browserStorage): void {
+  refile((scope) => (scope === from ? to : null), storage);
+}
+
 // Learns which address is whose server, and moves the text filed under an address, or under the key
 // of a server that has since said its id, to the server's name.
 export function fileByServer(servers: readonly FiledServer[], storage: () => StorageLike | null = browserStorage): void {
@@ -91,24 +137,5 @@ export function fileByServer(servers: readonly FiledServer[], storage: () => Sto
   for (const server of servers) {
     for (const url of server.urls) scopes.set(origin(url), server.ref);
   }
-  let store: StorageLike | null;
-  const moves: [string, string][] = [];
-  try {
-    store = storage();
-    if (!store) return;
-    for (let index = 0; index < store.length; index += 1) {
-      const key = store.key(index);
-      const prefix = [DRAFT_PREFIX, UNSENT_PREFIX].find((candidate) => key?.startsWith(candidate));
-      if (!key || !prefix) continue;
-      const rest = key.slice(prefix.length);
-      const slash = rest.indexOf("/");
-      if (slash < 0) continue;
-      const scope = decoded(rest.slice(0, slash));
-      const server = servers.find((entry) => entry.key === scope || entry.urls.some((url) => sameOrigin(scope, url)));
-      if (server && server.ref !== scope) moves.push([key, `${prefix}${encodeURIComponent(server.ref)}${rest.slice(slash)}`]);
-    }
-  } catch {
-    return;
-  }
-  for (const [from, to] of moves) move(store, from, to);
+  refile((scope) => servers.find((entry) => entry.key === scope || entry.urls.some((url) => sameOrigin(scope, url)))?.ref ?? null, storage);
 }

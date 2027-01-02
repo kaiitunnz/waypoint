@@ -6,7 +6,7 @@
 import { sameOrigin } from "./backendAddress";
 import { describeHost } from "./hostPicker";
 import { forgetRecentHost, readRecentHosts, writeRecentHost, type RecentHost } from "./recentHosts";
-import { fileByServer, type FiledServer } from "./session/storageScope";
+import { fileByServer, refileText, type FiledServer } from "./session/storageScope";
 import { clearSessionHistory } from "./sessionHistory";
 import { clearToken, readSavedHost, readToken, writeHost, writeToken } from "./store";
 import { browserStorage, readItem, windowStorage, writeItem } from "./storedFlag";
@@ -85,6 +85,8 @@ export interface ServerStoreOptions {
   forget?: (url: string) => void;
   // Files stored text under the servers' names, as the list or an address changes.
   file?: (servers: FiledServer[]) => void;
+  // Hands on the text of an entry that leaves the list.
+  refile?: (from: string, to: string) => void;
 }
 
 const singleSignIn: SingleSignIn = {
@@ -178,6 +180,7 @@ export function createServerStore({
   unremember = forgetRecentHost,
   forget = clearSessionHistory,
   file = fileByServer,
+  refile = refileText,
 }: ServerStoreOptions = {}) {
   const listeners = new Set<() => void>();
   // Held in memory only where storage fails.
@@ -202,6 +205,14 @@ export function createServerStore({
     const after = JSON.stringify(state);
     if (after !== before) unsaved = writeItem(local(), SERVERS_KEY, after) ? null : after;
     return result;
+  }
+
+  // Text under the key of an entry without an id goes to the entry that takes its place; a server with
+  // an id keeps its text under the id, for the next sign-in.
+  function handOn(leaving: readonly SavedServer[], to: SavedServer): void {
+    for (const server of leaving) {
+      if (server.key !== to.key && server.id === null) refile(serverRef(server), serverRef(to));
+    }
   }
 
   const readTab = () => parseTab(unsavedTab ?? readItem(session(), TAB_KEY));
@@ -347,6 +358,7 @@ export function createServerStore({
         other.key === server.key || sameOrigin(other.url, url) || (info !== null && other.id === info.id);
       const place = state.servers.findIndex((other) => other.key === server.key);
       const kept = state.servers.filter((other) => !replaced(other));
+      handOn(state.servers.filter(replaced), server);
       kept.splice(place < 0 ? kept.length : place, 0, server);
       state.servers = kept;
       state.last = server.key;
@@ -371,6 +383,7 @@ export function createServerStore({
       if (!server) return null;
       const from = server.url;
       const replaced = state.servers.filter((entry) => entry !== server && sameOrigin(entry.url, url));
+      handOn(replaced, server);
       state.servers = state.servers.filter((entry) => !replaced.includes(entry));
       server.url = url;
       server.token = token;
@@ -422,6 +435,7 @@ export function createServerStore({
       server.id = info.id;
       server.name = info.name;
       server.token ||= token;
+      handOn(same.filter((entry) => entry !== server), server);
       state.servers = state.servers.filter((entry) => entry === server || !same.includes(entry));
       if (!state.servers.some((entry) => entry.key === state.last)) state.last = server.key;
     });
@@ -444,6 +458,8 @@ export function createServerStore({
     });
     if (!signedOut) return null;
     const { server, wasLast } = signedOut;
+    // Without an id the next sign-in makes a new entry, which finds the text under the address.
+    if (server.id === null) refile(server.key, server.url);
     if (server.token && single.token() === server.token) single.clearToken();
     if (wasLast) mirror();
     remember({ url: server.url, name: server.name });

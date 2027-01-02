@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { MemoryStorage } from "../test-helpers";
 import { createDraftStore } from "./draftStore";
-import { fileByServer, storageScope, type FiledServer } from "./storageScope";
+import { fileByServer, refileText, storageScope, type FiledServer } from "./storageScope";
 import { createUnsentStore, type UnsentMessage } from "./unsentStore";
 
 const A = "http://100.101.12.7:8787";
@@ -135,5 +135,19 @@ describe("filing stored text by server", () => {
     file(filed("id-a", [MOVED, A]));
 
     expect(drafts().read(MOVED, "s")).toBe("typed at the old address");
+  });
+});
+
+describe("handing text on", () => {
+  it("moves everything under one name to another", () => {
+    const { drafts, file, keys, storage } = device();
+    file(filed("k1"));
+    drafts().write(A, "s", "half written");
+
+    refileText("k1", A, () => storage);
+
+    expect(keys()).toEqual([`waypoint.draft/${encodeURIComponent(A)}/s`]);
+    file(filed("k2", [A], "k2"));
+    expect(drafts().read(A, "s")).toBe("half written");
   });
 });

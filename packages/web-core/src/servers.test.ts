@@ -615,3 +615,56 @@ describe("naming stored text", () => {
     expect(filed.at(-1)).toEqual([expect.objectContaining({ ref: "a", urls: [B, A] })]);
   });
 });
+
+describe("the text of an entry that leaves the list", () => {
+  const handedOn = (start?: { host?: string; token?: string }) => {
+    const made = device(start);
+    const refiled: [string, string][] = [];
+    const tab = (session = new MemoryStorage()) => made.tab(session, { refile: (from, to) => refiled.push([from, to]) });
+    return { tab, refiled };
+  };
+
+  it("goes to the entry a merge keeps", () => {
+    const { tab, refiled } = handedOn({ host: B, token: "tb" });
+    const store = tab();
+    const adopted = store.getSnapshot().servers[0].key;
+    const known = signIn(store, A, "ta", info("a"));
+
+    store.identify("tb", info("a"));
+
+    expect(refiled).toEqual([[adopted, "a"]]);
+    expect(store.getSnapshot().servers.map((server) => server.key)).toEqual([known.key]);
+  });
+
+  it("goes to whatever signs in at the address of one without an id", () => {
+    const { tab, refiled } = handedOn();
+    const store = tab();
+    const old = signIn(store, A, "ta");
+
+    signIn(store, B, "tb", info("b"));
+    store.move(store.getSnapshot().current!.key, A, "tb2");
+
+    expect(refiled).toEqual([[old.key, "b"]]);
+  });
+
+  it("goes back under its address when one without an id is signed out", () => {
+    const { tab, refiled } = handedOn();
+    const store = tab();
+    const old = signIn(store, A, "ta");
+
+    store.signOut(old.key);
+
+    expect(refiled).toEqual([[old.key, A]]);
+  });
+
+  it("stays under the id of a server that has one", () => {
+    const { tab, refiled } = handedOn();
+    const store = tab();
+    const known = signIn(store, A, "ta", info("a"));
+
+    store.signOut(known.key);
+    signIn(store, A, "tz", info("z"));
+
+    expect(refiled).toEqual([]);
+  });
+});

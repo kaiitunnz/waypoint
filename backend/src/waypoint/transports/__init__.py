@@ -7,6 +7,7 @@ can't depend on each other.
 """
 
 from waypoint.transports.base import (
+    NOT_SUBMITTED,
     CompactionTransport,
     InputBlockedError,
     InputNotSubmittedError,
@@ -17,6 +18,7 @@ from waypoint.transports.base import (
 )
 
 __all__ = [
+    "NOT_SUBMITTED",
     "CompactionTransport",
     "InputBlockedError",
     "InputNotSubmittedError",

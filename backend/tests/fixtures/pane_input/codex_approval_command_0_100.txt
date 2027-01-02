@@ -1,0 +1,31 @@
+0 1 23
+[2m╭──────────────────────────────────────────────────────╮[0m
+[2m│ >_ [0;1mOpenAI Codex[0;2m (v0.100.0)                           │[0m
+[2m│                                                      │[0m
+[2m│ model:     [0mgpt-5.5[2m   [0m[38;5;6m/model[2m[39m to change                │[0m
+[2m│ directory: [0m/home/dev/ws/demo-project/sampletree/work[2m │[0m
+[2m╰──────────────────────────────────────────────────────╯[0m
+
+  [1mTip:[0m [3mNew[0m Build faster with Codex.
+
+
+[1;2m› [0mmake the marker file
+
+
+
+  [1mWould you like to run the following command?[0m
+
+  Reason: [3mMay I create the marker file?[0m
+
+  $ touch /home/dev/ws/demo-project/sampletree/work/ran
+
+[1m[38;5;6m› 1. Yes, proceed (y)[0m
+  2. Yes, and don't ask again for commands that start with `touch /home/dev/ws/demo-project/sampletree/work/ran` ([2mp[0m)
+  3. No, and tell Codex what to do differently ([2mesc[0m)
+
+  [2mPress enter to confirm or esc to cancel
+
+
+
+
+

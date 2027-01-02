@@ -10,25 +10,51 @@ is the run of ``┃`` lines directly above the *last* ``╹`` border, and submis
 is confirmed by the sent text no longer occupying it.
 """
 
+from waypoint.backends.base import InputBox, PaneView
 from waypoint.backends.pane_text import (
+    cell_text,
     compact_as_typed,
+    pane_cells,
     strip_ansi,
     strip_whitespace,
 )
 
 _BORDER = "╹"
 _CONTENT = "┃"
+# What the composer's last row names in place of the agent and model.
+_SHELL_LABEL = "Shell"
 _PROBE_LEN = 24
 
 
-def composer_ready(pane_text: str) -> bool:
-    """Whether the OpenCode composer box is drawn and able to take input.
+def input_box(view: PaneView) -> InputBox | None:
+    """The box the cursor is in, or None anywhere else.
 
-    True once the ``╹`` box border exists. A freshly relaunched pane (reattach
-    or restart) shows the boot screen with no box for a beat; the tmux transport
-    waits on this before pasting so the keystrokes are not dropped.
+    The cursor is in the composer when a ``┃`` left of it runs unbroken down to
+    a ``╹`` and the background behind the cursor is the box's own. Permission
+    prompts and questions have no ``╹`` under their fields, and a dialog drawn
+    over the box has another background.
     """
-    return any(_BORDER in line for line in strip_ansi(pane_text).splitlines())
+    if not view.cursor_visible:
+        return None
+    grid = pane_cells(view.rows)
+    if view.cursor_y >= len(grid):
+        return None
+    row = grid[view.cursor_y]
+    if view.cursor_x >= len(row):
+        return None
+    bar = next(
+        (x for x in range(view.cursor_x - 1, -1, -1) if row[x].char == _CONTENT), None
+    )
+    if bar is None or row[bar + 1].background != row[view.cursor_x].background:
+        return None
+    for y in range(view.cursor_y + 1, len(grid)):
+        mark = grid[y][bar].char if bar < len(grid[y]) else ""
+        if mark == _BORDER:
+            label = cell_text(grid[y - 1][bar + 1 :]).strip()
+            return InputBox.SHELL if label == _SHELL_LABEL else InputBox.MESSAGE
+        if mark != _CONTENT:
+            break
+    return None
 
 
 def composer_submitted(pane_text: str, sent_text: str) -> bool:

@@ -7,7 +7,7 @@ from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 
-from waypoint.backends.base import PaneTypingSpec
+from waypoint.backends.base import PaneTypingSpec, PaneView
 from waypoint.backends.pane_text import as_pasted, as_typed
 
 # tmux rejects a command over ~16 KB ("command too long").
@@ -292,6 +292,31 @@ class TmuxAdapter:
     async def capture_snapshot(self, target: str, start_line: int = -200) -> str:
         return await self._run(
             "capture-pane", "-p", "-J", "-e", "-t", target, "-S", str(start_line)
+        )
+
+    async def pane_view(self, target: str) -> PaneView:
+        """The pane's visible rows and its cursor, read in one command so they
+        agree."""
+        output = await self._run(
+            "display-message",
+            "-p",
+            "-t",
+            target,
+            "#{cursor_flag} #{cursor_x} #{cursor_y}",
+            ";",
+            "capture-pane",
+            "-p",
+            "-e",
+            "-t",
+            target,
+        )
+        head, _, screen = output.partition("\n")
+        flag, x, y = head.split()
+        return PaneView(
+            rows=tuple(screen.split("\n")),
+            cursor_visible=flag == "1",
+            cursor_x=int(x),
+            cursor_y=int(y),
         )
 
     async def pane_dimensions(self, target: str) -> tuple[int, int]:

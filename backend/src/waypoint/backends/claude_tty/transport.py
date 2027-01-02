@@ -51,6 +51,7 @@ from waypoint.schemas import (
     SessionStatus,
 )
 from waypoint.transports import (
+    NOT_SUBMITTED,
     CompactionTransport,
     InputBlockedError,
     InputNotSubmittedError,
@@ -93,7 +94,6 @@ _CLEAR_BATCH = 200
 _CLEAR_ROUNDS = 20
 # Polls for the composer after an answer stops the turn.
 _STOP_WAIT_ATTEMPTS = 20
-_NOT_SUBMITTED = "the message was typed into the session's input but not submitted"
 _STILL_HELD = (
     "the session's input still holds an earlier send's text; "
     "send or clear it in the Terminal view"
@@ -471,7 +471,7 @@ class ClaudeTtyTransport(TmuxTransport):
                 if entered:
                     return False
                 raise InputNotSubmittedError(
-                    f"{_NOT_SUBMITTED}; a dialog opened first, so check the "
+                    f"{NOT_SUBMITTED}; a dialog opened first, so check the "
                     "Terminal view",
                     Leftover.LEFT,
                 )
@@ -487,7 +487,7 @@ class ClaudeTtyTransport(TmuxTransport):
             await asyncio.sleep(_SUBMIT_POLL_SECONDS)
         if not entered:
             raise InputNotSubmittedError(
-                f"{_NOT_SUBMITTED}; it did not show there, so check the Terminal view",
+                f"{NOT_SUBMITTED}; it did not show there, so check the Terminal view",
                 Leftover.LEFT,
             )
         typed = pane_dialog.composer_input(await self.adapter.capture_snapshot(target))
@@ -504,11 +504,11 @@ class ClaudeTtyTransport(TmuxTransport):
                 case _Clearing.CLEARED:
                     self._plugin.unsubmitted.pop(session_id, None)
                     raise InputNotSubmittedError(
-                        f"{_NOT_SUBMITTED}; it was cleared from the input",
+                        f"{NOT_SUBMITTED}; it was cleared from the input",
                         Leftover.REMOVED,
                     )
         raise InputNotSubmittedError(
-            f"{_NOT_SUBMITTED}; send or clear it in the Terminal view", Leftover.LEFT
+            f"{NOT_SUBMITTED}; send or clear it in the Terminal view", Leftover.LEFT
         )
 
     async def _clear_composer(

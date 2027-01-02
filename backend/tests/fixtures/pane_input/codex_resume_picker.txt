@@ -1,0 +1,41 @@
+0 111 36
+ [1mResume a previous session[0m
+
+ Filter: [1;4m Cwd [0m All    Status: [1m Active [0m Archived    Sort: [1m Updated [0m Created
+
+ Type to search
+
+  [1;7m› [0;7m1m ago      [1mmake the marker                                                                                       [0m
+    3m ago      [38;5;224mask me a question[39m
+    4m ago      [38;5;147mask me a question[39m
+    5m ago      [38;5;183mslow please[39m
+    8m ago      [38;5;116mmake the marker file[39m
+    10m ago     [38;5;116mmake the marker file[39m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[2m─────────────────────────────────────────────────────────────────────────────────────────────────────────[0m 1 / 6 · 100% [2m─
+[0m [1menter[0m resume   [1m^a[0m archive   [1mesc[0m start new   [1m^c[0m quit   [1mtab[0m focus sort/filter   [1m←/→[0m change option
+ [1m^o[0m comfortable view   [1m^t[0m transcript   [1m^e[0m expand   [1m↑/↓[0m browse
+

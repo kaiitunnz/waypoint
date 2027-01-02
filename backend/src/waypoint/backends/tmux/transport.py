@@ -19,11 +19,15 @@ from waypoint.attachments import (
 )
 from waypoint.backends.approvals import is_approve_decision
 from waypoint.backends.base import (
+    InputBox,
     PaneComposerReading,
+    PaneInputBoxReading,
     PaneSubmitConfirming,
     PaneTypedInput,
     PaneTypingSpec,
+    PaneView,
 )
+from waypoint.backends.pane_text import strip_ansi
 from waypoint.backends.registry import get_registry
 from waypoint.backends.tmux.adapter import TmuxError
 from waypoint.schemas import (
@@ -32,8 +36,11 @@ from waypoint.schemas import (
     SessionSource,
 )
 from waypoint.transports.base import (
+    NOT_SUBMITTED,
     CompactionTransport,
     InputBlockedError,
+    InputNotSubmittedError,
+    Leftover,
     TransportAdapter,
 )
 
@@ -48,6 +55,17 @@ log = logging.getLogger("waypoint.backends.tmux")
 _FLUSH_SETTLE_TIMEOUT_SECONDS = 8.0
 _FLUSH_SETTLE_POLL_SECONDS = 0.3
 _FLUSH_SETTLE_STABLE_TICKS = 2
+
+# How often, and how many times, a pane whose input box is not up is read before
+# it counts as showing a dialog. A dialog draws several lines, so a few looks at
+# those settle it; an agent still launching shows a line at most, and gets longer.
+_BOX_POLL_SECONDS = 0.3
+_DIALOG_LOOKS = 4
+_LAUNCH_LOOKS = 50
+
+
+def _past_launch(view: PaneView) -> bool:
+    return sum(bool(strip_ansi(row).strip()) for row in view.rows) > 1
 
 
 class TmuxTransport(TransportAdapter):
@@ -103,6 +121,10 @@ class TmuxTransport(TransportAdapter):
         async with self._input_lock(session):
             await self._send(session, target, payload, deliver, confirmer)
 
+    def _box_reader(self, session: SessionRecord) -> PaneInputBoxReading | None:
+        plugin = self._runtime.registry.get(session.backend)
+        return plugin if isinstance(plugin, PaneInputBoxReading) else None
+
     def _composer_reader(self, session: SessionRecord) -> PaneComposerReading | None:
         plugin = self._runtime.registry.get(session.backend)
         return plugin if isinstance(plugin, PaneComposerReading) else None
@@ -119,7 +141,11 @@ class TmuxTransport(TransportAdapter):
         deliver: Callable[[bool], Awaitable[None]],
         confirmer: PaneSubmitConfirming | None,
     ) -> None:
+        box_reader = self._box_reader(session)
         try:
+            if box_reader is not None:
+                await self._send_into_box(target, box_reader, payload, deliver)
+                return
             if confirmer is None:
                 await deliver(True)
                 return
@@ -134,6 +160,55 @@ class TmuxTransport(TransportAdapter):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
             ) from exc
+
+    async def _find_box(
+        self, target: str, box_reader: PaneInputBoxReading
+    ) -> InputBox | None:
+        """The pane's input box once it shows one, or None where it shows a
+        dialog."""
+        dialog_looks = 0
+        for _ in range(_LAUNCH_LOOKS):
+            view = await self.adapter.pane_view(target)
+            if (box := box_reader.pane_input_box(view)) is not None:
+                return box
+            dialog_looks = dialog_looks + 1 if _past_launch(view) else 0
+            if dialog_looks == _DIALOG_LOOKS:
+                break
+            await asyncio.sleep(_BOX_POLL_SECONDS)
+        return None
+
+    async def _send_into_box(
+        self,
+        target: str,
+        box_reader: PaneInputBoxReading,
+        payload: str,
+        deliver: Callable[[bool], Awaitable[None]],
+    ) -> None:
+        if await self._find_box(target, box_reader) is not InputBox.MESSAGE:
+            raise InputBlockedError()
+        await deliver(False)
+        if not await self._submit_confirmed(target, box_reader, payload):
+            raise InputNotSubmittedError(
+                f"{NOT_SUBMITTED}; a dialog opened first, so check the Terminal view",
+                Leftover.LEFT,
+            )
+
+    async def _may_enter(
+        self,
+        target: str,
+        confirmer: PaneSubmitConfirming | PaneInputBoxReading,
+        sent_text: str,
+    ) -> bool:
+        """Whether an Enter now submits ``sent_text``, and answers no dialog."""
+        if isinstance(confirmer, PaneInputBoxReading):
+            box = await self._find_box(target, confirmer)
+            # Typing a leading ``!`` is what turns the box to shell mode.
+            return box is InputBox.MESSAGE or (
+                box is InputBox.SHELL and sent_text.lstrip().startswith("!")
+            )
+        return not confirmer.pane_shows_blocking_dialog(
+            await self.adapter.capture_snapshot(target)
+        )
 
     async def _type_and_submit(
         self,
@@ -176,12 +251,12 @@ class TmuxTransport(TransportAdapter):
     async def _submit_confirmed(
         self,
         target: str,
-        confirmer: PaneSubmitConfirming,
+        confirmer: PaneSubmitConfirming | PaneInputBoxReading,
         sent_text: str,
         *,
         attempts: int = 30,
         poll_seconds: float = 0.4,
-    ) -> None:
+    ) -> bool:
         # Re-send Enter until the composer reports cleared. Submit before
         # confirming so at least one Enter always lands (a snapshot taken right
         # after the paste can transiently read as empty before the text renders,
@@ -202,17 +277,20 @@ class TmuxTransport(TransportAdapter):
         # — the original "first message with attachments never sends" bug. ~12s
         # comfortably covers observed ingestion; the loop still exits the instant
         # the composer clears, so the common (fast) case is unchanged.
+        #
+        # Returns whether any Enter went in.
+        entered = False
         for _ in range(attempts):
-            if confirmer.pane_shows_blocking_dialog(
-                await self.adapter.capture_snapshot(target)
-            ):
-                return
+            if not await self._may_enter(target, confirmer, sent_text):
+                break
             await self.adapter.submit(target)
+            entered = True
             await asyncio.sleep(poll_seconds)
             if confirmer.confirm_pane_submit(
                 await self.adapter.capture_snapshot(target), sent_text
             ):
-                return
+                break
+        return entered
 
     async def interrupt(self, session: SessionRecord) -> None:
         await self.adapter.interrupt(self._target(session))
@@ -296,8 +374,13 @@ class TmuxTransport(TransportAdapter):
         target = self._target(session)
         confirmer = self._confirmer(session)
         reader = self._composer_reader(session)
+        box_reader = self._box_reader(session)
         submits = False
         async with self._input_lock(session):
+            if box_reader is not None:
+                view = await self.adapter.pane_view(target)
+                if box_reader.pane_input_box(view) is not InputBox.MESSAGE:
+                    raise InputBlockedError()
             if confirmer is not None or reader is not None:
                 snapshot = await self.adapter.capture_snapshot(target)
                 # Recheck the screen the Enter lands on: a dialog may have opened
@@ -346,11 +429,16 @@ class TmuxTransport(TransportAdapter):
         return False
 
     async def input_blocked(self, session: SessionRecord) -> bool:
+        box_reader = self._box_reader(session)
         confirmer = self._confirmer(session)
-        if confirmer is None:
-            return False
+        target = self._target(session)
         try:
-            snapshot = await self.adapter.capture_snapshot(self._target(session))
+            if box_reader is not None:
+                box = await self._find_box(target, box_reader)
+                return box is not InputBox.MESSAGE
+            if confirmer is None:
+                return False
+            snapshot = await self.adapter.capture_snapshot(target)
         except TmuxError:
             return False
         return confirmer.pane_shows_blocking_dialog(snapshot)

@@ -9,30 +9,47 @@ bottom-most prompt line; a submitted message echoes above it with the same
 glyph, so only the last ``›`` line is the live composer.
 """
 
+from waypoint.backends.base import InputBox, PaneView
 from waypoint.backends.pane_text import (
+    blank_ghost,
+    cell_text,
     compact_as_typed,
-    strip_ansi,
+    pane_cells,
     strip_whitespace,
 )
 
 _PROMPT = "›"
+_SHELL_PROMPT = "!"
+# What the composer's rows below its first start with.
+_INDENT = "  "
 # Enough of the message to be distinctive without tripping over the TUI
 # wrapping/truncating a long composer line.
 _PROBE_LEN = 24
 
 
-def _compact(text: str) -> str:
-    return strip_whitespace(strip_ansi(text))
+def input_box(view: PaneView) -> InputBox | None:
+    """The box the cursor is in, or None anywhere else.
 
-
-def composer_ready(pane_text: str) -> bool:
-    """Whether the Codex composer prompt is drawn and able to take input.
-
-    True once a ``›`` prompt line exists. A freshly relaunched pane (reattach or
-    restart) shows the boot screen with no prompt for a beat; the tmux transport
-    waits on this before pasting so the keystrokes are not dropped.
+    The composer's first row starts at the left edge with a bold ``›``, or ``!``
+    in shell mode, and its other rows are indented. A sent message's echo is
+    dim, the field of a dialog such as rename is not bold or draws its own
+    prompt indented, and approvals and pickers hide the cursor.
     """
-    return any(_PROMPT in line for line in pane_text.splitlines())
+    if not view.cursor_visible:
+        return None
+    grid = pane_cells(view.rows)
+    for y in range(min(view.cursor_y, len(grid) - 1), -1, -1):
+        row = cell_text(grid[y]).rstrip()
+        if not row or row.startswith(_INDENT):
+            if y == view.cursor_y and row.lstrip().startswith(_PROMPT):
+                return None
+            continue
+        if not grid[y][0].bold or grid[y][0].dim:
+            return None
+        if row.startswith(_PROMPT):
+            return InputBox.MESSAGE
+        return InputBox.SHELL if row.startswith(_SHELL_PROMPT) else None
+    return None
 
 
 def composer_submitted(pane_text: str, sent_text: str) -> bool:
@@ -46,7 +63,10 @@ def composer_submitted(pane_text: str, sent_text: str) -> bool:
     probe = compact_as_typed(sent_text)[:_PROBE_LEN]
     if not probe:
         return True
-    prompt_lines = [line for line in pane_text.splitlines() if _PROMPT in line]
+    # The suggestion in an empty composer is dim, and may well contain a short
+    # message.
+    lines = blank_ghost(pane_text).splitlines()
+    prompt_lines = [line for line in lines if _PROMPT in line]
     if not prompt_lines:
         return False
-    return probe not in _compact(prompt_lines[-1])
+    return probe not in strip_whitespace(prompt_lines[-1])

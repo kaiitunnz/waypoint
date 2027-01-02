@@ -581,6 +581,44 @@ class PaneSubmitConfirming(Protocol):
         ...
 
 
+@dataclass(frozen=True)
+class PaneView:
+    """A pane's visible rows, escape sequences kept, and its terminal cursor."""
+
+    rows: tuple[str, ...]
+    cursor_visible: bool
+    cursor_x: int
+    cursor_y: int
+
+
+class InputBox(StrEnum):
+    """The input box a pane's cursor is in."""
+
+    MESSAGE = "message"
+    # Enter runs the box's text as a shell command.
+    SHELL = "shell"
+
+
+@runtime_checkable
+class PaneInputBoxReading(Protocol):
+    """An agent that can tell whether what is typed into its pane reaches its
+    input box.
+
+    The tmux transport types into such an agent's pane, and presses ``Enter``,
+    only where :meth:`pane_input_box` finds the box. Everything else counts as a
+    dialog, whether or not it is recognised: a dialog answers to keys, some to
+    single letters.
+    """
+
+    def pane_input_box(self, view: PaneView) -> InputBox | None:
+        """Return the box the cursor is in, or None anywhere else."""
+        ...
+
+    def confirm_pane_submit(self, pane_text: str, sent_text: str) -> bool:
+        """As :meth:`PaneSubmitConfirming.confirm_pane_submit`."""
+        ...
+
+
 @runtime_checkable
 class PaneComposerReading(Protocol):
     """A plugin that can tell whether its TUI's composer holds unsent input."""

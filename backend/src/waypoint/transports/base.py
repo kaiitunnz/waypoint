@@ -51,6 +51,9 @@ class Leftover(Enum):
     UNTYPED = auto()
 
 
+NOT_SUBMITTED = "the message was typed into the session's input but not submitted"
+
+
 class InputNotSubmittedError(HTTPException):
     """A typed message was not, or may not have been, submitted, or the input
     already held text, so this one was not typed."""

@@ -1,0 +1,41 @@
+0 120 37
+
+  [38;5;75m>_ [1m[39mOpenAI Codex[0;2m (v0.177.3)[0m
+     [2m/home/dev/ws/demo-project/sampletree/work[0m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  [1mUpdate Model Permissions[0m
+
+
+  1. Ask for approval     [2mRead and edit workspace files and run commands, with approval required for internet access or[0m
+                          [2medits outside the workspace[0m
+  2. Approve for me       [2mOnly ask for actions detected as potentially unsafe[0m
+  3. Full Access          [2mUse with caution: Codex can edit files outside this workspace and access the internet without[0m
+                          [2mapproval[0m
+[1;7m› 4. Read Only (current)  [0;7mRead workspace files, with approval required for edits or internet access[1m
+[0m
+  [1menter[0;2m select · [0;1mesc[0;2m back

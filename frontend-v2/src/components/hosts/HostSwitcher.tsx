@@ -87,7 +87,7 @@ export function HostSwitcher() {
           start={ask.start}
           onClose={() => setAsk(null)}
           onConnected={done}
-          onSignOut={(serverKey) => {
+          onRemove={(serverKey) => {
             signOutServer(serverKey);
             setAsk(null);
           }}

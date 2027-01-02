@@ -30,11 +30,11 @@ interface AddServerDialogProps {
   start: SignInStart;
   onClose: () => void;
   onConnected: () => void;
-  onSignOut: (serverKey: string) => void;
+  onRemove: (serverKey: string) => void;
 }
 
 // The sign-in to another server, over the one in use, which stays as it is until this succeeds.
-export function AddServerDialog({ start, onClose, onConnected, onSignOut }: AddServerDialogProps) {
+export function AddServerDialog({ start, onClose, onConnected, onRemove }: AddServerDialogProps) {
   const pointer = usePointerUI();
   const addressId = useId();
   const [recents] = useState(readRecentHosts);
@@ -105,8 +105,8 @@ export function AddServerDialog({ start, onClose, onConnected, onSignOut }: AddS
           canConnect={url !== null}
         />
         {start.serverKey !== undefined ? (
-          <Button variant="text" size="sm" onClick={() => onSignOut(start.serverKey as string)}>
-            Sign out
+          <Button variant="text" size="sm" onClick={() => onRemove(start.serverKey as string)}>
+            Remove from list
           </Button>
         ) : null}
       </form>

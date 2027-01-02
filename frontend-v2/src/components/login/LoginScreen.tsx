@@ -230,7 +230,7 @@ export function LoginScreen() {
         canConnect: url !== null,
       }}
       onSubmit={submit}
-      onSignOut={
+      onRemove={
         saved && !saved.token
           ? () => {
               abandon();

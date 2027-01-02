@@ -497,7 +497,7 @@ class LinkService:
             case Unreachable(untrusted_certificate=True):
                 return refuse(
                     f"{own} does not trust the certificate of {address}",
-                    "link-unreachable",
+                    "link-untrusted",
                 )
             case Unreachable():
                 return refuse(

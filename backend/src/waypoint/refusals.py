@@ -28,6 +28,7 @@ RefusalCode = Literal[
     "link-id-reused",
     # Making, changing and using links.
     "link-unreachable",
+    "link-untrusted",
     "link-wrong-server",
     "link-unsupported",
     "link-name-taken",

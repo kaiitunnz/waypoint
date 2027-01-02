@@ -387,6 +387,8 @@ async def test_what_cannot_be_linked(
     assert await probe({**beta.ref, "id": "c" * 32}, beta.url) == "link-wrong-server"
     assert await probe({**beta.ref, "name": "alpha"}, beta.url) == "link-name-taken"
     assert await probe(beta.ref, "ftp://beta.test") == "link-unreachable"
+    network.untrusted.add("beta.test")
+    assert await probe(beta.ref, beta.url) == "link-untrusted"
 
 
 async def test_the_secret_of_a_request_is_never_echoed(alpha: Server) -> None:

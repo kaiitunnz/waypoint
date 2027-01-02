@@ -24,6 +24,8 @@ class Network:
     def __init__(self) -> None:
         self.servers: dict[str, Server] = {}
         self.away: set[str] = set()
+        # Hosts whose certificate is not trusted.
+        self.untrusted: set[str] = set()
         # Hosts that take a request and answer only once ``released`` is set.
         self.hang: set[str] = set()
         self.released = asyncio.Event()
@@ -43,6 +45,10 @@ class Network:
                 network.sent.append(request)
                 if host in network.away or host not in network.servers:
                     raise httpx.ConnectError("refused", request=request)
+                if host in network.untrusted:
+                    raise httpx.ConnectError(
+                        "[SSL: CERTIFICATE_VERIFY_FAILED]", request=request
+                    )
                 if host in network.hang:
                     await network.released.wait()
                 lost = network.lose.get((host, request.method, request.url.path))

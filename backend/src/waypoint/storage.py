@@ -27,6 +27,7 @@ from waypoint.events import (
     merge_item_rows,
     metadata_item_id,
 )
+from waypoint.links.store import LinkStore
 from waypoint.perf import debug_timer
 from waypoint.questions import (
     ASK_QUESTION_ANSWER,
@@ -62,6 +63,7 @@ from waypoint.schemas import (
     ManagerTicketSort,
     ManagerTicketSortDirection,
     ManagerTicketState,
+    PeerReceipt,
     ScheduledMessageRecord,
     ScheduledMessageStatus,
     ScheduledSessionRecord,
@@ -487,6 +489,7 @@ class Storage:
             self.connection, self._lock, self.database_path.parent
         )
         self.context_watches = ContextWatchStore(self.connection, self._lock)
+        self.links = LinkStore(self.connection, self._lock)
         self._session_write_listeners: list[SessionWriteListener] = []
         if not read_only:
             self._init_db()
@@ -946,6 +949,7 @@ class Storage:
         self.telemetry.init_schema()
         self.usage_providers.init_schema()
         self.context_watches.init_schema()
+        self.links.init_schema()
         if token_usage_column_is_new:
             self._mark_sessions_pretracked()
         self._strip_launch_target_from_session_presets()
@@ -4373,11 +4377,14 @@ class Storage:
         return ManagerTicket.model_validate(parsed)
 
     @_synchronized
-    def create_held_message(self, record: HeldMessageRecord) -> bool:
+    def create_held_message(
+        self, record: HeldMessageRecord, receipt: PeerReceipt | None = None
+    ) -> bool:
         """Insert ``record`` while its session exists. A session holds at most
         one wake: a later wake is dropped, except that an automatic wake turns
-        a held manual wake (Focus or unsent) automatic. Returns whether the
-        queue changed."""
+        a held manual wake (Focus or unsent) automatic. A link message's
+        ``receipt`` lands with the row or not at all. Returns whether the queue
+        changed."""
         if self.get_session(record.session_id) is None:
             return False
         if record.origin == HeldMessageOrigin.WAKE:
@@ -4398,19 +4405,49 @@ class Storage:
                 )
                 self.connection.commit()
                 return True
-        self.connection.execute(
-            "INSERT INTO held_messages (id, session_id, origin, created_at, body) "
-            "VALUES (?, ?, ?, ?, ?)",
-            (
-                record.id,
-                record.session_id,
-                record.origin,
-                record.created_at.isoformat(),
-                record.model_dump_json(),
-            ),
+        with self.links.transaction():
+            self.connection.execute(
+                "INSERT INTO held_messages (id, session_id, origin, created_at, body) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (
+                    record.id,
+                    record.session_id,
+                    record.origin,
+                    record.created_at.isoformat(),
+                    record.model_dump_json(),
+                ),
+            )
+            if receipt is not None and record.peer_sender is not None:
+                self.links.settle_message(
+                    record.peer_sender.server_id, receipt.message_id, receipt.outcome
+                )
+        return True
+
+    @_synchronized
+    def take_held_messages_from(self, server_id: str) -> list[HeldMessageRecord]:
+        """Take every held message a linked server sent."""
+        rows = self.connection.execute(
+            "SELECT body FROM held_messages "
+            "WHERE json_extract(body, '$.peer_sender.server_id') = ? "
+            "ORDER BY created_at, id",
+            (server_id,),
+        ).fetchall()
+        records = [HeldMessageRecord.model_validate_json(row["body"]) for row in rows]
+        self.connection.executemany(
+            "DELETE FROM held_messages WHERE id = ?",
+            [(record.id,) for record in records],
         )
         self.connection.commit()
-        return True
+        return records
+
+    @_synchronized
+    def held_counts_by_server(self) -> dict[str, int]:
+        """How many held messages each linked server sent."""
+        rows = self.connection.execute(
+            "SELECT json_extract(body, '$.peer_sender.server_id') AS server_id, "
+            "COUNT(*) AS waiting FROM held_messages GROUP BY server_id"
+        ).fetchall()
+        return {row["server_id"]: row["waiting"] for row in rows if row["server_id"]}
 
     @_synchronized
     def list_held_messages(self, session_id: str) -> list[HeldMessageRecord]:

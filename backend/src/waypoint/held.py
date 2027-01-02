@@ -19,10 +19,15 @@ from typing import TYPE_CHECKING, Any
 from fastapi import HTTPException, status
 
 from waypoint.asyncio_tasks import cancel_and_wait
+from waypoint.refusals import RefusalError
 from waypoint.schemas import (
     HeldMessageOrigin,
     HeldMessageRecord,
     HeldReason,
+    PeerInputRequest,
+    PeerOutcome,
+    PeerReceipt,
+    PeerSend,
     SessionEnvelope,
     SessionInputRequest,
     SessionRecord,
@@ -44,9 +49,8 @@ log = logging.getLogger("waypoint.held")
 # A pane-only block ends without a status edge, so delivery re-checks on this
 # cadence.
 DEFER_RETRY_SECONDS = 3.0
-_UNDELIVERABLE = frozenset(
-    {SessionStatus.EXITED, SessionStatus.ERROR, SessionStatus.STARTING}
-)
+_ENDED = frozenset({SessionStatus.EXITED, SessionStatus.ERROR})
+_UNDELIVERABLE = _ENDED | {SessionStatus.STARTING}
 
 
 class UnsentMessageKeptError(InputNotSubmittedError):
@@ -82,6 +86,19 @@ class HeldQueue:
     def start(self) -> None:
         self._auto_held = self._runtime.storage.auto_held_session_ids()
 
+    def refuse_ended(self, session: SessionRecord) -> None:
+        """Refuse a linked server's message to a session that has ended: reopening
+        it would start an agent, which a link may not do. One being restored has
+        not ended."""
+        if session.status in _ENDED and not self._runtime.restores.holds_sends(
+            session.id
+        ):
+            raise RefusalError(
+                status.HTTP_409_CONFLICT,
+                "That session has ended",
+                "link-session-ended",
+            )
+
     async def stop(self) -> None:
         self._stopped = True
         for handle in self._retries.values():
@@ -95,6 +112,8 @@ class HeldQueue:
         request: SessionInputRequest,
         origin: HeldMessageOrigin,
     ) -> SessionRecord | HeldMessageRecord:
+        if isinstance(request, PeerInputRequest):
+            self.refuse_ended(self._runtime.get_session(session_id))
         if self._runtime.get_session(session_id).focus:
             return await self._hold(session_id, request, origin, HeldReason.FOCUS)
         wake = origin is HeldMessageOrigin.WAKE
@@ -106,6 +125,10 @@ class HeldQueue:
         else:
             async with self._send_locks[session_id]:
                 session = self._runtime.get_session(session_id)
+                if isinstance(request, PeerInputRequest):
+                    # Again with nothing awaited before the send, so it cannot
+                    # reopen what ended while this one waited its turn.
+                    self.refuse_ended(session)
                 if session.focus:
                     return await self._hold(
                         session_id, request, origin, HeldReason.FOCUS
@@ -238,12 +261,14 @@ class HeldQueue:
         stranded_at: datetime | None = None,
     ) -> HeldMessageRecord:
         self._runtime.resolve_attachments(session_id, request.attachments)
+        peer = request if isinstance(request, PeerInputRequest) else None
         record = HeldMessageRecord(
             id=uuid.uuid4().hex,
             session_id=session_id,
             origin=origin,
             sender_session_id=request.sender_session_id,
             sender_title=self._title_of(request.sender_session_id),
+            peer_sender=peer.peer_sender if peer else None,
             shell=isinstance(request, ShellInputRequest),
             text=request.text,
             submit=request.submit,
@@ -255,7 +280,13 @@ class HeldQueue:
             stranded_at=stranded_at,
         )
         self._pin(record)
-        if self._runtime.storage.create_held_message(record):
+        receipt = None
+        if peer is not None and peer.message_id is not None:
+            outcome = PeerOutcome(
+                send=PeerSend.HELD, held_reason=hold_reason, can_reply=peer.can_reply
+            )
+            receipt = PeerReceipt(peer.message_id, outcome.model_dump_json())
+        if self._runtime.storage.create_held_message(record, receipt):
             await self._publish(session_id)
         else:
             self._unpin(record)
@@ -455,21 +486,29 @@ class HeldQueue:
             DEFER_RETRY_SECONDS, fire
         )
 
+    async def drop_from(self, server_id: str) -> None:
+        """Drop every message still held from a linked server."""
+        records = self._runtime.storage.take_held_messages_from(server_id)
+        for session_id in {record.session_id for record in records}:
+            await self._publish(session_id)
+
     async def _deliver_claimed(self, record: HeldMessageRecord) -> None:
         self._in_flight[record.id] = record.session_id
-        request = (
-            ShellInputRequest(
+        request: SessionInputRequest
+        if record.shell:
+            request = ShellInputRequest(
                 text=record.text, sender_session_id=record.sender_session_id
             )
-            if record.shell
-            else SessionInputRequest(
+        elif record.peer_sender is not None:
+            request = PeerInputRequest(text=record.text, peer_sender=record.peer_sender)
+        else:
+            request = SessionInputRequest(
                 text=record.text,
                 submit=record.submit,
                 command=record.command,
                 items=record.items,
                 attachments=record.attachments or None,
             )
-        )
         try:
             try:
                 await self._publish(record.session_id)

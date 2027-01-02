@@ -11,6 +11,8 @@ WHOLE_ITEM_KEY = "whole_item_through"
 NOT_DELIVERED_KEY = "not_delivered"
 # On a user message: the id its client sent it with.
 CLIENT_ID_KEY = "client_id"
+# On a user message or a held one: who sent it from a linked server.
+PEER_SENDER_KEY = "peer_sender"
 # On the note of a command that did not run: the sequence of its message.
 USER_SHELL_REFUSED_KEY = "user_shell_refused"
 # On the note of a command that was sent but whose output the agent's stream does

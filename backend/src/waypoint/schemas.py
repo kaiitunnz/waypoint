@@ -1793,6 +1793,33 @@ class SessionShellRequest(BaseModel):
     client_id: str | None = Field(default=None, max_length=64)
 
 
+class PeerSender(BaseModel):
+    """Who a message from a linked server is from. The server id and name are the
+    link's; the session is the other server's word for it."""
+
+    server_id: str
+    server_name: str
+    session_id: str | None = None
+    session_title: str | None = None
+
+
+class PeerReceipt(NamedTuple):
+    """The link message to mark held in the write that holds it."""
+
+    message_id: str
+    outcome: str
+
+
+class PeerInputRequest(SessionInputRequest):
+    """A message a linked server sent. No route takes one from a client, so its
+    sender is always the link's."""
+
+    peer_sender: PeerSender
+    # Both set while the message is being taken in, for its receipt.
+    message_id: str | None = None
+    can_reply: bool = False
+
+
 class ShellInputRequest(SessionInputRequest):
     """A shell command delivered as a message is, through the held queue: its
     ``text`` is the command."""
@@ -2209,12 +2236,33 @@ class HeldReason(StrEnum):
         return self in (HeldReason.FOCUS, HeldReason.UNSENT)
 
 
+class PeerSend(StrEnum):
+    """What became of a message sent over a link."""
+
+    DELIVERED = "delivered"
+    HELD = "held"
+    FAILED = "failed"
+    # It may have arrived; only a repeat with the same id is safe.
+    UNKNOWN = "unknown"
+
+
+class PeerOutcome(BaseModel):
+    send: PeerSend
+    held_reason: HeldReason | None = None
+    # Why it failed.
+    detail: str | None = None
+    # Whether the receiving server has a way back to the sender.
+    can_reply: bool = False
+
+
 class HeldMessageRecord(BaseModel):
     id: str
     session_id: str
     origin: HeldMessageOrigin
     sender_session_id: str | None = None
     sender_title: str | None = None
+    # Set instead of the two above for a message from a linked server.
+    peer_sender: PeerSender | None = None
     # ``text`` is a shell command to run, not a message to send.
     shell: bool = False
     text: str = ""

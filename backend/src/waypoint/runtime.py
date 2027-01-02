@@ -107,6 +107,7 @@ from waypoint.events import (
     CLIENT_ID_KEY,
     FORK_ORIGIN_METHOD,
     NOT_DELIVERED_KEY,
+    PEER_SENDER_KEY,
     USER_SHELL_REFUSED_KEY,
     USER_SHELL_UNSEEN_KEY,
 )
@@ -169,6 +170,7 @@ from waypoint.schemas import (
     LaunchMode,
     LaunchSettingsResponse,
     LaunchSettingsUpdateRequest,
+    PeerInputRequest,
     ProfileCheck,
     ProfileDoctorReport,
     ProviderUsageSnapshot,
@@ -3578,15 +3580,18 @@ class SessionRuntime:
             else SessionStatus.RUNNING
         )
         updated = self.storage.update_session(session.id, status=next_status)
+        extra: dict[str, Any] = {}
+        if request.client_id:
+            extra[CLIENT_ID_KEY] = request.client_id
+        if isinstance(request, PeerInputRequest):
+            extra[PEER_SENDER_KEY] = request.peer_sender.model_dump(mode="json")
         sent = await self._record_user_event(
             session.id,
             request.text,
             submit=request.submit,
             status=next_status,
             attachments=[item.spec for item in attachments],
-            extra_metadata=(
-                {CLIENT_ID_KEY: request.client_id} if request.client_id else None
-            ),
+            extra_metadata=extra,
         )
         # The recorded user event now references these blobs, so exempt them
         # from the orphan sweep; then reap any earlier eager uploads this

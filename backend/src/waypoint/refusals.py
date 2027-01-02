@@ -13,6 +13,27 @@ RefusalCode = Literal[
     "request-in-terminal",
     # Something the session waits on has to be answered first.
     "waiting-on-dialog",
+    # A link: the key is not, or is no longer, one this server accepts.
+    "link-refused",
+    # The link does not let this server read conversations.
+    "link-read-off",
+    "link-session-ended",
+    "link-too-long",
+    "link-rate-limited",
+    # Two sessions have answered each other too many times.
+    "link-chain",
+    # The message id was used for another message.
+    "link-id-reused",
+    # Making, changing and using links.
+    "link-unreachable",
+    "link-wrong-server",
+    "link-unsupported",
+    "link-name-taken",
+    "link-self",
+    "link-busy",
+    "link-unfinished",
+    "link-unknown-server",
+    "link-no-way",
 ]
 
 

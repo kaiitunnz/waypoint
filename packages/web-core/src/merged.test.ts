@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   AWAY_AFTER_MS,
   askSessionKeys,
-  atServer,
+  appendExited,
   mergeAsks,
   mergeExited,
   mergeQueues,
@@ -11,6 +11,7 @@ import {
   resolveRouteServer,
   rankRows,
   rowKey,
+  serverSuffix,
   searchRows,
   serversButton,
   serverStanding,
@@ -25,7 +26,6 @@ import {
   type StandingInput,
 } from "./merged";
 import type { QueueEntry } from "./needsYou";
-import { buildSections } from "./sessionSections";
 import type { PendingAsk, SessionRecord } from "./types";
 
 const HOUR = 3_600_000;
@@ -71,6 +71,9 @@ describe("merged sessions", () => {
     expect(names(searchRows(rows, "same").rest)).toEqual(["a:same", "b:same"]);
     const ranked = rankRows(rows, new Set([rowKey("b", "same")]), "same or nothing");
     expect(ranked.map((entry) => `${entry.section}:${entry.item.server.key}`)).toEqual(["needs:b", "live:a"]);
+    // Of two of one id in one section, an alternative can match just one.
+    const titled = [written(A, "same", 2, { title: "alpha" }), written(B, "same", 1, { title: "beta" })];
+    expect(rankRows(titled, new Set(), "beta or nothing").map((entry) => entry.item.server.key)).toEqual(["b"]);
   });
 
   it("splits one server's sessions as its own list does", () => {
@@ -83,11 +86,12 @@ describe("merged sessions", () => {
     ];
 
     const merged = mergeSections(list.map((item) => sessionRow(A, item)), new Set());
-    const alone = buildSections(list, new Set());
 
-    for (const section of ["pinned", "live", "pinnedExited", "exited"] as const) {
-      expect(merged[section].map((row) => row.session.id)).toEqual(alone[section].map((item) => item.id));
-    }
+    const ids = (rows: { session: SessionRecord }[]) => rows.map((row) => row.session.id);
+    expect(ids(merged.pinned)).toEqual(["pinned"]);
+    expect(ids(merged.live)).toEqual(["later", "live"]);
+    expect(ids(merged.pinnedExited)).toEqual(["held"]);
+    expect(ids(merged.exited)).toEqual(["gone"]);
   });
 });
 
@@ -119,6 +123,29 @@ describe("merged exited sessions", () => {
 
     expect(names(merged.rows)).toEqual(["b:kept", "a:a1", "b:b1"]);
     expect(merged.total).toBe(15);
+  });
+
+  it("orders pins by when they were made, whatever each server's clock says", () => {
+    const pinnedAt = (from: ServerTag, minutes: number) => new Date(NOON + minutes * 60_000 + from.offset).toISOString();
+    const rows = [
+      exited(A, "earlier", 1, { pinned_at: pinnedAt(A, -10) }),
+      exited(B, "later", 2, { pinned_at: pinnedAt(B, -5) }),
+    ];
+
+    expect(names(mergeExited([{ rows, total: 2 }], 2).rows)).toEqual(["b:later", "a:earlier"]);
+    expect(names(mergeSections(rows, new Set()).pinnedExited)).toEqual(["b:later", "a:earlier"]);
+  });
+
+  it("follows the switcher's rows with the older ones, each server's own once", () => {
+    const ranked = rankRows([written(A, "same", 2), written(B, "live", 1)], new Set(), "");
+
+    const all = appendExited(ranked, [exited(A, "same", -1), exited(B, "same", -2)]);
+
+    expect(all.map((entry) => `${entry.section}:${entry.item.server.key}:${entry.item.session.id}`)).toEqual([
+      "live:a:same",
+      "live:b:live",
+      "exited:b:same",
+    ]);
   });
 
   it("holds nothing back for a server not yet read", () => {
@@ -167,7 +194,7 @@ describe("merged asks and queue", () => {
 });
 
 const standing = (extra: Partial<StandingInput>) =>
-  serverStanding({ signedIn: true, open: false, reached: false, downMs: 0, url: "http://build-box:1", pageProtocol: "http", ...extra });
+  serverStanding({ open: false, reached: false, downMs: 0, url: "http://build-box:1", pageProtocol: "http", ...extra });
 
 describe("a server's standing", () => {
   it("is loading until reached, and away once its socket stays closed", () => {
@@ -178,9 +205,8 @@ describe("a server's standing", () => {
     expect(standing({ open: true, reached: true })).toBe("online");
   });
 
-  it("says why a browser cannot call it, and when its sign-in has run out", () => {
+  it("says why a browser cannot call it", () => {
     expect(standing({ downMs: AWAY_AFTER_MS, pageProtocol: "https" })).toBe("needs-https");
-    expect(standing({ signedIn: false, open: true })).toBe("signed-out");
   });
 
   it("calls only a server that has stopped answering stale", () => {
@@ -212,6 +238,15 @@ describe("resolveRouteServer", () => {
     expect(resolveRouteServer(null, servers, null, never)).toEqual({ status: "unknown" });
   });
 
+  it("keeps the server a page holds, signed out or not, until the link names another", () => {
+    // The tab has since moved to another server.
+    expect(resolveRouteServer(null, servers, "k1", never, "k3")).toEqual({ status: "found", server: servers[2] });
+    expect(resolveRouteServer("alpha", servers, "k2", never, "k1")).toEqual({ status: "found", server: servers[0] });
+    expect(resolveRouteServer("alpha", servers, "k3", never, "k3")).toEqual({ status: "found", server: servers[0] });
+    // A server held that has left the list holds nothing.
+    expect(resolveRouteServer(null, servers, "k1", never, "gone")).toEqual({ status: "found", server: servers[0] });
+  });
+
   it("looks no further for a server this device does not know", () => {
     expect(resolveRouteServer("delta", servers, "k1", never)).toEqual({ status: "unknown" });
   });
@@ -226,9 +261,8 @@ describe("resolveRouteServer", () => {
 
 describe("naming a server", () => {
   it("says it after what stands beside it", () => {
-    expect(atServer("Claude Code", "build-box")).toBe("Claude Code @ build-box");
-    expect(atServer("", "build-box")).toBe("@ build-box");
-    expect(atServer("Inbox", null)).toBe("Inbox");
+    expect(serverSuffix("build-box", true)).toBe(" @ build-box");
+    expect(serverSuffix("build-box", false)).toBe("@ build-box");
   });
 
   it("gives the word a row of a server not heard from says in place of its state", () => {

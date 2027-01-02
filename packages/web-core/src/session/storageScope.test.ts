@@ -87,6 +87,18 @@ describe("filing stored text by server", () => {
     expect(keys()).toEqual(["waypoint.draft/id-a/s"]);
   });
 
+  it("does not put an older draft over a newer one", () => {
+    const { drafts, file } = device();
+    drafts().write(A, "s", "older, under the old address");
+    // The server is known by a new address first, and by the old one after.
+    file(filed("id-a", [MOVED]));
+    drafts().write(MOVED, "s", "newer");
+
+    file(filed("id-a", [A, MOVED]));
+
+    expect(drafts().read(MOVED, "s")).toBe("newer");
+  });
+
   it("keeps the newer of two drafts", () => {
     const { drafts, file } = device();
     drafts().write(A, "s", "older");

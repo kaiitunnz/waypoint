@@ -18,7 +18,6 @@ export function useServerStanding(connection: ConnectionState, reached: boolean,
     };
   }, [open]);
   return serverStanding({
-    signedIn: true,
     open,
     reached,
     downMs: downLong ? AWAY_AFTER_MS : 0,

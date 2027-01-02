@@ -445,8 +445,26 @@ describe("which servers a tab lists", () => {
     expect(tab().getSnapshot()).toMatchObject({ host: A, hidden: [b.key, c.key] });
   });
 
+  it("changes a tab's own list, not the one another tab left", () => {
+    const { store, a, b, c, tab } = three();
+    const other = tab();
+    other.getSnapshot();
+    // The shared choice for new tabs is now the other tab's.
+    other.setListed(a.key, false);
+
+    store.setListed(b.key, false);
+    expect(store.getSnapshot().hidden).toEqual([b.key]);
+
+    other.setListed(c.key, false);
+    store.switchTo(c.key);
+    expect(store.getSnapshot().hidden).toEqual([b.key]);
+
+    signIn(store, C, "tc2", info("c"));
+    expect(store.getSnapshot().hidden).toEqual([b.key]);
+  });
+
   it("lists a server signed in to, new or again", () => {
-    const { store, a, b, c } = three();
+    const { store, a, c } = three();
     store.showOnly(a.key);
 
     signIn(store, B, "tb2", info("b"));
@@ -455,7 +473,6 @@ describe("which servers a tab lists", () => {
     const d = "http://100.9.9.9:8787";
     signIn(store, d, "td", info("d"));
     expect(store.getSnapshot().hidden).toEqual([c.key]);
-    expect(b.key).not.toBe(a.key);
   });
 
   it("hides nothing once only the hidden ones, or one server, would be left", () => {

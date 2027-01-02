@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { mergeSwitcherEntries, rankSessionsForSwitcher, stepSelection } from "./switcher";
+import { rankSessions } from "./oneServer.testing";
+import { stepSelection } from "./switcher";
 import type { SessionRecord } from "./types";
 
 const session = (id: string, title: string, overrides: Partial<SessionRecord> = {}): SessionRecord =>
@@ -15,9 +16,9 @@ const session = (id: string, title: string, overrides: Partial<SessionRecord> = 
     ...overrides,
   }) as SessionRecord;
 
-const ids = (entries: ReturnType<typeof rankSessionsForSwitcher>) => entries.map((e) => e.session.id);
+const ids = (entries: ReturnType<typeof rankSessions>) => entries.map((e) => e.session.id);
 
-describe("rankSessionsForSwitcher", () => {
+describe("rankSessions", () => {
   const sessions = [
     session("live-old", "Heatmap keyboard access", { last_event_at: "2026-11-25T09:00:00Z" }),
     session("live-new", "Manager: waypoint", { last_event_at: "2026-11-25T11:00:00Z" }),
@@ -29,7 +30,7 @@ describe("rankSessionsForSwitcher", () => {
   const asks = new Set(["ask", "pin"]);
 
   it("keeps the section order with a blank query", () => {
-    const entries = rankSessionsForSwitcher(sessions, asks, "");
+    const entries = rankSessions(sessions, asks, "");
     expect(entries.map((e) => [e.session.id, e.section])).toEqual([
       ["ask", "needs"],
       ["pin", "needs"],
@@ -41,7 +42,7 @@ describe("rankSessionsForSwitcher", () => {
   });
 
   it("heads Exited with the pinned ones, newest pin first, ahead of newer unpinned ones", () => {
-    const entries = rankSessionsForSwitcher(
+    const entries = rankSessions(
       [
         session("newer", "Newer", { status: "exited", last_event_at: "2026-11-25T12:00:00Z" }),
         session("older", "Older", { status: "exited", last_event_at: "2026-11-25T11:00:00Z" }),
@@ -59,18 +60,18 @@ describe("rankSessionsForSwitcher", () => {
   });
 
   it("matches fuzzily and keeps results in their sections", () => {
-    const entries = rankSessionsForSwitcher(sessions, asks, "fix");
+    const entries = rankSessions(sessions, asks, "fix");
     expect(ids(entries)).toEqual(["ask"]);
     expect(entries[0].positions).toEqual([0, 1, 2]);
-    expect(rankSessionsForSwitcher(sessions, asks, "pa").map((e) => [e.session.id, e.section])).toEqual([
+    expect(rankSessions(sessions, asks, "pa").map((e) => [e.session.id, e.section])).toEqual([
       ["pin", "needs"],
       ["pin-gone", "exited"],
     ]);
-    expect(ids(rankSessionsForSwitcher(sessions, asks, "hmka"))).toEqual(["live-old"]);
+    expect(ids(rankSessions(sessions, asks, "hmka"))).toEqual(["live-old"]);
   });
 
   it("falls back to repo, branch and directory for a longer query", () => {
-    const entries = rankSessionsForSwitcher(
+    const entries = rankSessions(
       [session("a", "Alpha", { branch: "fix/held-race" }), session("b", "Beta")],
       new Set(),
       "held-race",
@@ -79,11 +80,11 @@ describe("rankSessionsForSwitcher", () => {
   });
 
   it("returns nothing when nothing matches", () => {
-    expect(rankSessionsForSwitcher(sessions, asks, "zzzzzz")).toEqual([]);
+    expect(rankSessions(sessions, asks, "zzzzzz")).toEqual([]);
   });
 });
 
-describe("rankSessionsForSwitcher with the search syntax", () => {
+describe("rankSessions with the search syntax", () => {
   const sessions = [
     session("codex", "FMv2 Researcher", {
       backend: "codex",
@@ -98,7 +99,7 @@ describe("rankSessionsForSwitcher with the search syntax", () => {
     session("both", "Research and development", { backend: "codex", repo_name: "waypoint" }),
     session("gone", "Old codex sweep", { backend: "codex", status: "exited" }),
   ];
-  const search = (query: string) => ids(rankSessionsForSwitcher(sessions, new Set(), query));
+  const search = (query: string) => ids(rankSessions(sessions, new Set(), query));
 
   it("filters live and exited sessions by a field term", () => {
     expect(search("agent:codex")).toEqual(["codex", "both", "gone"]);
@@ -107,7 +108,7 @@ describe("rankSessionsForSwitcher with the search syntax", () => {
   });
 
   it("fuzzy-ranks the free text among the filtered sessions", () => {
-    const entries = rankSessionsForSwitcher(sessions, new Set(), "agent:codex rese");
+    const entries = rankSessions(sessions, new Set(), "agent:codex rese");
     expect(ids(entries)).toEqual(["both", "codex"]);
     expect(entries[0].positions).toEqual([0, 1, 2, 3]);
     expect(search("Rese agent:codex")).toEqual(["both", "codex"]);
@@ -137,7 +138,7 @@ describe("rankSessionsForSwitcher with the search syntax", () => {
   });
 
   it("keeps a literal and in the free text", () => {
-    const entries = rankSessionsForSwitcher(sessions, new Set(), "research and dev");
+    const entries = rankSessions(sessions, new Set(), "research and dev");
     expect(ids(entries)).toEqual(["both"]);
     expect(entries[0].positions).toEqual([..."research and dev"].map((_, index) => index));
   });
@@ -154,20 +155,8 @@ describe("rankSessionsForSwitcher with the search syntax", () => {
   });
 
   it("searches a query with no term, such as a lone or, as typed", () => {
-    const entries = rankSessionsForSwitcher([session("a", "Orchestrator"), session("b", "Beta")], new Set(), "or");
+    const entries = rankSessions([session("a", "Orchestrator"), session("b", "Beta")], new Set(), "or");
     expect(ids(entries)).toEqual(["a"]);
-  });
-});
-
-describe("mergeSwitcherEntries", () => {
-  it("appends server history as Exited, without repeating a session the list holds", () => {
-    const ranked = rankSessionsForSwitcher([session("a", "Alpha")], new Set(), "");
-    const merged = mergeSwitcherEntries(ranked, [session("a", "Alpha"), session("b", "Older")]);
-    expect(merged.map((e) => [e.session.id, e.section])).toEqual([
-      ["a", "live"],
-      ["b", "exited"],
-    ]);
-    expect(merged[1].positions).toEqual([]);
   });
 });
 

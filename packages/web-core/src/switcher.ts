@@ -1,7 +1,7 @@
 import { rankItems, type RankedItem } from "./fuzzy";
 import { matchesQuery, parseQuery, type SearchGroup } from "./search";
 import { SESSION_SEARCH_FIELDS } from "./sessionHistory";
-import { sessionRules, type ItemRules } from "./sessionSections";
+import { type ItemRules } from "./sessionSections";
 import type { SessionRecord } from "./types";
 
 const SWITCHER_SECTIONS = ["needs", "pinned", "live", "exited"] as const;
@@ -24,12 +24,6 @@ export interface RankedEntry<T> {
   item: T;
   section: SwitcherSection;
   // Matched character positions in the title, for highlighting.
-  positions: number[];
-}
-
-export interface SwitcherEntry {
-  session: SessionRecord;
-  section: SwitcherSection;
   positions: number[];
 }
 
@@ -118,25 +112,6 @@ export function rankForSwitcher<T>(items: readonly T[], rules: RankRules<T>, que
       ({ item, positions }): RankedEntry<T> => ({ item, section, positions }),
     ),
   );
-}
-
-export function rankSessionsForSwitcher(
-  sessions: SessionRecord[],
-  askSessionIds: ReadonlySet<string>,
-  query: string,
-): SwitcherEntry[] {
-  const rules = { ...sessionRules(askSessionIds), key: (session: SessionRecord) => session.id };
-  return rankForSwitcher(sessions, rules, query).map(({ item, section, positions }) => ({ session: item, section, positions }));
-}
-
-// Server-paged history, already matched by the server, follows the ranked live
-// entries as Exited, minus sessions the list already holds.
-export function mergeSwitcherEntries(ranked: SwitcherEntry[], history: SessionRecord[]): SwitcherEntry[] {
-  const known = new Set(ranked.map((entry) => entry.session.id));
-  const older = history
-    .filter((session) => !known.has(session.id))
-    .map((session): SwitcherEntry => ({ session, section: "exited", positions: [] }));
-  return [...ranked, ...older];
 }
 
 export function stepSelection(index: number, step: 1 | -1, count: number): number | null {

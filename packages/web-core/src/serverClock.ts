@@ -32,11 +32,6 @@ export function toServerTime(clientMs: number, host?: string | null): number {
   return clientMs + serverClockOffset(host);
 }
 
-// A time a server gave, on this client's clock, so times of several servers compare.
-export function toClientTime(serverMs: number, host: string): number {
-  return serverMs - serverClockOffset(host);
-}
-
 export function serverNow(host?: string | null): number {
   return toServerTime(Date.now(), host);
 }

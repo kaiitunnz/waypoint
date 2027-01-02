@@ -91,6 +91,17 @@ export const searchRows = (rows: readonly SessionRow[], query: string) => search
 export const rankRows = (rows: readonly SessionRow[], asks: ReadonlySet<string>, query: string): RankedEntry<SessionRow>[] =>
   rankForSwitcher(rows, rowRules(asks), query);
 
+// The switcher's ranked rows, then the older exited ones its history pages, none twice.
+export function appendExited(ranked: readonly RankedEntry<SessionRow>[], older: readonly SessionRow[]): RankedEntry<SessionRow>[] {
+  const known = new Set(ranked.map((entry) => sessionRowKey(entry.item)));
+  return [
+    ...ranked,
+    ...older
+      .filter((row) => !known.has(sessionRowKey(row)))
+      .map((item): RankedEntry<SessionRow> => ({ item, section: "exited", positions: [] })),
+  ];
+}
+
 // ─── Asks ───
 
 export interface AskRowOf {
@@ -179,8 +190,8 @@ export const AWAY_AFTER_MS = 5_000;
 
 export type ServerStanding = "online" | "loading" | "away" | "needs-https" | "signed-out";
 
+// A signed-in server's socket; one signed out of has none.
 export interface StandingInput {
-  signedIn: boolean;
   // The socket is open.
   open: boolean;
   // The socket has opened, or a list has arrived, at least once.
@@ -191,8 +202,7 @@ export interface StandingInput {
   pageProtocol: BackendProtocol;
 }
 
-export function serverStanding({ signedIn, open, reached, downMs, url, pageProtocol }: StandingInput): ServerStanding {
-  if (!signedIn) return "signed-out";
+export function serverStanding({ open, reached, downMs, url, pageProtocol }: StandingInput): ServerStanding {
   if (open) return "online";
   if (downMs >= AWAY_AFTER_MS) return needsHttps(url, pageProtocol) ? "needs-https" : "away";
   return reached ? "online" : "loading";
@@ -272,15 +282,19 @@ export function serversButton(shown: readonly ShownServer[], saved: number): Ser
 
 export type RouteServer<T> = { status: "found"; server: T } | { status: "pending" } | { status: "unknown" };
 
-// Which saved server a page means: the one its link names, else, for a link that names none, the
-// tab's. `mayStillSay` says whether a server signed in to without an id can still answer with one,
-// so that a link naming it is not refused a moment before it does.
+// Which saved server a page means: the one it holds (by key in `held`), signed out or not, until its
+// link names another; else the one the link names; else, for a link that names none, the tab's.
+// `mayStillSay` says whether a server signed in to without an id can still answer with one, so that
+// a link naming it is not refused a moment before it does.
 export function resolveRouteServer<T extends Pick<SavedServer, "id" | "key" | "token">>(
   ref: string | null,
   servers: readonly T[],
   tabKey: string | null,
   mayStillSay: (server: T) => boolean,
+  held: string | null = null,
 ): RouteServer<T> {
+  const kept = held === null ? undefined : servers.find((server) => server.key === held);
+  if (kept && (ref === null || findServer(servers, ref)?.key === kept.key)) return { status: "found", server: kept };
   const found = ref ? findServer(servers, ref) : (servers.find((server) => server.key === tabKey) ?? null);
   if (found) return { status: "found", server: found };
   const awaited = Boolean(ref) && servers.some((server) => server.token && server.id === null && mayStillSay(server));
@@ -293,5 +307,3 @@ export function resolveRouteServer<T extends Pick<SavedServer, "id" | "key" | "t
 // too narrow for it cuts the text and never this part.
 export const serverSuffix = (server: string, after: boolean): string => `${after ? " " : ""}@ ${server}`;
 
-export const atServer = (text: string, server: string | null): string =>
-  server === null ? text : `${text}${serverSuffix(server, text !== "")}`;

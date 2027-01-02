@@ -21,7 +21,7 @@ import styles from "./TargetChip.module.css";
 const needsPassword = (target: LaunchTargetSummary | null) => target?.auth === "password" && !target.connected;
 
 function lampFor(target: LaunchTargetSummary | null): { state: LampState; label: string } {
-  if (!target) return { state: "online", label: "This host" };
+  if (!target) return { state: "online", label: "This server" };
   if (needsPassword(target)) return { state: "error", label: "SSH password required" };
   return { state: sshLamp(target), label: "SSH target" };
 }

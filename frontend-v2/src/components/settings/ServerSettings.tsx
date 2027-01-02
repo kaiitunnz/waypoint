@@ -20,8 +20,8 @@ export function ServerSettings() {
   const { host, server } = useShellData();
   const { current } = useAuth();
   const [renaming, setRenaming] = useState(false);
-  // A server too old to keep a name is called what this device calls it.
-  const name = server?.name ?? current?.name ?? "";
+  // The list's name follows every check of the server; the read made on arriving does not.
+  const name = current?.name ?? server?.name ?? "";
   return (
     <SettingsSection>
       <SettingsRow label="Name" detail={name} onPress={server ? () => setRenaming(true) : undefined} />

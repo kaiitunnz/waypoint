@@ -20,6 +20,12 @@ export function useServerRouter(): ReturnType<typeof useRouter> {
       replace: (...args: Parameters<typeof router.replace>) => {
         if (alive()) router.replace(...args);
       },
+      back: () => {
+        if (alive()) router.back();
+      },
+      forward: () => {
+        if (alive()) router.forward();
+      },
     }),
     [router, alive],
   );

@@ -48,7 +48,7 @@ export function ExitedGroup({ count, short, divided, open, onToggle, onDeleteExi
     <section className={cx(styles.group, divided && styles.divided)}>
       <div className={styles.line}>
         <ExitedToggle
-          label={short ? `${count} exited` : `${count} exited sessions`}
+          label={short ? `${count} exited` : `${count} exited session${count === 1 ? "" : "s"}`}
           open={open}
           onToggle={onToggle}
         />

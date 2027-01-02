@@ -8,6 +8,7 @@ import { splitPath } from "@waypoint/web-core/workspacePaths";
 
 import { CommandText } from "@/components/session/cards/CommandText";
 import { PathLabel } from "@/components/session/cards/PathLabel";
+import { useStaleWord } from "@/components/shell/useStaleWord";
 import { Button } from "@/components/ui/Button";
 import { TextInput } from "@/components/ui/Field";
 import { TitleText } from "@/components/ui/SummaryText";
@@ -16,6 +17,7 @@ import { useShellData } from "@/lib/shell-data";
 
 import { DecisionButtons, useApprovalReply } from "./ApprovalReply";
 import { AskCard } from "./AskCard";
+import { AskGone } from "./AskGone";
 import { OpenHeadline, OpenLink } from "./AskOpen";
 import { AskStatus } from "./AskStatus";
 import styles from "./Ask.module.css";
@@ -33,6 +35,7 @@ export function DecisionAsk({ ask, agent, now, openHref }: DecisionAskProps) {
   const { serverRef } = useShellData();
   const { planBody } = decisionView(ask);
   const reply = useApprovalReply(ask);
+  const stale = useStaleWord();
   const askSession = useAskSessions();
   const { cwd, fromScreen } = askSession(ask.session_id);
   const preview = askPreview(ask, cwd);
@@ -62,6 +65,22 @@ export function DecisionAsk({ ask, agent, now, openHref }: DecisionAskProps) {
     ) : body && !command ? (
       <p className={styles.clamp}>{body}</p>
     ) : null;
+
+  if (stale) {
+    return (
+      <AskCard ask={ask} agent={agent} now={now} linked={openHref === undefined}>
+        <h3 className={styles.headline}>{title}</h3>
+        <div className={cx(styles.review, path && !gist && styles.lone)}>
+          <div>
+            {command}
+            {path}
+            {gist}
+          </div>
+          <AskGone sessionId={ask.session_id} word={stale} />
+        </div>
+      </AskCard>
+    );
+  }
 
   if (!inline) {
     return (

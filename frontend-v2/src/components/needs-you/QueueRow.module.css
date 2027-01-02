@@ -116,6 +116,16 @@
   color: var(--faint);
 }
 
+/* A row of a server not heard from. */
+.stale {
+  opacity: 0.55;
+}
+
+.gone {
+  grid-column: 2 / -1;
+  padding: 0 0 10px;
+}
+
 .quiet .name,
 .quiet .headline {
   color: var(--muted);

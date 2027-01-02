@@ -3,7 +3,7 @@
 import { ActionChip } from "@/components/ui/ActionChip";
 
 import styles from "./PagingFooter.module.css";
-import type { ExitedPaging } from "./useExitedSessions";
+import type { ExitedPaging } from "./useExitedPage";
 
 interface PagingFooterProps {
   paging: ExitedPaging;

@@ -7,7 +7,7 @@ interface SourceLineProps {
   lead: ReactNode;
   name: string;
   href?: string;
-  kind: string;
+  kind: ReactNode;
   time?: ReactNode;
 }
 

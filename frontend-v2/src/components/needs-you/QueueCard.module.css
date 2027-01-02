@@ -20,6 +20,11 @@
   background: var(--plane-raised);
 }
 
+/* A row of a server not heard from. */
+.stale {
+  opacity: 0.55;
+}
+
 .body {
   display: flex;
   align-items: flex-end;

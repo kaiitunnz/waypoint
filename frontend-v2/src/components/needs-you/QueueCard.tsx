@@ -5,6 +5,8 @@ import { needsHref } from "@waypoint/web-core/needsYou";
 import { DecisionAsk } from "@/components/sessions/DecisionAsk";
 import { QuestionAsk } from "@/components/sessions/QuestionAsk";
 import { SourceLine } from "@/components/sessions/SourceLine";
+import { AtServer } from "@/components/shell/AtServer";
+import { useStaleWord } from "@/components/shell/useStaleWord";
 import { Icon } from "@/components/ui/Icon";
 import { cx } from "@/lib/cx";
 import { useShellData } from "@/lib/shell-data";
@@ -17,6 +19,7 @@ import styles from "./QueueCard.module.css";
 export function QueueCard({ now, ...props }: QueueItemProps & { now: number }) {
   const { entry, view, time, selecting, checked } = props;
   const { serverRef } = useShellData();
+  const stale = useStaleWord();
 
   if (entry.source === "sessions") {
     const href = needsHref(entry.routeId, serverRef);
@@ -35,7 +38,7 @@ export function QueueCard({ now, ...props }: QueueItemProps & { now: number }) {
     <QueueItemShell
       {...props}
       classes={{
-        item: styles.item,
+        item: cx(styles.item, stale && styles.stale),
         target: cx(styles.card, view.strong && styles.strong, view.quiet && styles.quiet),
         behind: styles.behind,
         trash: styles.trash,
@@ -44,7 +47,7 @@ export function QueueCard({ now, ...props }: QueueItemProps & { now: number }) {
       <SourceLine
         lead={selecting && entry.source === "inbox" ? <CheckMark checked={checked} /> : view.lead}
         name={view.name}
-        kind={view.kind}
+        kind={<AtServer text={view.kind} />}
         time={<span className={styles.time}>{time}</span>}
       />
       <span className={styles.body}>

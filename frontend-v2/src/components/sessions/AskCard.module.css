@@ -2,3 +2,12 @@
   composes: card from "../../styles/attention.module.css";
   padding: 10px 14px 12px;
 }
+
+/* An ask of a server not heard from: read, not answered. */
+.stale > * {
+  opacity: 0.55;
+}
+
+.stale > * .gone {
+  opacity: 1;
+}

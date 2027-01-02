@@ -59,6 +59,14 @@
   display: none;
 }
 
+.servers {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+}
+
 .search {
   flex: none;
   padding: 0 12px 8px;

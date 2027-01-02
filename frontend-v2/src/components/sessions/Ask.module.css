@@ -116,6 +116,18 @@
   }
 }
 
+/* Where Review would stand, on an ask that takes no answer. */
+.gone {
+  flex: none;
+  font-size: var(--f-meta);
+  color: var(--muted);
+}
+
+.signIn {
+  composes: chip from "../ui/ActionChip.module.css";
+  flex: none;
+}
+
 /* A path alone stands right under the title, with the link centred on its line: the link
    keeps its height and borrows what it needs beyond the line from around it. */
 .review.lone {

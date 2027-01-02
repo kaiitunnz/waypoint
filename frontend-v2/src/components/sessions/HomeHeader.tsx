@@ -67,7 +67,7 @@ export function HomeHeader({
             </button>
           )}
         </h1>
-        <HostSwitcher />
+        <HostSwitcher lists />
         {phone ? (
           <>
             <span className={styles.grow} />

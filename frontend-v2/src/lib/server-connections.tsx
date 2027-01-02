@@ -197,16 +197,21 @@ function ServerConnection(props: ConnectionProps) {
   return <Connection key={generation} {...props} generation={generation} onLateOpen={generation === 0 ? startOver : undefined} />;
 }
 
-export function ServerConnections() {
+// Where and with what each kept server is reached. The tab reaches its own where it was left, with
+// the sign-in that holds there.
+export function useServerTargets(): ConnectionProps[] {
   const { servers, current, host, token } = useAuth();
-  // The tab reaches its own server where it was left, with the sign-in that holds there.
-  const targets = useMemo(
+  return useMemo(
     () =>
       servers.map((server) =>
         server.key === current?.key ? { server, host, token } : { server, host: server.url, token: server.token },
       ),
     [servers, current, host, token],
   );
+}
+
+export function ServerConnections() {
+  const targets = useServerTargets();
   useLayoutEffect(() => {
     retain(targets.map((target) => ({ key: target.server.key, signedIn: target.token !== "" })));
   }, [targets]);

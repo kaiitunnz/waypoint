@@ -42,6 +42,7 @@ import { TerminalCompose } from "@/components/composer/TerminalCompose";
 import type { UnsentRunner } from "@/components/composer/useComposerSend";
 import { useSessionFocus } from "@/components/composer/useSessionFocus";
 import { ActionMenu, SessionMenu } from "@/components/sessions/SessionMenu";
+import { useListDialogs } from "@/components/sessions/useListDialogs";
 import { useSessionMenuActions } from "@/components/sessions/useSessionMenuActions";
 import { useSwitcher } from "@/components/sessions/SwitcherProvider";
 import { LoadFailed } from "@/components/ui/LoadFailed";
@@ -117,7 +118,7 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
   const panels = useSessionPanels(railFolded, chrome.rail);
   const [measureConversation, narrowHeader] = useElementWidth(isNarrowHeader, false);
   const router = useServerRouter();
-  const { host, token, serverRef } = useShellData();
+  const { host, token, serverRef, key: serverKey } = useShellData();
   const feed = useSessionsData();
   const switcher = useSwitcher();
   const { toast, dismiss } = useToast();
@@ -179,6 +180,18 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
     [id, setSession],
   );
   const { onAction, rename, reattach, recordUpdate, dialogs } = useSessionMenuActions({ onRemoved, onUpdated, assistant: assistant?.settings });
+  // The rail's rows may be other servers', where an id can be the same as this session's.
+  const onRailRemoved = useCallback(
+    (server: string, removed: string) => (server === serverKey ? onRemoved(removed) : undefined),
+    [serverKey, onRemoved],
+  );
+  const onRailUpdated = useCallback(
+    (server: string, updated: SessionRecord) => {
+      if (server === serverKey) onUpdated(updated);
+    },
+    [serverKey, onUpdated],
+  );
+  const railDialogs = useListDialogs({ onRemoved: onRailRemoved, onUpdated: onRailUpdated });
   // A second reattach, from the menu or the question form, would restart the session the
   // first one restored; the ref stops a second tap before the next render.
   const [reconnecting, setReconnecting] = useState(false);
@@ -656,7 +669,15 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
         >
           <PaneWidthProvider wide={paneWide} onSettled={setWorkspacePaneWidth}>
             <div ref={measureScreen} className={cx(styles.screen, railColumn && styles.railOpen, paneColumn && styles.paneOpen)}>
-              {railColumn ? <SessionRail currentId={id} catalog={catalog} onAction={onAction} control={panels.rail} onNewSession={newSession.open} /> : null}
+              {railColumn ? (
+                <SessionRail
+                  currentId={id}
+                  openDialog={railDialogs.openDialog}
+                  onUpdated={onRailUpdated}
+                  control={panels.rail}
+                  onNewSession={newSession.open}
+                />
+              ) : null}
               <section ref={conversationRef} className={cx(styles.conv, terminalView && styles.terminal)} aria-label="Conversation">
                 {pointer ? (
                   <SessionHeader
@@ -759,8 +780,8 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
                 <SideDrawer side="left" label="Sessions" onClose={panels.closeDrawer}>
                   <SessionRail
                     currentId={id}
-                    catalog={catalog}
-                    onAction={onAction}
+                    openDialog={railDialogs.openDialog}
+                    onUpdated={onRailUpdated}
                     control={panels.rail}
                     // The form opens over the screen, so the drawer gives way to it.
                     onNewSession={() => {
@@ -796,6 +817,7 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
             ) : null}
             {panels.mode === "none" ? <WorkspaceSheet open={workspaceSheetOpen} onClose={() => setWorkspaceSheetOpen(false)} /> : null}
             {dialogs}
+            {railDialogs.dialogs}
             {assistantDialog}
             {newSession.launcher}
           </PaneWidthProvider>

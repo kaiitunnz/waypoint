@@ -21,12 +21,14 @@ export interface AuthState {
   servers: SavedServer[];
   // The saved server on screen, its sign-in run out or not.
   current: SavedServer | null;
+  // The entries the tab's lists leave out.
+  hidden: readonly string[];
 }
 
 // A sign-in that gets no answer fails after this long.
 const CONNECT_TIMEOUT_MS = 15_000;
 
-const SERVER_STATE: AuthState = { ready: false, host: "", token: "", notice: "", gone: false, servers: [], current: null };
+const SERVER_STATE: AuthState = { ready: false, host: "", token: "", notice: "", gone: false, servers: [], current: null, hidden: [] };
 
 let cached: { from: ServersSnapshot; state: AuthState } | null = null;
 
@@ -50,6 +52,7 @@ function getSnapshot(): AuthState {
         gone: snapshot.gone,
         servers: snapshot.servers,
         current: snapshot.current,
+        hidden: snapshot.hidden,
       },
     };
   }
@@ -88,6 +91,19 @@ export function savedServer(key: string): SavedServer | undefined {
 
 export function switchServer(key: string) {
   serverStore.switchTo(key);
+}
+
+// Shows `key` in this tab and its server alone in the tab's lists.
+export function showOnlyServer(key: string) {
+  serverStore.showOnly(key);
+}
+
+export function setServerListed(key: string, listed: boolean) {
+  serverStore.setListed(key, listed);
+}
+
+export function listAllServers() {
+  serverStore.listAll();
 }
 
 export function signOutServer(key: string) {

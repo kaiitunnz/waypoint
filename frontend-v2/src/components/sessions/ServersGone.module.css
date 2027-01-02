@@ -1,0 +1,19 @@
+.block {
+  composes: block from "../ui/LoadFailed.module.css";
+  gap: 20px;
+}
+
+.glyph {
+  composes: glyph from "../ui/LoadFailed.module.css";
+}
+
+.server {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.sentence {
+  composes: title from "../ui/LoadFailed.module.css";
+}

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import type { ReactNode } from "react";
 
 import type { BackendCatalog } from "@waypoint/web-core/backends";
 import { countdown } from "@waypoint/web-core/scheduleTime";
@@ -28,16 +29,21 @@ export function LimitsStrip({
   usage,
   now,
   catalog,
+  heading,
 }: {
   usage: UsageSummaryState;
   now: number;
   catalog: BackendCatalog | null;
+  // Stands over the strip where the strip shows.
+  heading?: ReactNode;
 }) {
   const top = usage.buckets ? mostConstrainedWindow(usage.buckets, catalog, now) : null;
   if (!top) return null;
   const spoken = top.source === null ? top.accountLabel : `${top.source} ${top.accountLabel}`;
   return (
-    <Link href="/telemetry" className={styles.strip}>
+    <>
+      {heading}
+      <Link href="/telemetry" className={styles.strip}>
       {top.source === null ? (
         <span className={styles.who}>{top.accountLabel}</span>
       ) : (
@@ -54,6 +60,7 @@ export function LimitsStrip({
         <Icon name="chevron-right" size={16} strokeWidth={2} />
       </span>
     </Link>
+    </>
   );
 }
 

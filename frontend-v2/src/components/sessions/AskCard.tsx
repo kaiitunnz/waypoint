@@ -6,7 +6,10 @@ import { formatSessionTime } from "@waypoint/web-core/sessionPresentation";
 import { sessionHref } from "@waypoint/web-core/shellNav";
 import type { PendingAsk } from "@waypoint/web-core/types";
 
+import { AtServer } from "@/components/shell/AtServer";
+import { useStaleWord } from "@/components/shell/useStaleWord";
 import { StatusLamp } from "@/components/ui/StatusLamp";
+import { cx } from "@/lib/cx";
 import { useShellData } from "@/lib/shell-data";
 
 import { SourceLine } from "./SourceLine";
@@ -24,14 +27,15 @@ interface AskCardProps {
 
 export function AskCard({ ask, agent, now, linked, children }: AskCardProps) {
   const { serverRef } = useShellData();
+  const stale = useStaleWord();
   const title = askTitle(ask, useAskSessions()(ask.session_id).cwd);
   return (
-    <section className={styles.card} aria-label={`${ask.session_title}: ${plainTitle(title)}`}>
+    <section className={cx(styles.card, stale && styles.stale)} aria-label={`${ask.session_title}: ${plainTitle(title)}`}>
       <SourceLine
-        lead={<StatusLamp state="needs" size="sm" flat />}
+        lead={<StatusLamp state={stale ? "exited" : "needs"} size="sm" flat />}
         name={ask.session_title}
         href={linked ? sessionHref(ask.session_id, serverRef) : undefined}
-        kind={agent}
+        kind={<AtServer text={agent} />}
         time={<time dateTime={ask.created_at}>{formatSessionTime(ask.created_at, now)}</time>}
       />
       {children}

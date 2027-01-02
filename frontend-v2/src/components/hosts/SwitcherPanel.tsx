@@ -25,14 +25,17 @@ import { LinkRow, SettingsSection } from "@/components/ui/Settings";
 import { useToast } from "@/components/ui/Toast";
 import { savedServer, switchServer, useAuth } from "@/lib/auth";
 import { usePointerUI } from "@/lib/layout";
+import { useListedServers, useSavedServers } from "@/lib/listed-servers";
 import { useShellData } from "@/lib/shell-data";
 import { sshLamp } from "@/lib/ssh";
 
 import type { SignInStart } from "./AddServerDialog";
 import { HostPicker } from "./HostPicker";
+import { ListedRows } from "./ListedRows";
 import type { PickerRowEnd } from "./PickerRow";
 import { serverDown, type ServerDown } from "./ServerDownDialog";
 import { ServerRows } from "./ServerRows";
+import { useServerWayBack } from "./useServerWayBack";
 import styles from "./SwitcherPanel.module.css";
 
 // What the switcher asks for in a dialog, which stands over it.
@@ -45,14 +48,24 @@ export type SwitcherAsk =
 interface SwitcherPanelProps {
   onDone: () => void;
   onAsk: (ask: SwitcherAsk) => void;
+  // Over lists of several servers: which they show, in place of which one is on screen.
+  lists: boolean;
 }
 
-export function SwitcherPanel({ onDone, onAsk }: SwitcherPanelProps) {
+const NO_SERVERS: SavedServer[] = [];
+
+export function SwitcherPanel({ onDone, onAsk, lists }: SwitcherPanelProps) {
   const { host, token, saved, launchTargets } = useShellData();
   const { servers } = useAuth();
+  const kept = useSavedServers();
+  const listed = useListedServers();
+  const { wayBack, dialogs } = useServerWayBack();
   const pointer = usePointerUI();
   const { snapshot } = useTailnetSnapshot({ kind: "backend", host, token });
-  const checks = useServerChecks(servers);
+  // Lists over several servers have their connections to say which answer.
+  const checks = useServerChecks(lists ? NO_SERVERS : servers);
+  // SSH targets are one server's, so they show beside a list of that one alone.
+  const targets = !lists || listed.length === 1;
   const recents = useRecentHosts(servers);
   const [query, setQuery] = useState("");
   const { toast } = useToast();
@@ -73,11 +86,11 @@ export function SwitcherPanel({ onDone, onAsk }: SwitcherPanelProps) {
   }, [host, snapshot, recents, servers, query]);
   const sshRows = useMemo(
     () =>
-      buildSshRows(launchTargets.targets, query).map((row) => ({
+      (targets ? buildSshRows(launchTargets.targets, query) : []).map((row) => ({
         ...row,
         online: sshLamp(launchTargets.targets.find((t) => t.id === row.targetId)),
       })),
-    [launchTargets.targets, query],
+    [launchTargets.targets, query, targets],
   );
 
   // Shows the server on screen itself, leaving any SSH target.
@@ -156,15 +169,25 @@ export function SwitcherPanel({ onDone, onAsk }: SwitcherPanelProps) {
       <HostPicker
         groups={groups}
         servers={
-          <ServerRows
-            rows={groups.saved}
-            servers={servers}
-            reach={checks.reach}
-            currentKey={saved.key}
-            checked={!activeId}
-            onPress={press}
-            onEdit={edit}
-          />
+          lists ? (
+            <ListedRows
+              rows={groups.saved}
+              servers={kept}
+              wayBack={wayBack}
+              onPressAlone={() => (activeId ? stay() : undefined)}
+              onEdit={(server) => edit(server.saved)}
+            />
+          ) : (
+            <ServerRows
+              rows={groups.saved}
+              servers={servers}
+              reach={checks.reach}
+              currentKey={saved.key}
+              checked={!activeId}
+              onPress={press}
+              onEdit={edit}
+            />
+          )
         }
         endFor={endFor}
         extraGroups={[{ id: "ssh", title: "SSH targets", rows: sshRows }]}
@@ -183,6 +206,7 @@ export function SwitcherPanel({ onDone, onAsk }: SwitcherPanelProps) {
           </SettingsSection>
         </div>
       )}
+      {dialogs}
     </div>
   );
 }

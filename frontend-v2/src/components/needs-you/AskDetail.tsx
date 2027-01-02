@@ -6,6 +6,7 @@ import { humaniseBackend } from "@waypoint/web-core/backends";
 import { useApprovalRequest } from "@waypoint/web-core/hooks/useApprovalRequest";
 import { useAskQuestionState } from "@waypoint/web-core/hooks/useAskQuestionState";
 import { useServerNow } from "@waypoint/web-core/hooks/useServerNow";
+import { rowKey } from "@waypoint/web-core/merged";
 import { askUserQuestions, titleAndPath } from "@waypoint/web-core/needsYou";
 import { askPreview, askTitle, decideAsk, decisionView, needsTerminal } from "@waypoint/web-core/pendingAskActions";
 import { approvalCopyText } from "@waypoint/web-core/session/approvals";
@@ -40,18 +41,19 @@ const NO_EVENTS: never[] = [];
 const noop = () => {};
 
 function QuestionDetail({ ask }: { ask: PendingQuestionAsk }) {
-  const { host, token } = useShellData();
+  const { host, token, key } = useShellData();
   const locks = useAskLocks();
+  const lockId = rowKey(key, ask.id);
   // The phase of a reply the row sent: the form has a reply of its own.
   const { phase: held } = useAskResponder(ask.id, ask.session_id);
   // Reports the form's reply to AskLocks, so the ask's row waits while the form sends.
   const track = useCallback(
     async (request: Promise<boolean>) => {
-      locks?.setPhase(ask.id, { state: "sending", retrying: false });
+      locks?.setPhase(lockId, { state: "sending", retrying: false });
       const sent = await request;
-      locks?.setPhase(ask.id, sent ? { state: "sent" } : { state: "idle" });
+      locks?.setPhase(lockId, sent ? { state: "sent" } : { state: "idle" });
     },
-    [locks, ask.id],
+    [locks, lockId],
   );
   const { onFailure, wrap } = useQuestionNotices({ sessionId: ask.session_id, noticeKey: ask.id, track });
   const controller = useAskQuestionState({

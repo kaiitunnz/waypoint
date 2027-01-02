@@ -6,6 +6,8 @@ export interface NeedsYouContextValue {
   // Queue and item side by side.
   columns: boolean;
   selected: string | null;
+  // What the open item's link names its server by; null where it names none.
+  selectedServer: string | null;
   leave: () => void;
 }
 

@@ -182,6 +182,75 @@
   white-space: nowrap;
 }
 
+/* A list over several servers: a row shows or leaves out its server. The name is cut last, after
+   what stands where the address does. */
+.pick {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  column-gap: 12px;
+  min-width: 0;
+  min-height: 44px;
+  color: var(--text);
+  text-align: left;
+}
+
+.pick > :first-child {
+  flex: none;
+  width: 8px;
+}
+
+.pickName {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--f-body);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pickAddress,
+.pickWord,
+.pick > :nth-child(3) {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pickAddress {
+  color: var(--muted);
+}
+
+.pickWord {
+  font-size: var(--f-meta);
+  color: var(--muted);
+}
+
+.tick {
+  display: inline-flex;
+  flex: none;
+  justify-content: center;
+  width: 16px;
+  color: var(--faint);
+}
+
+.pickEnd {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  min-width: 28px;
+  color: var(--faint);
+}
+
+.offline .pickName {
+  color: var(--muted);
+}
+
 .more {
   display: flex;
   align-items: center;
@@ -220,7 +289,8 @@
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .row {
+  .row,
+  .pick {
     min-height: 38px;
   }
 }

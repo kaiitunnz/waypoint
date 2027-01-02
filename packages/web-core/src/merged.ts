@@ -183,6 +183,12 @@ export function serverStanding({ signedIn, open, reached, downMs, url, pageProto
 // Whether a server's rows are old: shown dimmed, with a line that says why.
 export const standingStale = (standing: ServerStanding): boolean => standing !== "online" && standing !== "loading";
 
+// What a row of a server not heard from says in place of its state; null while its state is known.
+export function staleWord(standing: ServerStanding): string | null {
+  if (!standingStale(standing)) return null;
+  return standing === "signed-out" ? "Signed out" : "Away";
+}
+
 // ─── Routes ───
 
 export type RouteServer<T> = { status: "found"; server: T } | { status: "pending" } | { status: "unknown" };
@@ -201,3 +207,12 @@ export function resolveRouteServer<T extends Pick<SavedServer, "id" | "key" | "t
   const awaited = Boolean(ref) && servers.some((server) => server.token && server.id === null && mayStillSay(server));
   return { status: awaited ? "pending" : "unknown" };
 }
+
+// ─── Naming a server ───
+
+// A server beside anything else reads "<text> @ <server>", as agents address `id@server`. A row
+// too narrow for it cuts the text and never this part.
+export const serverSuffix = (server: string, after: boolean): string => `${after ? " " : ""}@ ${server}`;
+
+export const atServer = (text: string, server: string | null): string =>
+  server === null ? text : `${text}${serverSuffix(server, text !== "")}`;

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   AWAY_AFTER_MS,
   askSessionKeys,
+  atServer,
   mergeAsks,
   mergeExited,
   mergeQueues,
@@ -13,6 +14,7 @@ import {
   searchRows,
   serverStanding,
   sessionRow,
+  staleWord,
   standingStale,
   sumCounts,
   type ServerTag,
@@ -202,5 +204,18 @@ describe("resolveRouteServer", () => {
     // A server signed out of says nothing, and one with an id has said it.
     const asked = resolveRouteServer("delta", [servers[0], servers[2]], "k1", () => true);
     expect(asked).toEqual({ status: "unknown" });
+  });
+});
+
+describe("naming a server", () => {
+  it("says it after what stands beside it", () => {
+    expect(atServer("Claude Code", "build-box")).toBe("Claude Code @ build-box");
+    expect(atServer("", "build-box")).toBe("@ build-box");
+    expect(atServer("Inbox", null)).toBe("Inbox");
+  });
+
+  it("gives the word a row of a server not heard from says in place of its state", () => {
+    expect([staleWord("online"), staleWord("loading")]).toEqual([null, null]);
+    expect([staleWord("away"), staleWord("needs-https"), staleWord("signed-out")]).toEqual(["Away", "Away", "Signed out"]);
   });
 });

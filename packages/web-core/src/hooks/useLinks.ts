@@ -22,6 +22,7 @@ export interface Links {
   // Undefined until read; null from a server that knows no links.
   links: LinksResponse | null | undefined;
   failed: boolean;
+  // Settles once the links are read; the check of the linked servers goes on after.
   reload: () => Promise<void>;
 }
 
@@ -31,16 +32,19 @@ export function useLinks(host: string, token: string): Links {
   // Only the newest read is shown.
   const latest = useRef(0);
 
-  const reload = useCallback(async () => {
+  const reload = useCallback(() => {
     const read = ++latest.current;
     setFailed(false);
-    try {
-      await readLinks(host, token, (next) => {
+    return new Promise<void>((done) => {
+      void readLinks(host, token, (next) => {
         if (latest.current === read) setLinks(next);
-      });
-    } catch {
-      if (latest.current === read) setFailed(true);
-    }
+        done();
+      })
+        .catch(() => {
+          if (latest.current === read) setFailed(true);
+        })
+        .finally(done);
+    });
   }, [host, token]);
 
   useEffect(() => {

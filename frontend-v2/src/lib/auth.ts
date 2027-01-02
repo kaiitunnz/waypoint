@@ -65,11 +65,13 @@ interface ConnectServer {
   typed: string;
   // Aborted once the person has left the form.
   left: AbortSignal;
+  // False to keep the sign-in and stay on the server in use.
+  show?: boolean;
 }
 
-// Signs in to the server at `url` and shows it. Where the person has left by then, the sign-in just
-// made is ended and nothing moves.
-export async function connectServer({ url, password, name, typed, left }: ConnectServer): Promise<void> {
+// Signs in to the server at `url` and, unless `show` is false, shows it. Where the person has left by
+// then, the sign-in just made is ended and nothing moves.
+export async function connectServer({ url, password, name, typed, left, show }: ConnectServer): Promise<void> {
   const signal = AbortSignal.timeout(CONNECT_TIMEOUT_MS);
   const token = await login(url, password, signal);
   // Where this read fails, the app makes it again once it shows the server.
@@ -78,7 +80,7 @@ export async function connectServer({ url, password, name, typed, left }: Connec
     void signOutToken(url, token);
     return;
   }
-  serverStore.signedIn({ url, token, info, name, typed });
+  serverStore.signedIn({ url, token, info, name, typed, show });
 }
 
 // The saved server as it stands now, for a caller that has waited since it rendered.

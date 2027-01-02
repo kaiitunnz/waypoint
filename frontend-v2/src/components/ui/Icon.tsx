@@ -53,6 +53,10 @@ export type IconName =
   | "tailscale"
   | "ssh"
   | "lock"
+  | "server"
+  | "arrow-right"
+  | "arrows-both"
+  | "arrow-broken"
   | "unlock"
   | "power"
   | "switch"
@@ -249,6 +253,15 @@ const PATHS: Record<IconName, ReactNode> = {
       <path d="M7.5 10l2.3 2.2-2.3 2.2M12.5 14.5h4" />
     </>
   ),
+  server: (
+    <>
+      <rect x="4" y="5" width="16" height="14" rx="2" />
+      <path d="M4 12h16M8 8.5h.01M8 15.5h.01" />
+    </>
+  ),
+  "arrow-right": <path d="M3 12h17m-5-5 5 5-5 5" />,
+  "arrows-both": <path d="M3 8h17m-4-4 4 4-4 4M21 16H4m4-4-4 4 4 4" />,
+  "arrow-broken": <path d="M3 12h5m8 0h5M13 8l-2 8" />,
   lock: (
     <>
       <rect x="5" y="11" width="14" height="9" rx="2" />

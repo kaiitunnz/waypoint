@@ -1,0 +1,129 @@
+.attempted {
+  margin-top: 10px;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: var(--f-code);
+}
+
+.repair {
+  padding: 14px 0 4px;
+}
+
+/* A touch sheet closes by its own ×, so its foot is the one action, full width. */
+@media not all and (hover: hover) and (pointer: fine) {
+  .cancel.cancel {
+    display: none;
+  }
+
+  .main {
+    flex: 1 1 auto;
+  }
+}
+
+.removeLink {
+  margin-right: auto;
+}
+
+.menuCheck {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 18px;
+}
+
+.menuName {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.menuStatus {
+  flex: none;
+  color: var(--muted);
+  font-size: var(--f-meta);
+}
+
+.notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 0 0;
+  color: var(--muted);
+}
+
+.notice > span:first-child:not(:only-child) {
+  margin: 6px 2px 0 3px;
+}
+
+.signIn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+}
+
+.signIn p {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: var(--f-meta);
+}
+
+.signIn svg {
+  flex: none;
+}
+
+.disclosure {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 46px;
+  font-weight: 600;
+  text-align: left;
+}
+
+.disclosure span {
+  flex: 1 1 auto;
+}
+
+.disclosure svg {
+  color: var(--faint);
+}
+
+.leg {
+  padding: 4px 0 8px;
+}
+
+.leg + .leg {
+  border-top: 1px solid var(--line);
+}
+
+.leg h3 {
+  margin: 4px 0 1px;
+  color: var(--text-strong);
+  font-size: var(--f-meta);
+}
+
+.waiting {
+  border-top: 1px solid var(--line);
+}
+
+.count {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.consequence {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .disclosure {
+    min-height: 44px;
+  }
+}

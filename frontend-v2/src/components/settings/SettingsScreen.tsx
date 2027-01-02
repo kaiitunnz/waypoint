@@ -78,7 +78,7 @@ export function SettingsScreen() {
               {group.title ? <p className={styles.scope}>{group.title}</p> : null}
               {group.sections.map((entry) => (
                 <section key={entry.id} id={entry.id} className={styles.section}>
-                  <h2 className={styles.title}>{entry.title}</h2>
+                  {entry.ownTitle ? null : <h2 className={styles.title}>{entry.title}</h2>}
                   <entry.Component />
                 </section>
               ))}

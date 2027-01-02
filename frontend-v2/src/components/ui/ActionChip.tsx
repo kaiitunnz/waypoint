@@ -1,4 +1,4 @@
-import type { AnchorHTMLAttributes, ButtonHTMLAttributes, ReactNode } from "react";
+import type { AnchorHTMLAttributes, ButtonHTMLAttributes, ReactNode, Ref } from "react";
 
 import { cx } from "@/lib/cx";
 
@@ -17,7 +17,7 @@ export function ActionChip({
   className,
   type = "button",
   ...rest
-}: ChipContent & ButtonHTMLAttributes<HTMLButtonElement>) {
+}: ChipContent & ButtonHTMLAttributes<HTMLButtonElement> & { ref?: Ref<HTMLButtonElement> }) {
   return (
     <button {...rest} type={type} className={cx(styles.chip, className)}>
       {icon ? <Icon name={icon} size={14} strokeWidth={2} /> : null}

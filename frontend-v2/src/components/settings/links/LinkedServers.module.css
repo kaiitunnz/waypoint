@@ -1,0 +1,275 @@
+.section {
+  margin-top: 20px;
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.head .title {
+  padding: 0;
+}
+
+.scope {
+  color: var(--muted);
+  font-size: var(--f-meta);
+}
+
+.old {
+  color: var(--muted);
+}
+
+.list {
+  --branch-inset: 16px;
+  --branch-glyph: 22px;
+  --branch-gap: 12px;
+  padding: 12px var(--branch-inset) 4px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-card);
+  background: var(--plane-raised);
+}
+
+.root {
+  display: grid;
+  grid-template-columns: var(--branch-glyph) minmax(0, 1fr);
+  align-items: start;
+  column-gap: var(--branch-gap);
+  min-height: 26px;
+  color: var(--text-strong);
+  font-family: var(--serif);
+  font-size: var(--f-head);
+  line-height: 22px;
+  overflow-wrap: anywhere;
+}
+
+.root > span {
+  display: grid;
+  place-items: center;
+  padding-top: 2px;
+  color: var(--faint);
+}
+
+.branches {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.branches li {
+  position: relative;
+}
+
+/* The trunk the branches hang from, which ends at the last one. */
+.branches li::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 10px;
+  width: 1px;
+  background: var(--line-strong);
+  pointer-events: none;
+}
+
+.branches li:last-child::before {
+  bottom: auto;
+  height: 22px;
+}
+
+.branches li + li {
+  border-top: 1px solid var(--line);
+}
+
+.branch {
+  display: grid;
+  grid-template-columns: var(--branch-glyph) minmax(0, 1fr) auto 16px;
+  align-items: start;
+  gap: var(--branch-gap);
+  width: 100%;
+  min-height: 58px;
+  padding: 12px 0;
+  text-align: left;
+}
+
+.path {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  height: 20px;
+  background: var(--plane-raised);
+  color: var(--muted);
+}
+
+.inward svg {
+  transform: rotate(180deg);
+}
+
+.label {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+
+.label strong {
+  color: var(--text-strong);
+  font-size: var(--f-body);
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+
+.meta,
+.time {
+  color: var(--muted);
+  font-size: var(--f-meta);
+  line-height: 20px;
+}
+
+.meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.needsYou {
+  color: var(--brass-text);
+}
+
+.time {
+  padding-right: 2px;
+  white-space: nowrap;
+}
+
+.untimed {
+  display: none;
+}
+
+.chev {
+  display: grid;
+  place-items: center;
+  height: 20px;
+  color: var(--faint);
+}
+
+.empty {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 16px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-card);
+  background: var(--plane-raised);
+}
+
+.empty h3 {
+  color: var(--text-strong);
+  font-family: var(--serif);
+  font-size: var(--f-head);
+}
+
+.empty p {
+  max-width: 43ch;
+  margin-top: 3px;
+  color: var(--muted);
+}
+
+.empty .first {
+  margin-top: 14px;
+}
+
+.figure {
+  display: flex;
+  align-items: center;
+  margin-top: 1px;
+  color: var(--muted);
+}
+
+.figure span {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-sm);
+}
+
+.figure i {
+  width: 16px;
+  border-top: 1px solid var(--line-strong);
+}
+
+@media (max-width: 440px) {
+  .list {
+    --branch-inset: 12px;
+    --branch-gap: 10px;
+  }
+
+  .empty {
+    gap: 12px;
+    padding: 14px;
+  }
+
+  .figure span {
+    width: 26px;
+    height: 26px;
+  }
+
+  .figure i {
+    width: 10px;
+  }
+}
+
+/* The chip's row is a tap target's height. */
+@media not all and (hover: hover) and (pointer: fine) {
+  .head:not(.bare) {
+    min-height: 44px;
+  }
+}
+
+@media (max-width: 899px) and (pointer: coarse) {
+  .section {
+    margin-top: 10px;
+  }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .branch:hover .label strong {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+
+  .branch:hover .chev {
+    color: var(--text-strong);
+  }
+}
+
+@media (hover: hover) and (pointer: fine) and (min-width: 900px) {
+  .branch {
+    grid-template-columns: var(--branch-glyph) minmax(0, 1fr) 82px 16px;
+    min-height: 44px;
+  }
+
+  .label {
+    grid-template-columns: minmax(105px, 0.72fr) minmax(0, 1fr);
+    align-items: baseline;
+    column-gap: 8px;
+  }
+
+  .path {
+    color: var(--faint);
+  }
+
+  .time {
+    text-align: right;
+  }
+
+  .untimed {
+    display: block;
+  }
+}

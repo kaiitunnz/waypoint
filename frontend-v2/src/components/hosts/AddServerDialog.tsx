@@ -27,16 +27,18 @@ interface AddServerDialogProps {
   start: SignInStart;
   onClose: () => void;
   onConnected: () => void;
+  // Keeps the server in use on screen after signing in, for a form that only needs the sign-in.
+  stay?: boolean;
 }
 
 // The sign-in to another server, over the one in use, which stays as it is until this succeeds.
-export function AddServerDialog({ start, onClose, onConnected }: AddServerDialogProps) {
+export function AddServerDialog({ start, onClose, onConnected, stay }: AddServerDialogProps) {
   const pointer = usePointerUI();
   const [recents] = useState(readRecentHosts);
   const { address, setAddress, url } = useAddress(start.url, recents);
   const { serverKey } = start;
   // Only a saved server's own name is filled in: a tailnet name would rename the server.
-  const { fields, connect, abandon, clearErrors } = useConnect(serverKey === undefined ? "" : start.name, onConnected);
+  const { fields, connect, abandon, clearErrors } = useConnect(serverKey === undefined ? "" : start.name, onConnected, { stay });
 
   const submit = (event: FormEvent) => {
     event.preventDefault();

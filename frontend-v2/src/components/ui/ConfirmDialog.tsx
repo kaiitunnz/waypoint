@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import { isAuthError } from "@waypoint/web-core/api";
 import { ConnectCancelled, errorSentence, refusalKind, titledSentence } from "@waypoint/web-core/errors";
@@ -19,12 +19,16 @@ export interface Refusal {
   detail: string;
   // Takes the person there, where there is one place to go.
   action?: { label: string; onSelect: () => void };
+  // Under the sentence, such as the address that did not answer.
+  note?: ReactNode;
 }
 
 interface ConfirmDialogProps {
   open: boolean;
   title: string;
   detail: string;
+  // Under the question's sentence, such as what confirming will cost.
+  note?: ReactNode;
   confirmLabel: string;
   busyLabel?: string;
   // Red unless the confirmation is of an ordinary action.
@@ -44,6 +48,7 @@ export function ConfirmDialog({
   open,
   title,
   detail,
+  note,
   confirmLabel,
   busyLabel,
   tone = "danger",
@@ -140,6 +145,7 @@ export function ConfirmDialog({
       }
     >
       <p className={styles.sentence}>{said?.detail ?? detail}</p>
+      {said ? (refusal?.note ?? null) : note}
       {/* There before a refusal, so assistive tech is watching when one arrives. */}
       <span className={styles.live} aria-live="assertive">
         <VisuallyHidden>{said ? `${said.title}. ${said.detail}` : ""}</VisuallyHidden>

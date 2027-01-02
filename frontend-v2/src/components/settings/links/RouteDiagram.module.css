@@ -1,0 +1,326 @@
+.diagram {
+  --route-inset: 14px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--r-card);
+  background: var(--plane-raised);
+}
+
+.endpoints {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 24px;
+  padding: 10px var(--route-inset) 3px;
+}
+
+.endpoint {
+  display: grid;
+  min-width: 0;
+}
+
+.far {
+  justify-items: end;
+  text-align: right;
+}
+
+.caption {
+  color: var(--muted);
+  font-size: var(--f-meta);
+  line-height: 20px;
+}
+
+.name {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  min-height: 36px;
+  padding: 6px 0;
+  color: var(--text-strong);
+}
+
+.farName {
+  flex-direction: row-reverse;
+}
+
+.glyph {
+  display: inline-grid;
+  flex: none;
+  padding-top: 2px;
+  color: var(--faint);
+}
+
+.picker {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 36px;
+  margin-right: -4px;
+  padding: 6px 8px;
+  border-radius: var(--r-sm);
+  background: var(--fill-quiet);
+  color: var(--text-strong);
+  text-align: left;
+}
+
+/* A taller target than the fill. */
+.picker::before {
+  content: "";
+  position: absolute;
+  inset: -4px 0;
+}
+
+.picker[aria-expanded="true"] {
+  background: var(--fill-raised);
+}
+
+.picker:disabled {
+  cursor: default;
+}
+
+.caret {
+  display: inline-grid;
+  flex: none;
+  padding-top: 3px;
+  color: var(--faint);
+}
+
+.picker:disabled .caret {
+  opacity: 0.55;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .picker:hover:not(:disabled) {
+    background: var(--fill-raised);
+  }
+}
+
+.serverTitle {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-family: var(--serif);
+  font-size: var(--f-head);
+  font-weight: 600;
+  line-height: 22px;
+}
+
+.lanes {
+  padding: 0 var(--route-inset) 10px;
+}
+
+.lane {
+  --wire: var(--field-line);
+  padding-top: 3px;
+}
+
+.lane + .lane {
+  margin-top: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.wireBox {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: 26px;
+}
+
+.wire {
+  position: absolute;
+  inset: 50% 1px auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 2px;
+  background: var(--wire);
+  transform: translateY(-50%);
+}
+
+.wire i {
+  width: 8px;
+  height: 8px;
+  border: 2px solid var(--wire);
+  border-radius: var(--r-pill);
+  background: var(--plane-raised);
+}
+
+.wire b {
+  position: absolute;
+  top: -4px;
+  right: 0;
+  width: 10px;
+  height: 10px;
+  border-top: 2px solid var(--wire);
+  border-right: 2px solid var(--wire);
+  transform: rotate(45deg);
+}
+
+/* The wire starts in a dot at the calling server and ends in a head at the one it reaches. */
+.out .wire i:nth-child(2),
+.in .wire i:first-child {
+  visibility: hidden;
+}
+
+.in .wire b {
+  right: auto;
+  left: 0;
+  transform: rotate(-135deg);
+}
+
+.off,
+.ended {
+  --wire: var(--line-strong);
+}
+
+.off .wire b,
+.ended .wire b {
+  display: none;
+}
+
+.off .wire i,
+.ended .wire i {
+  visibility: visible;
+}
+
+/* A way that is not there, or cannot be made, is a wire with a break in it. */
+.off .wire,
+.failed .wire,
+.ended .wire {
+  background: none;
+}
+
+.off .wire::before,
+.off .wire::after,
+.failed .wire::before,
+.failed .wire::after,
+.ended .wire::before,
+.ended .wire::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 8px;
+  width: calc(50% - 18px);
+  background: var(--wire);
+}
+
+.off .wire::after,
+.failed .wire::after,
+.ended .wire::after {
+  inset: 0 8px 0 auto;
+}
+
+/* The break is before the head, which still points at the server not reached. */
+.failed.out .wire::after {
+  right: 0;
+}
+
+.failed.in .wire::before {
+  left: 0;
+}
+
+.ended {
+  padding-bottom: 5px;
+}
+
+.ended .wire i {
+  border-color: var(--field-line);
+}
+
+.status {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding-inline: 8px;
+  background: var(--plane-raised);
+  color: var(--text);
+  font-size: var(--f-meta);
+  font-weight: 600;
+  line-height: 20px;
+}
+
+.reached .status svg {
+  color: var(--done);
+}
+
+.row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-height: 36px;
+}
+
+.words {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 8px 0;
+  line-height: 20px;
+}
+
+.words strong {
+  font-weight: 600;
+}
+
+/* The `@` stays with the name it marks. */
+.server {
+  display: inline-block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.grant {
+  color: var(--muted);
+}
+
+.grant .words {
+  font-size: var(--f-meta);
+}
+
+.idle .words {
+  color: var(--muted);
+}
+
+.control {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 44px;
+  min-height: 36px;
+}
+
+@media not all and (hover: hover) and (pointer: fine) {
+  .diagram {
+    --route-inset: 12px;
+  }
+
+  .endpoints {
+    gap: 12px;
+  }
+
+  .name,
+  .picker {
+    min-height: 40px;
+    gap: 6px;
+  }
+
+  .picker {
+    padding-inline: 6px;
+  }
+
+  .row {
+    gap: 10px;
+    min-height: 44px;
+  }
+
+  .words {
+    padding-block: 12px;
+  }
+
+  .control {
+    min-height: 44px;
+  }
+}

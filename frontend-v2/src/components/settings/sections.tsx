@@ -1,6 +1,7 @@
 import type { ComponentType } from "react";
 
 import { Appearance, SessionLists, TranscriptSettings } from "./DeviceSections";
+import { LinkedServers } from "./links/LinkedServers";
 import { ServerSettings } from "./ServerSettings";
 
 // Device sections are this browser's own choices; server sections belong to the backend
@@ -14,6 +15,8 @@ export interface SettingsSectionSpec {
   title: string;
   scope: SettingsScope;
   Component: ComponentType;
+  // The component draws its own heading, to put an action beside it.
+  ownTitle?: boolean;
 }
 
 // Each scope's sections show in this order.
@@ -22,6 +25,7 @@ export const SETTINGS_SECTIONS: SettingsSectionSpec[] = [
   { id: "session-lists", title: "Session lists", scope: "device", Component: SessionLists },
   { id: "transcript", title: "Transcript", scope: "device", Component: TranscriptSettings },
   { id: "general", title: "General", scope: "server", Component: ServerSettings },
+  { id: "links", title: "Linked servers", scope: "server", Component: LinkedServers, ownTitle: true },
 ];
 
 export const settingsSection = (id: string) => SETTINGS_SECTIONS.find((section) => section.id === id);

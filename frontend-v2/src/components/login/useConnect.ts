@@ -14,8 +14,8 @@ import { useAttempt } from "@/lib/useAttempt";
 // A sign-in form's Name, Password and Connect. The Name field shows `prefill` until edited. A
 // refusal is said at its field, and an address no server answers at in a toast. An attempt the
 // person leaves, by closing the form or through `abandon`, moves nothing; `onConnected` runs where
-// the form is still on screen after signing in.
-export function useConnect(prefill: string, onConnected?: () => void) {
+// the form is still on screen after signing in. With `stay`, the server in use stays on screen.
+export function useConnect(prefill: string, onConnected?: () => void, { stay = false }: { stay?: boolean } = {}) {
   const { toast, dismiss } = useToast();
   // Null until edited.
   const [typedName, setTypedName] = useState<string | null>(null);
@@ -51,7 +51,7 @@ export function useConnect(prefill: string, onConnected?: () => void) {
     dismiss("connect");
     const left = start();
     try {
-      await connectServer({ url, password, name, typed, left });
+      await connectServer({ url, password, name, typed, left, show: !stay });
       if (!left.aborted) onConnected?.();
     } catch (failure) {
       if (left.aborted) return;

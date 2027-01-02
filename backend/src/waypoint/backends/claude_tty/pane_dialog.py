@@ -174,6 +174,17 @@ _AUTO_MODE_TIP = (
     "Tip: auto mode handles these prompts for you — choose "
     '"switch to auto mode" below'
 )
+# The line above the question of a request that Claude blocks by itself after a
+# while, whitespace removed. The time in it counts down.
+_AUTO_BLOCK_RE = re.compile(
+    r"(?:⚠\ufe0f?)?ClaudeCodewillautomaticallyblockthisrequestin[\dhms:]+,"
+    r"toavoidholdingupanunattendedsession\.?"
+)
+# The same line without its time.
+AUTO_BLOCK_NOTE = (
+    "Claude Code will automatically block this request, "
+    "to avoid holding up an unattended session"
+)
 # The indent of an option's wrapped label or description.
 _OPTION_DETAIL_INDENT = " " * 5
 # Characters with no column of their own: marks on the character before, and
@@ -339,6 +350,9 @@ class ApprovalDialog:
     matchable: bool
     # The pane's width in columns; 0 when the dialog's top is cut off.
     width: int
+    # Claude blocks the request by itself unless it is answered in time. The line
+    # that says so is in none of the parts above: it changes every second.
+    auto_blocks: bool
 
     @property
     def path_rows(self) -> list[str]:
@@ -1159,9 +1173,8 @@ def parse_approval(screen: str) -> ApprovalDialog | None:
         lines, lambda line: _shows_any(line, *_APPROVAL_FOOTER_HINTS), question_idx
     )
     options = _numbered_run(_parse_options(lines[question_idx + 1 : footer_idx]))
-    width, heading, agent, matchable, header, body, extra = _split_dialog(
-        lines[:question_idx]
-    )
+    above, auto_blocks = _without_countdown(lines[:question_idx])
+    width, heading, agent, matchable, header, body, extra = _split_dialog(above)
     tool_name, target = _read_tool_target(heading, header, body, question)
 
     return ApprovalDialog(
@@ -1176,6 +1189,7 @@ def parse_approval(screen: str) -> ApprovalDialog | None:
         extra=extra,
         matchable=matchable,
         width=width,
+        auto_blocks=auto_blocks,
     )
 
 
@@ -1216,6 +1230,22 @@ def _read_heading(lines: list[str], start: int) -> tuple[str, str | None, int, b
     if agent is None or not _names_a_tool(title):
         return first.strip(), None, start + 1, False
     return title, agent.group(1), end, True
+
+
+def _without_countdown(lines: list[str]) -> tuple[list[str], bool]:
+    """The ``lines`` above a question without the countdown that may end them, and
+    whether it does."""
+    end = len(lines)
+    while end and not lines[end - 1].strip():
+        end -= 1
+    text = ""
+    for start in range(end - 1, -1, -1):
+        if not lines[start].strip() or len(text) > 2 * len(AUTO_BLOCK_NOTE):
+            break
+        text = _compact(unboxed(lines[start])) + text
+        if _AUTO_BLOCK_RE.fullmatch(text):
+            return lines[:start], True
+    return lines, False
 
 
 def _split_dialog(

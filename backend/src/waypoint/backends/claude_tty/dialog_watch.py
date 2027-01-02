@@ -731,7 +731,11 @@ class DialogWatcher:
                 verified=call is not None and call.confirmed,
                 subagent=dialog.agent,
                 diff_preview=preview,
-                notes=notes,
+                notes=(
+                    [*notes, pane_dialog.AUTO_BLOCK_NOTE]
+                    if dialog.auto_blocks
+                    else notes
+                ),
             )
 
     # ── plan approvals ──

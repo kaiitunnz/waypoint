@@ -18,6 +18,7 @@ from waypoint.schemas import (
     InboxQuestionOption,
 )
 
+SERVER_ID = "0123456789abcdef0123456789abcdef"
 BASE_URL = "https://wp.example.ts.net"
 
 
@@ -41,7 +42,11 @@ def _inbox_item(
 
 def _render(intent, preview_chars: int = 900) -> str:
     return render_message(
-        intent, public_base_url=BASE_URL, preview_chars=preview_chars, title_chars=160
+        intent,
+        public_base_url=BASE_URL,
+        server_id=SERVER_ID,
+        preview_chars=preview_chars,
+        title_chars=160,
     ).text
 
 
@@ -77,9 +82,13 @@ def test_inbox_markdown_question_approval_attachment() -> None:
     assert "Approve deploy" in text
     assert "Attachment: log.txt" in text
     msg = render_message(
-        intent, public_base_url=BASE_URL, preview_chars=900, title_chars=160
+        intent,
+        public_base_url=BASE_URL,
+        server_id=SERVER_ID,
+        preview_chars=900,
+        title_chars=160,
     )
-    assert msg.url == f"{BASE_URL}/inbox/item123"
+    assert msg.url == f"{BASE_URL}/inbox/item123?server={SERVER_ID}"
     assert msg.button_label == "Open inbox item"
 
 
@@ -138,6 +147,7 @@ def test_title_truncated_to_limit() -> None:
     msg = render_message(
         intent_from_inbox_item(item),
         public_base_url=BASE_URL,
+        server_id=SERVER_ID,
         preview_chars=900,
         title_chars=50,
     )
@@ -174,9 +184,13 @@ def test_event_intent_for_approval() -> None:
     assert intent is not None
     assert intent.dedupe_key == "event:sessX:approval:req9"
     msg = render_message(
-        intent, public_base_url=BASE_URL, preview_chars=900, title_chars=160
+        intent,
+        public_base_url=BASE_URL,
+        server_id=SERVER_ID,
+        preview_chars=900,
+        title_chars=160,
     )
-    assert msg.url == f"{BASE_URL}/session/sessX"
+    assert msg.url == f"{BASE_URL}/session/sessX?server={SERVER_ID}"
     assert msg.button_label == "Open session"
     assert "<b>Approval needed: Approve Bash</b>" in msg.text
     assert "Session: My Session" in msg.text
@@ -226,7 +240,11 @@ def test_link_never_contains_credentials() -> None:
     intent = intent_from_event(_event_with_interaction(env), session_title="Sess")
     assert intent is not None
     msg = render_message(
-        intent, public_base_url=BASE_URL, preview_chars=900, title_chars=160
+        intent,
+        public_base_url=BASE_URL,
+        server_id=SERVER_ID,
+        preview_chars=900,
+        title_chars=160,
     )
-    assert msg.url == f"{BASE_URL}/session/sessX"
-    assert "?" not in msg.url and "token" not in msg.url.lower()
+    assert msg.url == f"{BASE_URL}/session/sessX?server={SERVER_ID}"
+    assert "token" not in msg.url.lower()

@@ -203,6 +203,7 @@ class NotificationService:
         message = render_message(
             record.intent,
             public_base_url=self._settings.public_base_url or "",
+            server_id=self._storage.server_identity().id,
             preview_chars=self._settings.preview_chars,
             title_chars=self._settings.title_chars,
         )

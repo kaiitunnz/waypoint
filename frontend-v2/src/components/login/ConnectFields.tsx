@@ -1,8 +1,7 @@
 "use client";
 
+import { NameField, PasswordField } from "@/components/hosts/ServerFields";
 import { Button } from "@/components/ui/Button";
-
-import { NameField, PasswordField } from "./Fields";
 
 interface ConnectFieldsProps {
   // The Name field's text.

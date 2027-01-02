@@ -30,7 +30,7 @@ const SERVER_STATE: AuthState = { ready: false, host: "", token: "", notice: "",
 
 let cached: { from: ServersSnapshot; state: AuthState } | null = null;
 
-onTokenRefused((token) => serverStore.refused(token));
+onTokenRefused((token, url) => serverStore.refused(token, url));
 
 function notice(snapshot: ServersSnapshot): string {
   if (snapshot.gone) return "Signed out.";

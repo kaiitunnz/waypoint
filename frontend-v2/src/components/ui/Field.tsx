@@ -30,6 +30,15 @@ export function Field({ label, htmlFor, children, className, staged }: FieldProp
   );
 }
 
+// A field's own error, under its control.
+export function FieldError({ children }: { children: ReactNode }) {
+  return (
+    <p className={styles.error} role="alert">
+      {children}
+    </p>
+  );
+}
+
 interface TextInputProps extends InputHTMLAttributes<HTMLInputElement> {
   ref?: Ref<HTMLInputElement>;
   mono?: boolean;

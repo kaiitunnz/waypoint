@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 
 import { isNoAnswer } from "@waypoint/web-core/api";
 import { errorSentence } from "@waypoint/web-core/errors";
@@ -9,6 +9,7 @@ import { isServerName, SERVER_NAME_RULE } from "@waypoint/web-core/serverName";
 import { useToast } from "@/components/ui/Toast";
 import { connectServer } from "@/lib/auth";
 import { unreachableSentence } from "@/lib/probe";
+import { useAttempt } from "@/lib/useAttempt";
 
 // A sign-in form's Name, Password and Connect. The Name field shows `prefill` until edited. A
 // refusal is said at its field, and an address no server answers at in a toast. An attempt the
@@ -19,21 +20,14 @@ export function useConnect(prefill: string, onConnected?: () => void) {
   // Null until edited.
   const [typedName, setTypedName] = useState<string | null>(null);
   const [password, setPassword] = useState("");
-  const [busy, setBusy] = useState(false);
   const [nameError, setNameError] = useState("");
   const [passwordError, setPasswordError] = useState("");
-  const attempt = useRef<AbortController | null>(null);
-  useEffect(() => () => attempt.current?.abort(), []);
+  const { busy, start, abandon, finish } = useAttempt();
   const serverName = typedName ?? prefill;
 
   function clearErrors() {
     setNameError("");
     setPasswordError("");
-  }
-
-  function abandon() {
-    attempt.current?.abort();
-    setBusy(false);
   }
 
   // Starts the form over for another address.
@@ -54,22 +48,20 @@ export function useConnect(prefill: string, onConnected?: () => void) {
       setNameError(SERVER_NAME_RULE);
       return;
     }
-    setBusy(true);
     dismiss("connect");
-    const leaving = new AbortController();
-    attempt.current = leaving;
+    const left = start();
     try {
-      await connectServer({ url, password, name, typed, left: leaving.signal });
-      if (!leaving.signal.aborted) onConnected?.();
+      await connectServer({ url, password, name, typed, left });
+      if (!left.aborted) onConnected?.();
     } catch (failure) {
-      if (leaving.signal.aborted) return;
+      if (left.aborted) return;
       if (isNoAnswer(failure)) {
         toast({ key: "connect", message: unreachableSentence(url), tone: "error" });
       } else {
         setPasswordError(errorSentence(failure, "Login failed"));
       }
     } finally {
-      if (!leaving.signal.aborted) setBusy(false);
+      finish(left);
     }
   }
 

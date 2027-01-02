@@ -41,7 +41,7 @@ describe("asking a saved server", () => {
     answers(json({ detail: "no" }, 401));
 
     expect((await checkServer(server, "http")).reach).toBe("reachable");
-    expect(refused).toHaveBeenCalledWith("t");
+    expect(refused).toHaveBeenCalledWith("t", `${server.url}/api/server`);
     stop();
   });
 

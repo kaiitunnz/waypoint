@@ -56,7 +56,7 @@ export function ServerDownDialog({ name, needsHttps, onRetry, onReached, onEdit,
       open
       title={`Can't connect to ${name}`}
       onClose={onClose}
-      // Asking again does not help an address the page cannot call, so editing it leads there.
+      // Asking again does not help an address the page cannot call, so there Edit takes Enter.
       onSubmit={needsHttps ? onEdit : busy ? undefined : () => void retry()}
       footer={
         <>

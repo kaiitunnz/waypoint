@@ -140,7 +140,7 @@ describe("a socket the server closes", () => {
       },
     );
     const refused: string[] = [];
-    const stop = onTokenRefused((token) => refused.push(token));
+    const stop = onTokenRefused((token, url) => refused.push(`${token} at ${url}`));
     connectSessionsSocket("http://h", "list", () => {});
     connectTerminalSocket("http://h", "terminal", "s1", { onChunk: () => {} });
     for (const socket of sockets) socket.onclose?.({ code });
@@ -148,8 +148,8 @@ describe("a socket the server closes", () => {
     return refused;
   };
 
-  it("for its sign-in reports the token it was opened with", () => {
-    expect(closeWith(4401)).toEqual(["list", "terminal"]);
+  it("for its sign-in reports the token it was opened with, and the server's address", () => {
+    expect(closeWith(4401)).toEqual(["list at http://h", "terminal at http://h"]);
   });
 
   it("for any other reason reports nothing", () => {

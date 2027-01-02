@@ -1,14 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import { createServerStore, type ServerStoreOptions } from "./servers";
-import { MemoryStorage as Fake } from "./test-helpers";
+import { MemoryStorage } from "./test-helpers";
 import type { ServerInfo } from "./types";
-
-class MemoryStorage extends Fake implements Storage {
-  clear() {
-    this.data.clear();
-  }
-}
 
 const A = "http://100.101.12.7:8787";
 const B = "http://100.84.3.19:8787";
@@ -230,7 +224,7 @@ describe("one server, one entry", () => {
     const store = tab();
     signIn(store, A, "ta");
     signIn(store, B, "tb", info("a"));
-    store.refused("tb");
+    store.refused("tb", B);
 
     store.identify("ta", info("a"));
 
@@ -391,7 +385,7 @@ describe("a refused sign-in", () => {
     const b = signIn(store, B, "tb", info("b"));
 
     // A late answer from the server left for B.
-    store.refused("ta");
+    store.refused("ta", A);
 
     expect(store.getSnapshot()).toMatchObject({ host: B, token: "tb" });
     expect(store.getSnapshot().servers.map((server) => server.token)).toEqual(["", "tb"]);
@@ -404,7 +398,7 @@ describe("a refused sign-in", () => {
     const store = tab();
     const a = signIn(store, A, "ta", info("a"));
 
-    store.refused("ta");
+    store.refused("ta", A);
 
     expect(store.getSnapshot()).toMatchObject({ token: "", gone: false });
     expect(store.getSnapshot().current?.key).toBe(a.key);
@@ -417,7 +411,7 @@ describe("a refused sign-in", () => {
     signIn(store, A, "old", info("a"));
     signIn(store, A, "new", info("a"));
 
-    store.refused("old");
+    store.refused("old", A);
 
     expect(store.getSnapshot().token).toBe("new");
   });
@@ -504,6 +498,34 @@ describe("a server that moves", () => {
     store.move(b.key, A, "tb");
 
     expect(store.getSnapshot()).toMatchObject({ host: A, token: "tb", current: { key: b.key }, servers: [{ key: b.key }] });
+    expect(tab().getSnapshot().current?.key).toBe(b.key);
+  });
+
+  it("leaves a tab on its own server when another one moves", () => {
+    const { tab } = device();
+    const store = tab();
+    signIn(store, A, "ta", info("a"));
+    const b = signIn(store, B, "tb", info("b"));
+    store.switchTo(store.getSnapshot().servers[0].key);
+
+    expect(store.move(b.key, C, "tb", "gpu-box")).toBe(false);
+
+    expect(store.getSnapshot()).toMatchObject({ host: A, token: "ta" });
+    expect(store.takeRename("tb", info("b"))).toBeNull();
+  });
+
+  it("holds the name for the tab it mounts afresh, and for no other", () => {
+    const { tab } = device();
+    const first = tab();
+    const a = signIn(first, A, "ta", info("a"));
+    const second = tab();
+    second.getSnapshot();
+
+    expect(first.move(a.key, C, "ta", "desk")).toBe(true);
+    expect(first.takeRename("ta", info("a"))).toBe("desk");
+    // The other tab is still at the address it moves the server back to.
+    expect(second.move(a.key, A, "ta", "desk")).toBe(false);
+    expect(second.takeRename("ta", info("a"))).toBeNull();
   });
 
   it("leaves another tab at the old address with the sign-in it had there", () => {
@@ -541,9 +563,25 @@ describe("a server that moves", () => {
     first.move(a.key, C, "new");
     second.getSnapshot();
 
-    second.refused("old");
+    second.refused("old", A);
 
     expect(second.getSnapshot()).toMatchObject({ host: A, token: "" });
     expect(first.getSnapshot()).toMatchObject({ host: C, token: "new" });
+  });
+
+  it("keeps its sign-in where whatever took the old address refuses it", () => {
+    const { tab, keys } = device();
+    const first = tab();
+    const a = signIn(first, A, "ta", info("a"));
+    const second = tab();
+    second.getSnapshot();
+    first.move(a.key, C, "ta");
+    second.getSnapshot();
+
+    second.refused("ta", `${A}/api/server`);
+
+    expect(second.getSnapshot()).toMatchObject({ host: A, token: "" });
+    expect(first.getSnapshot()).toMatchObject({ host: C, token: "ta" });
+    expect(keys).toEqual({ host: C, token: "ta" });
   });
 });

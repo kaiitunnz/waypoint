@@ -1,18 +1,8 @@
 "use client";
 
-import { useId, type ReactNode } from "react";
+import { useId } from "react";
 
-import { Field, PasswordInput, TextInput } from "@/components/ui/Field";
-
-import styles from "./Fields.module.css";
-
-export function FieldError({ children }: { children: ReactNode }) {
-  return (
-    <p className={styles.error} role="alert">
-      {children}
-    </p>
-  );
-}
+import { Field, FieldError, PasswordInput, TextInput } from "@/components/ui/Field";
 
 interface FieldProps {
   value: string;
@@ -21,7 +11,6 @@ interface FieldProps {
   autoFocus?: boolean;
 }
 
-// A server's name, on the forms that sign in to one or edit one.
 export function NameField({ value, onChange, error, autoFocus, placeholder }: FieldProps & { placeholder?: string }) {
   const id = useId();
   return (
@@ -42,7 +31,6 @@ export function NameField({ value, onChange, error, autoFocus, placeholder }: Fi
   );
 }
 
-// A server's password.
 export function PasswordField({ value, onChange, error, autoFocus }: FieldProps) {
   const id = useId();
   return (

@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { fetchServerInfo } from "@waypoint/web-core/api";
 import { useBackendCatalog, type BackendCatalog } from "@waypoint/web-core/backends";
@@ -69,13 +69,6 @@ export function useShellData(): ShellData {
 // What the server says of itself, which the device's list records.
 function useServerInfo(host: string, token: string): ServerInfo | null {
   const [server, setServer] = useState<ServerInfo | null>(null);
-  const record = useCallback(
-    (info: ServerInfo) => {
-      serverStore.identify(token, info);
-      setServer(info);
-    },
-    [token],
-  );
   const giveName = useGiveServerName();
   useEffect(() => {
     let active = true;
@@ -83,14 +76,17 @@ function useServerInfo(host: string, token: string): ServerInfo | null {
       // Unread, the list keeps what it had, and the next visit asks again.
       .catch(() => undefined)
       .then((info) => {
-        if (active && info) record(info);
+        if (active && info) {
+          serverStore.identify(token, info);
+          setServer(info);
+        }
         const typed = serverStore.takeRename(token, info);
-        if (typed) void giveName(host, token, typed, record);
+        if (typed) void giveName(host, token, typed);
       });
     return () => {
       active = false;
     };
-  }, [host, token, record, giveName]);
+  }, [host, token, giveName]);
   return server;
 }
 

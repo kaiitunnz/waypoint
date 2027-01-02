@@ -7,8 +7,7 @@ import { useBackendProbe } from "@waypoint/web-core/hooks/useBackendProbe";
 import { pageDevice, portForHost } from "@waypoint/web-core/hostPicker";
 import type { RecentHost } from "@waypoint/web-core/recentHosts";
 
-import { Field, TextInput } from "@/components/ui/Field";
-import { FieldError } from "@/components/login/Fields";
+import { Field, FieldError, TextInput } from "@/components/ui/Field";
 import { PROBE_LABEL } from "@/lib/probe";
 
 import styles from "./AddressField.module.css";
@@ -36,21 +35,19 @@ export function AddressField({ address, url, onChange, error, autoFocus }: Addre
   const probe = useBackendProbe(url);
   return (
     <>
-      <div>
-        <Field label="Address" htmlFor={id}>
-          <TextInput
-            id={id}
-            mono
-            autoComplete="off"
-            placeholder="name, name:port or URL"
-            data-autofocus={autoFocus || undefined}
-            aria-invalid={error ? true : undefined}
-            value={address}
-            onChange={(event) => onChange(event.target.value)}
-          />
-        </Field>
+      <Field label="Address" htmlFor={id}>
+        <TextInput
+          id={id}
+          mono
+          autoComplete="off"
+          placeholder="name, name:port or URL"
+          data-autofocus={autoFocus || undefined}
+          aria-invalid={error ? true : undefined}
+          value={address}
+          onChange={(event) => onChange(event.target.value)}
+        />
         {error ? <FieldError>{error}</FieldError> : <p className={styles.example}>e.g. https://build-box.tailnet.ts.net:8787</p>}
-      </div>
+      </Field>
       <p className={styles.used} role="status">
         {url ? (
           <>

@@ -99,25 +99,25 @@ export class ApiError extends Error {
   }
 }
 
-// Who is told of a sign-in a server refused, with the token it refused.
-const tokenRefusedListeners = new Set<(token: string) => void>();
+// Who is told of a sign-in a server refused, with its token and the address it was refused at.
+const tokenRefusedListeners = new Set<(token: string, url: string) => void>();
 
-export function onTokenRefused(listener: (token: string) => void): () => void {
+export function onTokenRefused(listener: (token: string, url: string) => void): () => void {
   tokenRefusedListeners.add(listener);
   return () => tokenRefusedListeners.delete(listener);
 }
 
-function tokenRefused(token: string): void {
-  for (const listener of tokenRefusedListeners) listener(token);
+function tokenRefused(token: string, url: string): void {
+  for (const listener of tokenRefusedListeners) listener(token, url);
 }
 
-// The API calls go through here, so a refused sign-in is reported with the token it used,
-// whichever screen asked and whichever server is on screen by then.
+// The API calls go through here, so a refused sign-in is reported with the token and the address it
+// used, whichever screen asked and whichever server is on screen by then.
 export async function request(input: string, init?: RequestInit): Promise<Response> {
   const response = await fetch(input, init);
   if (response.status === 401) {
     const bearer = new Headers(init?.headers).get("Authorization");
-    if (bearer?.startsWith("Bearer ")) tokenRefused(bearer.slice("Bearer ".length));
+    if (bearer?.startsWith("Bearer ")) tokenRefused(bearer.slice("Bearer ".length), input);
   }
   return response;
 }
@@ -2366,7 +2366,7 @@ function openSocket(host: string, token: string, path: string, handlers: SocketH
   };
   socket.onclose = (event) => {
     if (event.code === 4401) {
-      tokenRefused(token);
+      tokenRefused(token, host);
       handlers.onAuthFailure?.();
       return;
     }
@@ -2608,7 +2608,7 @@ export function connectTerminalSocket(
   };
   socket.onclose = (event) => {
     if (event.code === 4401) {
-      tokenRefused(token);
+      tokenRefused(token, host);
       handlers.onAuthFailure?.();
       return;
     }

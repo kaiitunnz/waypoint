@@ -309,7 +309,7 @@ export function createServerStore({
     adopt();
     // `typed` is given to the server after the sign-in; one too old to keep a name takes it on this
     // device only.
-    if (typed && typed !== info?.name) holdRename(token, typed);
+    if (typed && typed !== info?.name) renames.set(token, typed);
     const { server, stayed } = update((state) => {
       const known =
         (info ? state.servers.find((server) => server.id === info.id) : undefined) ??
@@ -340,10 +340,11 @@ export function createServerStore({
   }
 
   // Takes the server `key` to another address, with the sign-in that holds there. Another entry at
-  // that address leaves the list, as at a sign-in.
-  function move(key: string, url: string, token: string): void {
+  // that address leaves the list, as at a sign-in. Where the move mounts this tab afresh, the name
+  // `typed` is held for the new tree to give the server, and the answer is true.
+  function move(key: string, url: string, token: string, typed = ""): boolean {
     adopt();
-    const shown = readTab()?.key;
+    const tab = readTab();
     const moved = update((state) => {
       const server = state.servers.find((entry) => entry.key === key);
       if (!server) return null;
@@ -355,28 +356,27 @@ export function createServerStore({
       if (!state.servers.some((entry) => entry.key === state.last)) state.last = key;
       return { from, name: server.name, replaced: replaced.map((entry) => entry.key) };
     });
-    if (!moved) return;
+    if (!moved) return false;
     forget(url);
     unremember(moved.from);
     remember({ url, name: moved.name });
-    // The tab that shows it, or the entry it replaced, follows it.
-    if (shown !== undefined && (shown === key || moved.replaced.includes(shown))) writeTab({ key, url, token });
+    // A tab showing the server, or the entry it replaced, follows it.
+    const follows = tab !== null && (tab.key === key || moved.replaced.includes(tab.key));
+    const held = typed !== "" && follows && (tab.key !== key || tab.url !== url);
+    if (follows) writeTab({ key, url, token });
+    if (held) renames.set(token, typed);
     mirror();
     emit();
+    return held;
   }
 
   // Names a server on this device alone, for one too old to keep a name.
-  function rename(key: string, name: string): void {
+  function renameLocally(key: string, name: string): void {
     update((state) => {
       const server = state.servers.find((entry) => entry.key === key);
       if (server) server.name = name;
     });
     emit();
-  }
-
-  // Keeps a name until the server signed in with `token` can be given it.
-  function holdRename(token: string, name: string): void {
-    renames.set(token, name);
   }
 
   // The name to give the server signed in with `token`, answered once. `info` is what it says of
@@ -431,21 +431,23 @@ export function createServerStore({
     return { url: server.url, token: server.token };
   }
 
-  // A server refused the sign-in `token`. Tokens are random per sign-in, so an answer that comes
-  // late, or from another server, signs nothing else out.
-  function refused(token: string): void {
+  // A server refused the sign-in `token` at `url`. Only what holds that token for that address is
+  // signed out, so a late answer, or one from whatever has taken an address a server moved from,
+  // signs nothing else out.
+  function refused(token: string, url: string): void {
     if (!token) return;
+    const holds = (entry: { url: string; token: string }) => entry.token === token && sameOrigin(entry.url, url);
     update((state) => {
-      const server = state.servers.find((entry) => entry.token === token);
+      const server = state.servers.find(holds);
       if (server) server.token = "";
     });
     const tab = readTab();
-    if (tab?.token === token) writeTab({ ...tab, token: "" });
-    if (single.token() === token) single.clearToken();
+    if (tab && holds(tab)) writeTab({ ...tab, token: "" });
+    if (holds({ url: single.host(), token: single.token() })) single.clearToken();
     emit();
   }
 
-  return { getSnapshot, subscribe, switchTo, signedIn, move, rename, holdRename, takeRename, identify, signOut, refused };
+  return { getSnapshot, subscribe, switchTo, signedIn, move, renameLocally, takeRename, identify, signOut, refused };
 }
 
 export type ServerStore = ReturnType<typeof createServerStore>;

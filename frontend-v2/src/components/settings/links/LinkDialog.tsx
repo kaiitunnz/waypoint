@@ -71,7 +71,6 @@ export function LinkDialog({ link, here, surroundings, reload, onClose, onRemove
     : null;
 
   const [changing, setChanging] = useState<{ way: LinkWayName; key: LaneSwitch } | null>(null);
-  const [failedWay, setFailedWay] = useState<LinkWayName | null>(null);
   const [unreached, setUnreached] = useState<UnreachedAddress | null>(null);
   // The address being edited, and whether saving it turns its way on.
   const [editing, setEditing] = useState<{ way: LinkWayName; start: string; turnOn: boolean } | null>(null);
@@ -126,7 +125,6 @@ export function LinkDialog({ link, here, surroundings, reload, onClose, onRemove
   async function change(way: LinkWayName, key: LaneSwitch, run: () => Promise<void>) {
     pressed.current = document.activeElement as HTMLElement | null;
     failure.clear();
-    setFailedWay(null);
     setChanging({ way, key });
     try {
       await run();
@@ -155,13 +153,11 @@ export function LinkDialog({ link, here, surroundings, reload, onClose, onRemove
     const grants = remembered.current[way] ?? NEW_WAY;
     const addresses = way === "outgoing" ? { thereAt: address, hereAt: host } : { thereAt: otherUrl ?? "", hereAt: address };
     failure.clear();
-    setFailedWay(null);
     setChanging({ way, key: "access" });
     try {
       const wrong = await unreachedAddress(hereEnd, thereEnd, [way], addresses);
       if (wrong) {
         setUnreached(wrong);
-        setFailedWay(way);
         return;
       }
       await makeLink(hereEnd, thereEnd, { [way]: { read: grants.read, reopen: grants.reopen } }, addresses);
@@ -261,13 +257,12 @@ export function LinkDialog({ link, here, surroundings, reload, onClose, onRemove
   const lane = (way: LinkWayName): Lane => {
     const view = linkWayView(link, way, signedIn);
     const busy = changing !== null;
-    const broken = failedWay === way;
     const signInFirst = `Sign in to ${link.name} to change this`;
     return {
       on: view.on,
       read: view.read,
       reopen: view.reopen,
-      wire: broken ? "failed" : changing?.way === way ? (changing.key === "access" && !view.on ? "checking" : "applying") : null,
+      wire: changing?.way === way ? (changing.key === "access" && !view.on ? "checking" : "applying") : null,
       disabled: {
         access: busy || (!view.switchable && signInFirst),
         read: busy || (!view.grantable && (view.on ? signInFirst : true)),
@@ -411,10 +406,7 @@ export function LinkDialog({ link, here, surroundings, reload, onClose, onRemove
             setEditing({ way: unreached.way, start: unreached.address, turnOn: true });
             setUnreached(null);
           }}
-          onClose={() => {
-            setUnreached(null);
-            setFailedWay(null);
-          }}
+          onClose={() => setUnreached(null)}
         />
       ) : null}
       {editing ? (
@@ -427,10 +419,7 @@ export function LinkDialog({ link, here, surroundings, reload, onClose, onRemove
             void turnOn(editing.way, address);
             return null;
           }}
-          onClose={() => {
-            setEditing(null);
-            setFailedWay(null);
-          }}
+          onClose={() => setEditing(null)}
         />
       ) : null}
       {signing ? <AddServerDialog stay start={signing} onClose={() => setSigning(null)} onConnected={() => setSigning(null)} /> : null}

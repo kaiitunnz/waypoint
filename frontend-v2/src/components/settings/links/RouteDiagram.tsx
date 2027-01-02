@@ -88,7 +88,9 @@ export function RouteDiagram({ from, to, picker, lanes, onToggle }: RouteDiagram
                 className={cx(
                   styles.lane,
                   way === "outgoing" ? styles.out : styles.in,
-                  broken ? styles.failed : !lane.on && lane.wire !== "checking" && styles.off,
+                  // A way being switched on stays drawn as off until it is there.
+                  broken ? styles.failed : !lane.on && styles.off,
+                  lane.wire === "checking" && styles.checking,
                   lane.wire === "reached" && styles.reached,
                 )}
               >

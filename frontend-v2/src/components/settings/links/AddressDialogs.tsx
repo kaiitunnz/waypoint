@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { unreachedSentence, type UnreachedAddress } from "@waypoint/web-core/links";
 
@@ -48,9 +48,16 @@ interface AddressFieldProps {
 // Where one server calls the other, which only the calling server keeps.
 export function LinkAddressField({ caller, reached, value, onChange, error, autoFocus }: AddressFieldProps) {
   const id = useId();
+  const input = useRef<HTMLInputElement>(null);
+  // From an effect: a dialog closing in the same commit returns the focus to its opener in one,
+  // after the `autoFocus` attribute has acted.
+  useEffect(() => {
+    if (autoFocus) input.current?.focus();
+  }, [autoFocus]);
   return (
     <Field label={`Address ${caller} uses for ${reached}`} htmlFor={id}>
       <TailInput
+        ref={input}
         id={id}
         mono
         type="url"

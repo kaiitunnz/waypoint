@@ -177,6 +177,10 @@
   --wire: var(--line-strong);
 }
 
+.checking {
+  --wire: var(--field-line);
+}
+
 .off .wire b,
 .ended .wire b {
   display: none;

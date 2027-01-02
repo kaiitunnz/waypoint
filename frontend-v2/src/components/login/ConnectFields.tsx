@@ -1,11 +1,8 @@
 "use client";
 
-import { useId } from "react";
-
 import { Button } from "@/components/ui/Button";
-import { Field, PasswordInput, TextInput } from "@/components/ui/Field";
 
-import styles from "./ConnectFields.module.css";
+import { NameField, PasswordField } from "./Fields";
 
 interface ConnectFieldsProps {
   // The Name field's text.
@@ -36,44 +33,10 @@ export function ConnectFields({
   canConnect,
   onRemove,
 }: ConnectFieldsProps) {
-  const nameId = useId();
-  const passwordId = useId();
   return (
     <>
-      <Field label="Name" htmlFor={nameId}>
-        <TextInput
-          id={nameId}
-          autoComplete="off"
-          autoCapitalize="none"
-          spellCheck={false}
-          placeholder="Optional"
-          aria-invalid={nameError ? true : undefined}
-          value={serverName}
-          onChange={(event) => onServerNameChange(event.target.value)}
-        />
-        {nameError ? (
-          <p className={styles.error} role="alert">
-            {nameError}
-          </p>
-        ) : null}
-      </Field>
-      <Field label="Password" htmlFor={passwordId}>
-        <PasswordInput
-          id={passwordId}
-          name="password"
-          autoComplete="current-password"
-          autoFocus={autoFocusPassword}
-          data-autofocus={autoFocusPassword || undefined}
-          aria-invalid={passwordError ? true : undefined}
-          value={password}
-          onChange={(event) => onPasswordChange(event.target.value)}
-        />
-        {passwordError ? (
-          <p className={styles.error} role="alert">
-            {passwordError}
-          </p>
-        ) : null}
-      </Field>
+      <NameField value={serverName} onChange={onServerNameChange} error={nameError} placeholder="Optional" />
+      <PasswordField value={password} onChange={onPasswordChange} error={passwordError} autoFocus={autoFocusPassword} />
       <Button variant="primary" block type="submit" busy={busy} disabled={!password || !canConnect}>
         {busy ? "Connecting" : "Connect"}
       </Button>

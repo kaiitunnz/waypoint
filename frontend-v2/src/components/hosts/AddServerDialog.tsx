@@ -1,21 +1,18 @@
 "use client";
 
-import { useId, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 
-import { addressText, addressUrl } from "@waypoint/web-core/backendAddress";
-import { useBackendProbe } from "@waypoint/web-core/hooks/useBackendProbe";
-import { describeHost, pageDevice, portForHost } from "@waypoint/web-core/hostPicker";
+import { describeHost } from "@waypoint/web-core/hostPicker";
 import { readRecentHosts } from "@waypoint/web-core/recentHosts";
 
 import { ConnectFields } from "@/components/login/ConnectFields";
 import { useConnect } from "@/components/login/useConnect";
 import { Dialog } from "@/components/ui/Dialog";
-import { Field, TextInput } from "@/components/ui/Field";
 import { signOutServer } from "@/lib/auth";
 import { usePointerUI } from "@/lib/layout";
-import { PROBE_LABEL } from "@/lib/probe";
 
-import styles from "./AddServerDialog.module.css";
+import { AddressField, useAddress } from "./AddressField";
+import styles from "./ServerForm.module.css";
 
 export interface SignInStart {
   // The address to fill in; "" from "Add server".
@@ -35,13 +32,8 @@ interface AddServerDialogProps {
 // The sign-in to another server, over the one in use, which stays as it is until this succeeds.
 export function AddServerDialog({ start, onClose, onConnected }: AddServerDialogProps) {
   const pointer = usePointerUI();
-  const addressId = useId();
   const [recents] = useState(readRecentHosts);
-  const { protocol } = pageDevice();
-  const portFor = (hostname: string) => portForHost([hostname], recents);
-  const [address, setAddress] = useState(() => (start.url ? addressText(start.url, protocol, portFor) : ""));
-  const url = addressUrl(address, protocol, portFor);
-  const probe = useBackendProbe(url);
+  const { address, setAddress, url } = useAddress(start.url, recents);
   const { serverKey } = start;
   // Only a saved server's own name is filled in: a tailnet name would rename the server.
   const { fields, connect, abandon, clearErrors } = useConnect(serverKey === undefined ? "" : start.name, onConnected);
@@ -62,34 +54,16 @@ export function AddServerDialog({ start, onClose, onConnected }: AddServerDialog
   return (
     <Dialog open onClose={onClose} title={start.name ? `Sign in to ${start.name}` : "Add server"}>
       <form className={styles.form} onSubmit={submit}>
-        <div>
-          <Field label="Address" htmlFor={addressId}>
-            <TextInput
-              id={addressId}
-              mono
-              autoComplete="off"
-              placeholder="name, name:port or URL"
-              data-autofocus={(pointer && !start.url) || undefined}
-              value={address}
-              onChange={(event) => {
-                setAddress(event.target.value);
-                abandon();
-                clearErrors();
-              }}
-            />
-          </Field>
-          <p className={styles.example}>e.g. https://build-box.tailnet.ts.net:8787</p>
-        </div>
-        <p className={styles.used} role="status">
-          {url ? (
-            <>
-              <span className="mono">{url}</span>
-              <span className={styles.state} data-state={probe}>
-                {PROBE_LABEL[probe]}
-              </span>
-            </>
-          ) : null}
-        </p>
+        <AddressField
+          address={address}
+          url={url}
+          autoFocus={pointer && !start.url}
+          onChange={(text) => {
+            setAddress(text);
+            abandon();
+            clearErrors();
+          }}
+        />
         <ConnectFields {...fields} autoFocusPassword={pointer && Boolean(start.url)} canConnect={url !== null} onRemove={remove} />
       </form>
     </Dialog>

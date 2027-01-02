@@ -17,23 +17,29 @@ interface ServerDownDialogProps {
   onRetry: () => Promise<boolean>;
   // Runs where a retry reached it and the dialog is still open.
   onReached: () => void;
+  onEdit: () => void;
   onClose: () => void;
 }
 
 // What the dialog says of one server, and does for it.
 export type ServerDown = Omit<ServerDownDialogProps, "onClose">;
 
-export function serverDown(server: SavedServer, { reach, recheck }: ServerChecks, onReached: () => void): ServerDown {
+export function serverDown(
+  server: SavedServer,
+  { reach, recheck }: ServerChecks,
+  { onReached, onEdit }: Pick<ServerDown, "onReached" | "onEdit">,
+): ServerDown {
   return {
     name: server.name,
     needsHttps: reach.get(server.key) === "needs-https",
     onRetry: async () => (await recheck(server)) === "reachable",
     onReached,
+    onEdit,
   };
 }
 
 // Why a saved server cannot be switched to.
-export function ServerDownDialog({ name, needsHttps, onRetry, onReached, onClose }: ServerDownDialogProps) {
+export function ServerDownDialog({ name, needsHttps, onRetry, onReached, onEdit, onClose }: ServerDownDialogProps) {
   const [busy, setBusy] = useState(false);
   const mounted = useMountedRef();
 
@@ -50,11 +56,15 @@ export function ServerDownDialog({ name, needsHttps, onRetry, onReached, onClose
       open
       title={`Can't connect to ${name}`}
       onClose={onClose}
-      onSubmit={needsHttps || busy ? undefined : () => void retry()}
+      // Asking again does not help an address the page cannot call, so editing it leads there.
+      onSubmit={needsHttps ? onEdit : busy ? undefined : () => void retry()}
       footer={
         <>
           <Button variant="text" onClick={onClose}>
             Close
+          </Button>
+          <Button variant={needsHttps ? "primary" : "secondary"} onClick={onEdit}>
+            Edit
           </Button>
           {needsHttps ? null : (
             <Button variant="primary" busy={busy} onClick={() => void retry()}>

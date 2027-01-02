@@ -11,6 +11,7 @@ import { useShellData } from "@/lib/shell-data";
 import { sshLamp } from "@/lib/ssh";
 
 import { AddServerDialog } from "./AddServerDialog";
+import { EditServerDialog } from "./EditServerDialog";
 import { ServerDownDialog } from "./ServerDownDialog";
 import { SshConnectDialog } from "./SshConnectDialog";
 import styles from "./HostSwitcher.module.css";
@@ -82,6 +83,7 @@ export function HostSwitcher() {
       {ask?.kind === "sign-in" ? (
         <AddServerDialog start={ask.start} onClose={() => setAsk(null)} onConnected={done} />
       ) : null}
+      {ask?.kind === "edit" ? <EditServerDialog server={ask.server} onClose={() => setAsk(null)} /> : null}
       {ask?.kind === "down" ? <ServerDownDialog {...ask.down} onClose={() => setAsk(null)} /> : null}
     </>
   );

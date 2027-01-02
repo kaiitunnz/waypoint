@@ -39,6 +39,7 @@ import styles from "./SwitcherPanel.module.css";
 export type SwitcherAsk =
   | { kind: "ssh"; targetId: string }
   | { kind: "sign-in"; start: SignInStart }
+  | { kind: "edit"; server: SavedServer }
   | { kind: "down"; down: ServerDown };
 
 interface SwitcherPanelProps {
@@ -100,10 +101,12 @@ export function SwitcherPanel({ recents, onDone, onAsk }: SwitcherPanelProps) {
     }
   };
 
+  const edit = (server: SavedServer) => onAsk({ kind: "edit", server });
+
   const press = (server: SavedServer, action: ServerRowState["press"]) => {
     if (action === "switch") show(server);
     else if (action === "sign-in") signIn(server);
-    else onAsk({ kind: "down", down: serverDown(server, checks, () => show(server)) });
+    else onAsk({ kind: "down", down: serverDown(server, checks, { onReached: () => show(server), onEdit: () => edit(server) }) });
   };
 
   const select = (row: HostRow) => {
@@ -160,6 +163,7 @@ export function SwitcherPanel({ recents, onDone, onAsk }: SwitcherPanelProps) {
             currentKey={saved.key}
             checked={!activeId}
             onPress={press}
+            onEdit={edit}
           />
         }
         endFor={endFor}

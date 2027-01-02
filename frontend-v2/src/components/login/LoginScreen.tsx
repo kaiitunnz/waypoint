@@ -25,6 +25,7 @@ import { readRecentHosts } from "@waypoint/web-core/recentHosts";
 import type { SavedServer } from "@waypoint/web-core/servers";
 import { DEFAULT_BACKEND_PORT, tailnetSummary, type TailnetSnapshot } from "@waypoint/web-core/tailnet";
 
+import { EditServerDialog } from "@/components/hosts/EditServerDialog";
 import { HostPicker } from "@/components/hosts/HostPicker";
 import { ServerDownDialog, serverDown, type ServerDown } from "@/components/hosts/ServerDownDialog";
 import { ServerRows } from "@/components/hosts/ServerRows";
@@ -76,6 +77,7 @@ export function LoginScreen() {
   // Typing a host remounts the sign-in card, whose autofocus would pull focus off the host field.
   const [addressTyped, setAddressTyped] = useState(false);
   const [down, setDown] = useState<ServerDown | null>(null);
+  const [editing, setEditing] = useState<SavedServer | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
 
   const groups = useMemo(
@@ -113,11 +115,17 @@ export function LoginScreen() {
 
   const select = (row: HostRow) => choose(row.url, row.name);
 
+  const edit = (server: SavedServer) => {
+    abandon();
+    setDown(null);
+    setEditing(server);
+  };
+
   const press = (server: SavedServer, action: ServerRowState["press"]) => {
     abandon();
     if (action === "switch") switchServer(server.key);
     else if (action === "sign-in") choose(server.url, server.name);
-    else setDown(serverDown(server, checks, () => switchServer(server.key)));
+    else setDown(serverDown(server, checks, { onReached: () => switchServer(server.key), onEdit: () => edit(server) }));
   };
 
   const typed = (address: TypedAddress | null) => {
@@ -161,6 +169,7 @@ export function LoginScreen() {
           currentKey={null}
           selectedKey={multiColumn && url ? rowKeyFor(groups, url) : null}
           onPress={press}
+          onEdit={edit}
           headingLevel="h2"
         />
       }
@@ -207,9 +216,12 @@ export function LoginScreen() {
       {notice}
     </p>
   ) : null;
-  const downDialog = down ? (
-    <ServerDownDialog {...down} onClose={() => setDown(null)} />
-  ) : null;
+  const dialogs = (
+    <>
+      {down ? <ServerDownDialog {...down} onClose={() => setDown(null)} /> : null}
+      {editing ? <EditServerDialog server={editing} onClose={() => setEditing(null)} /> : null}
+    </>
+  );
 
   if (multiColumn) {
     return (
@@ -237,7 +249,7 @@ export function LoginScreen() {
             </div>
           </div>
         </section>
-        {downDialog}
+        {dialogs}
       </main>
     );
   }
@@ -279,7 +291,7 @@ export function LoginScreen() {
       </header>
       {noticeLine}
       {picker}
-      {downDialog}
+      {dialogs}
     </main>
   );
 }

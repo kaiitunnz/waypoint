@@ -22,10 +22,12 @@ interface ServerRowsProps {
   // The address a sign-in form beside the list is for.
   selectedKey?: string | null;
   onPress: (server: SavedServer, press: ServerRowState["press"]) => void;
+  onEdit: (server: SavedServer) => void;
   headingLevel?: "h2" | "h3";
 }
 
-// The servers this device keeps a sign-in for. A signed-in one signs out from its row's menu.
+// The servers this device keeps a sign-in for. A signed-in one is edited and signed out from its
+// row's menu.
 export function ServerRows({
   rows,
   servers,
@@ -34,6 +36,7 @@ export function ServerRows({
   checked = true,
   selectedKey,
   onPress,
+  onEdit,
   headingLevel: Heading = "h3",
 }: ServerRowsProps) {
   if (rows.length === 0) return null;
@@ -59,8 +62,11 @@ export function ServerRows({
                         label={`${server.name} actions`}
                         title={server.name}
                         size="sm"
-                        items={[{ id: "sign-out", label: "Sign out" }]}
-                        onSelect={() => signOutServer(server.key)}
+                        items={[
+                          { id: "edit", label: "Edit" },
+                          { id: "sign-out", label: "Sign out" },
+                        ]}
+                        onSelect={(id) => (id === "edit" ? onEdit(server) : signOutServer(server.key))}
                       />
                     </>
                   ),

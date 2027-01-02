@@ -2,13 +2,13 @@
 
 import { useEffect, useRef, useState } from "react";
 
-import { NEEDS_HTTPS_SENTENCE, needsHttps } from "@waypoint/web-core/backendAddress";
+import { isNoAnswer } from "@waypoint/web-core/api";
 import { errorSentence } from "@waypoint/web-core/errors";
-import { pageDevice } from "@waypoint/web-core/hostPicker";
 import { isServerName, SERVER_NAME_RULE } from "@waypoint/web-core/serverName";
 
 import { useToast } from "@/components/ui/Toast";
 import { connectServer } from "@/lib/auth";
+import { unreachableSentence } from "@/lib/probe";
 
 // A sign-in form's Name, Password and Connect. The Name field shows `prefill` until edited. A
 // refusal is said at its field, and an address no server answers at in a toast. An attempt the
@@ -63,11 +63,8 @@ export function useConnect(prefill: string, onConnected?: () => void) {
       if (!leaving.signal.aborted) onConnected?.();
     } catch (failure) {
       if (leaving.signal.aborted) return;
-      // No answer: fetch throws a TypeError, and a DOMException once the time is up. A SyntaxError
-      // is a page where a server's answer should be, as at the app's own port.
-      if (failure instanceof TypeError || failure instanceof DOMException || failure instanceof SyntaxError) {
-        const message = needsHttps(url, pageDevice().protocol) ? NEEDS_HTTPS_SENTENCE : `Could not reach ${url}`;
-        toast({ key: "connect", message, tone: "error" });
+      if (isNoAnswer(failure)) {
+        toast({ key: "connect", message: unreachableSentence(url), tone: "error" });
       } else {
         setPasswordError(errorSentence(failure, "Login failed"));
       }

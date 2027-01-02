@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 
 import { Icon } from "@/components/ui/Icon";
+import { Cut } from "@/components/ui/Reveal";
 import { StatusLamp, type LampState } from "@/components/ui/StatusLamp";
 import { cx } from "@/lib/cx";
 
@@ -40,7 +41,7 @@ export function PickerRow({ lamp, name, note, address, selected, dim, onPress, m
           <span className={styles.name}>{name}</span>
           {note ? <small>{note}</small> : null}
         </span>
-        <span className={cx(styles.address, "mono")}>{address}</span>
+        <Cut className={cx(styles.address, "mono")} text={address} mono />
         {controls == null ? <span className={styles.end}>{mark ?? <Icon name="chevron-right" size={14} strokeWidth={2} />}</span> : null}
       </button>
       {controls != null ? <span className={styles.end}>{controls}</span> : null}

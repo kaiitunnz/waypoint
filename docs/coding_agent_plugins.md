@@ -800,10 +800,35 @@ def pane_composer_holds_input(self, pane_text: str) -> bool: ...
 Resume on a tmux or `claude_tty` pane presses Enter; when the pre-Enter
 snapshot holds a typed message, the runtime marks the session `running`. Resume
 refuses with `InputBlockedError` (409) while the snapshot shows a blocking
-dialog. On tmux both come from the agent plugin (`pane_composer_holds_input`,
-`pane_shows_blocking_dialog`), and without the former resume leaves the status
-to the transport. Claude implements both. `claude_tty` has its own resume, which
-reads the Claude pane directly and also refuses while the composer is not drawn.
+dialog, or, for an agent that reads its [input box](#pane-input-box-optional),
+no message box. On tmux the agent plugin says both things
+(`pane_composer_holds_input`, `pane_shows_blocking_dialog`), and without the
+former resume leaves the status to the transport. Claude implements both.
+`claude_tty` has its own resume, which reads the Claude pane directly and also
+refuses while the composer is not drawn.
+
+### Pane input box (optional)
+
+An agent whose terminal dialogs are not recognised one by one says where its
+input box is instead, with the `PaneInputBoxReading` protocol from
+[`base.py`](../backend/src/waypoint/backends/base.py):
+
+```python
+def pane_input_box(self, view: PaneView) -> InputBox | None: ...
+def confirm_pane_submit(self, pane_text: str, sent_text: str) -> bool: ...
+```
+
+`view` holds the pane's visible rows, with their escape sequences, and its
+terminal cursor. The tmux transport types into such a pane, and presses `Enter`,
+only while `pane_input_box` returns the message box (or the shell box, for the
+`Enter` that submits a `!` command). Anything else counts as a dialog: a send, an
+approval decision and a resume raise `InputBlockedError` with nothing typed, and
+a held message waits. A screen of one line at most is an agent still launching,
+and the transport gives it 15 seconds to draw the box. Codex and OpenCode
+implement the protocol;
+[`codex/pane.py`](../backend/src/waypoint/backends/codex/pane.py) and
+[`opencode/pane.py`](../backend/src/waypoint/backends/opencode/pane.py) say what
+each reads, and `backend/tests/fixtures/pane_input/` holds their screens.
 
 ### Context compaction (optional)
 
@@ -1111,8 +1136,10 @@ only a send repeating it is refused. `claude_tty` reads the lines the agent take
 from the transcript.
 
 The generic tmux transport presses `Enter` until the agent's confirmer reports the
-message gone, a dialog opens or its attempts run out. It raises no error: the
-Codex and OpenCode confirmers look for only the message's first 24 characters.
+message gone, a dialog opens or its attempts run out. For Codex and OpenCode it
+raises `InputNotSubmittedError` with `LEFT` when a dialog opens before the first
+`Enter`. It raises nothing else: their confirmers look for only the message's
+first 24 characters.
 
 ## Token & context usage
 

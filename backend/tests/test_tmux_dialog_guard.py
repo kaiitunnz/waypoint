@@ -59,22 +59,28 @@ def recorded(runtime: SessionRuntime) -> list[str]:
 
 
 @pytest.mark.parametrize(
-    "request_",
+    ("backend", "request_"),
     [
-        # Rejecting typed "n" and pressed Enter, which ran the command.
-        SessionApprovalRequest(decision="reject"),
-        SessionApprovalRequest(decision="approve"),
-        SessionApprovalRequest(decision="reject", text="not like this"),
+        # OpenCode ignored the typed "n" and took the Enter as "Allow once".
+        ("opencode", SessionApprovalRequest(decision="reject")),
+        # Codex read the "p" as "yes, and don't ask again".
+        (
+            "codex",
+            SessionApprovalRequest(decision="reject", text="please do not run this"),
+        ),
+        ("codex", SessionApprovalRequest(decision="reject")),
+        ("codex", SessionApprovalRequest(decision="approve")),
     ],
-    ids=["reject", "approve", "reject-with-text"],
+    ids=["opencode-reject", "codex-reject-with-text", "codex-reject", "codex-approve"],
 )
 def test_an_approval_decision_types_nothing_into_the_approval(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    backend: str,
     request_: SessionApprovalRequest,
 ) -> None:
-    pane = FakePane("codex_approval_command")
-    runtime = terminal(tmp_path, monkeypatch, pane)
+    pane = FakePane(AGENTS[backend][1])
+    runtime = terminal(tmp_path, monkeypatch, pane, backend)
 
     with pytest.raises(InputBlockedError):
         asyncio.run(runtime.approve("s1", request_))

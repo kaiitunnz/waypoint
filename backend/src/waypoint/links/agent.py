@@ -135,7 +135,7 @@ class LinkedCalls:
         try:
             return await self._call(link, "GET", path, params=params)
         except NoAnswer:
-            raise refuse(f"{link.name} did not answer", "link-unreachable") from None
+            raise refuse(f"No answer from {link.name}", "link-unreachable") from None
 
     async def _call(
         self,

@@ -216,7 +216,7 @@ class LinkService:
                 info = PeerLinkInfo.model_validate(answer.body)
             except (NoAnswer, ValidationError):
                 raise refuse(
-                    f"{name} did not answer, so the link is not finished",
+                    f"No answer from {name}, so the link is not finished",
                     "link-unfinished",
                 ) from None
             except PeerError as exc:
@@ -241,7 +241,7 @@ class LinkService:
                     info = PeerLinkInfo.model_validate(answer.body)
                 except ValidationError:
                     raise refuse(
-                        f"{link.name} did not answer", "link-unreachable"
+                        f"No answer from {link.name}", "link-unreachable"
                     ) from None
                 except PeerError as exc:
                     raise self.refusal(exc, link.name, address) from None
@@ -402,7 +402,7 @@ class LinkService:
                     info = PeerLinkInfo.model_validate(answer.body)
                 except ValidationError:
                     raise refuse(
-                        f"{peer.name} did not answer", "link-unreachable"
+                        f"No answer from {peer.name}", "link-unreachable"
                     ) from None
                 except PeerError as exc:
                     raise self.refusal(exc, peer.name, address) from None
@@ -518,7 +518,7 @@ class LinkService:
                     return HTTPException(status_code=error.status, detail=error.detail)
                 return refuse(error.detail, code, error.status)  # type: ignore[arg-type]
             case _:
-                return refuse(f"{name} did not answer", "link-unreachable")
+                return refuse(f"No answer from {name}", "link-unreachable")
 
     # Settling what is unfinished.
 

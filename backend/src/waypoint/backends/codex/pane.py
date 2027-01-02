@@ -9,7 +9,11 @@ bottom-most prompt line; a submitted message echoes above it with the same
 glyph, so only the last ``›`` line is the live composer.
 """
 
-from waypoint.backends.pane_text import strip_ansi, strip_whitespace
+from waypoint.backends.pane_text import (
+    compact_as_typed,
+    strip_ansi,
+    strip_whitespace,
+)
 
 _PROMPT = "›"
 # Enough of the message to be distinctive without tripping over the TUI
@@ -39,7 +43,7 @@ def composer_submitted(pane_text: str, sent_text: str) -> bool:
     be located the pane is booting or dead, so nothing has been submitted —
     return ``False`` so the bounded confirm loop keeps retrying.
     """
-    probe = _compact(sent_text)[:_PROBE_LEN]
+    probe = compact_as_typed(sent_text)[:_PROBE_LEN]
     if not probe:
         return True
     prompt_lines = [line for line in pane_text.splitlines() if _PROMPT in line]

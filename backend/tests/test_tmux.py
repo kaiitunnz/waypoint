@@ -267,6 +267,25 @@ def test_large_paste_fills_buffer_in_chunks(text: str) -> None:
     assert paste[:2] == ("paste-buffer", "-d")
 
 
+def test_send_input_types_no_control_character() -> None:
+    # Ctrl-C, Shift+Tab, a tab, DEL and a C1 introducer would act as keys.
+    adapter, commands = _recording_adapter()
+    asyncio.run(
+        adapter.send_input("%1", "a\x03b\x1b[Zc\td\x7fe\x9bf\x00", submit=False)
+    )
+    assert commands == [("send-keys", "-t", "%1", "-l", "--", "ab[Zc    def")]
+
+
+def test_a_paste_cannot_be_ended_by_its_own_text() -> None:
+    # The end-of-paste marker would let what follows it arrive as keys. A tab is
+    # text inside a paste.
+    adapter, commands = _recording_adapter()
+    asyncio.run(adapter.send_input("%1", "a\n\tb\x1b[201~\x03c", submit=False))
+    set_buffer, paste = commands
+    assert set_buffer[3:] == ("--", "a\n\tb[201~c")
+    assert paste[0] == "paste-buffer"
+
+
 def test_failed_buffer_fill_drops_the_buffer() -> None:
     commands: list[tuple[str, ...]] = []
 

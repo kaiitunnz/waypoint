@@ -168,3 +168,7 @@ def test_a_2x_composer_holds_the_typed_message() -> None:
 
 def test_a_2x_composer_is_empty_once_sent() -> None:
     assert composer_submitted(V2_SUBMITTED, V2_SENT) is True
+
+
+def test_not_submitted_while_a_message_sent_with_control_characters_stays() -> None:
+    assert composer_submitted("  ┃  ab[Zc\n  ╹▀▀▀", "a\x03b\x1b[Zc") is False

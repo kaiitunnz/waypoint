@@ -22,17 +22,23 @@ let selected: string | null = null;
 const listeners = new Set<() => void>();
 const inFlight = new Map<string, Promise<void>>();
 
-export function serverClockOffset(): number {
-  return clocks.get(selected ?? latest)?.offset ?? 0;
+// The server's clock minus this client's, in ms: of `host`, else of the server on screen.
+export function serverClockOffset(host?: string | null): number {
+  return clocks.get(host ?? selected ?? latest)?.offset ?? 0;
 }
 
 // A time on this client's clock, on the server's.
-export function toServerTime(clientMs: number): number {
-  return clientMs + serverClockOffset();
+export function toServerTime(clientMs: number, host?: string | null): number {
+  return clientMs + serverClockOffset(host);
 }
 
-export function serverNow(): number {
-  return toServerTime(Date.now());
+// A time a server gave, on this client's clock, so times of several servers compare.
+export function toClientTime(serverMs: number, host: string): number {
+  return serverMs - serverClockOffset(host);
+}
+
+export function serverNow(host?: string | null): number {
+  return toServerTime(Date.now(), host);
 }
 
 export function subscribeServerClock(listener: () => void): () => void {
@@ -49,11 +55,13 @@ function clockOf(host: string): Clock {
   return clock;
 }
 
-// Makes a change and tells the listeners where it moved the offset they read.
+// Makes a change and tells the listeners where it moved an offset they may read.
 function changing(change: () => void): void {
-  const before = serverClockOffset();
+  const read = () => [serverClockOffset(), ...[...clocks.values()].map((clock) => clock.offset)];
+  const before = read();
   change();
-  if (serverClockOffset() === before) return;
+  const after = read();
+  if (before[0] === after[0] && after.slice(1).every((offset, index) => offset === (before[index + 1] ?? 0))) return;
   for (const listener of listeners) listener();
 }
 

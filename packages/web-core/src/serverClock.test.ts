@@ -4,7 +4,7 @@ import { connectInboxSocket, connectSessionSocket, connectSessionsSocket } from 
 import { formatInboxTime, inboxRelativeTime, updatedToday } from "./inbox";
 import { formatThreadTime } from "./launch/threads";
 import { formatClock, formatRelative } from "./scheduleTime";
-import { selectServerClock, serverClockOffset, serverNow, subscribeServerClock, syncServerClock } from "./serverClock";
+import { selectServerClock, serverClockOffset, serverNow, subscribeServerClock, syncServerClock, toClientTime } from "./serverClock";
 import { relativeFromNow, schedulePreview } from "./session/scheduleMessage";
 import { schedulePollIntervalMs } from "./session/scheduledMessages";
 import { formatElapsed } from "./session/workingRow";
@@ -359,6 +359,38 @@ describe("several servers", () => {
     const stop = subscribeServerClock(listener);
 
     selectServerClock(host);
+
+    expect(listener).toHaveBeenCalledTimes(1);
+    stop();
+    selectServerClock(null);
+  });
+
+  it("reads each server's own clock by its address", async () => {
+    vi.setSystemTime(SERVER);
+    const ahead = freshHost();
+    const behind = freshHost();
+    serve(SERVER + MINUTES_3);
+    await syncServerClock(ahead);
+    serve(SERVER - MINUTES_3);
+    await syncServerClock(behind);
+    selectServerClock(ahead);
+
+    expect(serverNow(ahead)).toBeGreaterThan(SERVER);
+    expect(serverNow(behind)).toBeLessThan(SERVER);
+    // A time either server wrote at this instant lands on the same client time.
+    const written = (host: string) => toClientTime(serverNow(host), host);
+    expect(written(ahead)).toBe(written(behind));
+    selectServerClock(null);
+  });
+
+  it("tells subscribers of a server off screen too", async () => {
+    vi.setSystemTime(SERVER);
+    selectServerClock(freshHost());
+    const listener = vi.fn();
+    const stop = subscribeServerClock(listener);
+
+    serve(SERVER + MINUTES_3);
+    await syncServerClock(freshHost());
 
     expect(listener).toHaveBeenCalledTimes(1);
     stop();

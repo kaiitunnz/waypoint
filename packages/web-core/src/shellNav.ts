@@ -15,9 +15,9 @@ export const sessionHref = (id: string, server: string | null) => serverHref(ses
 export const sessionTerminalHref = (id: string, server: string | null) =>
   serverHref(`${sessionPath(id)}?view=terminal`, server);
 
-// The session's workspace explorer, opened at `path` when given.
-export const sessionFilesHref = (id: string, server: string | null, path?: string) =>
-  serverHref(`${sessionPath(id)}/files${path === undefined ? "" : `?path=${encodeURIComponent(path)}`}`, server);
+// The session's workspace explorer, opened at `path` unless null.
+export const sessionFilesHref = (id: string, server: string | null, path: string | null) =>
+  serverHref(`${sessionPath(id)}/files${path === null ? "" : `?path=${encodeURIComponent(path)}`}`, server);
 
 export type NavKey = "sessions" | "needs-you" | "assistant" | "board" | "usage";
 

@@ -316,8 +316,8 @@ export function SessionScreen({ id, initialView, onViewChange, assistant, headin
   const openFiles = useMemo(() => (canOpenFiles ? () => setFilesOpen(true) : null), [canOpenFiles]);
   const openTerminal = useMemo(() => (hasPane ? () => setView("terminal") : null), [hasPane, setView]);
   const context = useMemo(
-    () => ({ host, token, sessionId: id, cwd, agentName, full, structured, exited, openFiles, openPath, openDiff, socketOpens: stream.socketOpens, noteSend: optimistic.noteSend, openTerminal }),
-    [host, token, id, cwd, agentName, full, structured, exited, openFiles, openPath, openDiff, stream.socketOpens, optimistic.noteSend, openTerminal],
+    () => ({ host, token, server: serverRef, sessionId: id, cwd, agentName, full, structured, exited, openFiles, openPath, openDiff, socketOpens: stream.socketOpens, noteSend: optimistic.noteSend, openTerminal }),
+    [host, token, serverRef, id, cwd, agentName, full, structured, exited, openFiles, openPath, openDiff, stream.socketOpens, optimistic.noteSend, openTerminal],
   );
 
   const dormant = composerAvailability(session, catalog).dormant;

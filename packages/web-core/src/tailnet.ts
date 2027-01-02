@@ -47,7 +47,7 @@ export function canonicalBackendKey(url: string): string {
   }
 }
 
-// The login header's line about Tailscale; empty until a snapshot has loaded.
+// The sign-in screen's line about Tailscale; empty until a snapshot has loaded.
 export function tailnetSummary(snapshot: TailnetSnapshot | null): string {
   if (!snapshot) return "";
   if (!snapshot.available) return "Tailscale not detected";

@@ -6,8 +6,8 @@ import { createContext, useContext, useMemo } from "react";
 // Whether the server's tree a component belongs to is still the one on screen.
 export const ScopeAliveContext = createContext<() => boolean>(() => true);
 
-// Next's router for navigation that belongs to a server. A request the server left answers late
-// (a session launched, a fork made) must not open its page over the server now on screen.
+// Next's router for navigation that belongs to a server. A late answer from a server left behind
+// (a session launched, a fork made) must not open its page over the one on screen.
 export function useServerRouter(): ReturnType<typeof useRouter> {
   const router = useRouter();
   const alive = useContext(ScopeAliveContext);

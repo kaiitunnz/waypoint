@@ -142,7 +142,7 @@ Frontend dev notes:
 - If you still need extra origins, set `NEXT_ALLOWED_DEV_ORIGINS` (comma-separated) in your shell or in a `.env.local` you create yourself in the app directory (`frontend/` or `frontend-v2/`).
 - For the most reliable phone check-in flow, prefer `npm run build && npm run start` over `npm run dev`.
 
-The frontend stores the backend base URL and bearer token in local storage.
+The frontend stores each backend's base URL and bearer token in local storage.
 
 When the frontend is opened from a phone, it now infers the backend URL from the current page host and port `8787`. Example:
 

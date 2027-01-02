@@ -36,7 +36,7 @@ interface HostPickerProps {
   groups: HostGroups;
   // The saved servers' list, above every other group.
   servers?: ReactNode;
-  // Makes a row's end differ from a chevron.
+  // A row's own mark or controls, in place of the chevron.
   endFor?: (row: HostRow) => PickerRowEnd | undefined;
   // Groups listed between Online and Offline, e.g. the host switcher's SSH targets.
   extraGroups?: ExtraGroup[];

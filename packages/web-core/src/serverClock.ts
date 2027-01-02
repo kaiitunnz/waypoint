@@ -16,7 +16,7 @@ interface Clock {
 }
 
 const clocks = new Map<string, Clock>();
-// The host measured last, and the host an app that keeps several servers has on screen.
+// The host synced last, and the host an app that keeps several servers has on screen.
 let latest = "";
 let selected: string | null = null;
 const listeners = new Set<() => void>();
@@ -57,7 +57,7 @@ function changing(change: () => void): void {
   for (const listener of listeners) listener();
 }
 
-// Keeps `serverNow` to one server, whichever is measured later; null follows the last measured.
+// Keeps `serverNow` to one server, whichever is synced later; null follows the last synced.
 export function selectServerClock(host: string | null): void {
   changing(() => {
     selected = host;

@@ -203,7 +203,7 @@ describe("syncServerClock", () => {
     expect(serverClockOffset()).toBe(held);
   });
 
-  it("drops an answer from a host that is no longer the one connected", async () => {
+  it("leaves the offset alone on a late answer from the host connected before", async () => {
     vi.setSystemTime(SERVER + MINUTES_3);
     let answer: (response: unknown) => void = () => {};
     vi.stubGlobal("fetch", vi.fn(() => new Promise((resolve) => (answer = resolve))));

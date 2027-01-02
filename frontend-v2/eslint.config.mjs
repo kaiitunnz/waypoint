@@ -15,7 +15,7 @@ const config = [
             {
               name: "next/navigation",
               importNames: ["useRouter"],
-              message: "Use useServerRouter from @/lib/server-router, which drops a late navigation from a server left.",
+              message: "Use useServerRouter from @/lib/server-router, which drops a late navigation from a server left behind.",
             },
           ],
         },

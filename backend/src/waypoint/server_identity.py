@@ -28,7 +28,7 @@ def is_server_name(name: str) -> bool:
 
 def default_server_name(hostname: str) -> str:
     """The short host name, made to fit the name rule."""
-    # A host name that is an address keeps every part of it.
+    # Cutting an IP address at its first dot would leave one number.
     label = hostname if re.fullmatch(r"[\d.]+", hostname) else hostname.split(".")[0]
     name = re.sub(r"[^A-Za-z0-9._-]+", "-", label).lstrip("._-")
     return name[:MAX_SERVER_NAME_LENGTH].rstrip("._-") or FALLBACK_SERVER_NAME

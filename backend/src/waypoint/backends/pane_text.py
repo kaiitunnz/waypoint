@@ -9,8 +9,9 @@ rely on. Strip them before any matching.
 import re
 
 _TAB_AS_SPACES = "    "
-# Control characters would be read as keys (ESC starts a sequence); LF stays.
-_UNTYPEABLE_RE = re.compile(r"[\x00-\x09\x0b-\x1f\x7f-\x9f]")
+# Control characters would be read as keys (ESC starts a sequence, and one can end
+# a bracketed paste); tab and LF stay.
+_CONTROL_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 # The two-byte form comes last: its range holds ``]``, which opens an OSC.
 _ANSI_RE = re.compile(
     r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])"
@@ -110,8 +111,13 @@ def as_typed(text: str) -> str:
     become spaces (a typed tab triggers completion) and other control characters
     are dropped.
     """
+    return as_pasted(text).replace("\t", _TAB_AS_SPACES)
+
+
+def as_pasted(text: str) -> str:
+    """``text`` in the characters pasted into a pane: as typed, with its tabs."""
     unified = text.replace("\r\n", "\n").replace("\r", "\n")
-    return _UNTYPEABLE_RE.sub("", unified.replace("\t", _TAB_AS_SPACES))
+    return _CONTROL_RE.sub("", unified)
 
 
 def compact_as_typed(text: str) -> str:

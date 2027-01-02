@@ -10,7 +10,11 @@ is the run of ``┃`` lines directly above the *last* ``╹`` border, and submis
 is confirmed by the sent text no longer occupying it.
 """
 
-from waypoint.backends.pane_text import strip_ansi, strip_whitespace
+from waypoint.backends.pane_text import (
+    compact_as_typed,
+    strip_ansi,
+    strip_whitespace,
+)
 
 _BORDER = "╹"
 _CONTENT = "┃"
@@ -35,7 +39,7 @@ def composer_submitted(pane_text: str, sent_text: str) -> bool:
     located the pane is booting or dead, so nothing has been submitted — return
     ``False`` so the bounded confirm loop keeps retrying.
     """
-    probe = strip_whitespace(strip_ansi(sent_text))[:_PROBE_LEN]
+    probe = compact_as_typed(sent_text)[:_PROBE_LEN]
     if not probe:
         return True
     lines = strip_ansi(pane_text).splitlines()

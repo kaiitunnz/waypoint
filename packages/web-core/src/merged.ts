@@ -4,6 +4,7 @@
 
 import { needsHttps, type BackendProtocol } from "./backendAddress";
 import type { NeedsCounts, QueueEntry } from "./needsYou";
+import { findServer, type SavedServer } from "./servers";
 import { searchItems, sectionItems, type ItemRules } from "./sessionSections";
 import { rankForSwitcher, type RankedEntry, type RankRules } from "./switcher";
 import type { PendingAsk, SessionRecord } from "./types";
@@ -181,3 +182,22 @@ export function serverStanding({ signedIn, open, reached, downMs, url, pageProto
 
 // Whether a server's rows are old: shown dimmed, with a line that says why.
 export const standingStale = (standing: ServerStanding): boolean => standing !== "online" && standing !== "loading";
+
+// ─── Routes ───
+
+export type RouteServer<T> = { status: "found"; server: T } | { status: "pending" } | { status: "unknown" };
+
+// Which saved server a page means: the one its link names, else, for a link that names none, the
+// tab's. `mayStillSay` says whether a server signed in to without an id can still answer with one,
+// so that a link naming it is not refused a moment before it does.
+export function resolveRouteServer<T extends Pick<SavedServer, "id" | "key" | "token">>(
+  ref: string | null,
+  servers: readonly T[],
+  tabKey: string | null,
+  mayStillSay: (server: T) => boolean,
+): RouteServer<T> {
+  const found = ref ? findServer(servers, ref) : (servers.find((server) => server.key === tabKey) ?? null);
+  if (found) return { status: "found", server: found };
+  const awaited = Boolean(ref) && servers.some((server) => server.token && server.id === null && mayStillSay(server));
+  return { status: awaited ? "pending" : "unknown" };
+}

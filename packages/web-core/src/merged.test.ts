@@ -7,6 +7,7 @@ import {
   mergeExited,
   mergeQueues,
   mergeSections,
+  resolveRouteServer,
   rankRows,
   rowKey,
   searchRows,
@@ -171,5 +172,35 @@ describe("a server's standing", () => {
       true,
       true,
     ]);
+  });
+});
+
+describe("resolveRouteServer", () => {
+  const saved = (key: string, id: string | null, token = "t") => ({ key, id, token });
+  const servers = [saved("k1", "alpha"), saved("k2", null), saved("k3", "gamma", "")];
+  const never = () => false;
+
+  it("finds the server a link names, by its id or by the device's key", () => {
+    expect(resolveRouteServer("alpha", servers, "k2", never)).toEqual({ status: "found", server: servers[0] });
+    expect(resolveRouteServer("k2", servers, "k1", never)).toEqual({ status: "found", server: servers[1] });
+    // Signed out, it is still the one the link names.
+    expect(resolveRouteServer("gamma", servers, "k1", never)).toEqual({ status: "found", server: servers[2] });
+  });
+
+  it("opens a link that names none on the tab's server, signed out or not", () => {
+    expect(resolveRouteServer(null, servers, "k3", never)).toEqual({ status: "found", server: servers[2] });
+    expect(resolveRouteServer("", servers, "k1", never)).toEqual({ status: "found", server: servers[0] });
+    expect(resolveRouteServer(null, servers, null, never)).toEqual({ status: "unknown" });
+  });
+
+  it("looks no further for a server this device does not know", () => {
+    expect(resolveRouteServer("delta", servers, "k1", never)).toEqual({ status: "unknown" });
+  });
+
+  it("waits while a server without an id may still say the one the link names", () => {
+    expect(resolveRouteServer("delta", servers, "k1", (server) => server.key === "k2")).toEqual({ status: "pending" });
+    // A server signed out of says nothing, and one with an id has said it.
+    const asked = resolveRouteServer("delta", [servers[0], servers[2]], "k1", () => true);
+    expect(asked).toEqual({ status: "unknown" });
   });
 });

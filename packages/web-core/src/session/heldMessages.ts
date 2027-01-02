@@ -1,8 +1,10 @@
+import { peerSenderLabel } from "../links";
 import type { HeldMessage } from "../types";
 
 export function heldMessageOriginLabel(message: HeldMessage): string {
   if (message.origin === "schedule") return "Scheduled";
   if (message.origin === "wake") return "Wake-up";
+  if (message.peer_sender) return peerSenderLabel(message.peer_sender);
   const sender = message.sender_title || message.sender_session_id || "a session";
   return message.shell ? `Command from ${sender}` : `From ${sender}`;
 }
@@ -30,9 +32,11 @@ export function holdReasonLabel(
   if (focus) {
     return { text: "Paused by Focus", manual: true };
   }
+  // A linked server's message waits for the agent itself, which may have no dialog up.
+  const dialog = message.peer_sender ? "Sends when the agent takes input" : "Sends after you respond";
   const text =
     message.hold_reason === "dialog"
-      ? "Sends after you respond"
+      ? dialog
       : message.hold_reason === "restore"
         ? "Sends when the session restores"
         : "Sends when idle";

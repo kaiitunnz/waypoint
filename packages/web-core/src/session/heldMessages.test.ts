@@ -37,6 +37,22 @@ describe("a held shell command", () => {
   });
 });
 
+describe("a message from a linked server", () => {
+  const peer_sender = { server_id: "aaaaaaaa", server_name: "studio-mac", session_id: "s9", session_title: "Release lead" };
+
+  it("is marked with its session at that server", () => {
+    expect(heldMessageOriginLabel(held({ peer_sender }))).toBe("Release lead @ studio-mac");
+  });
+
+  it("says it waits for the agent, since there may be no dialog to answer", () => {
+    expect(holdReasonLabel(held({ peer_sender, hold_reason: "dialog" }), false)).toEqual({
+      text: "Sends when the agent takes input",
+      manual: false,
+    });
+    expect(holdReasonLabel(held({ peer_sender, hold_reason: "idle" }), false).text).toBe("Sends when idle");
+  });
+});
+
 describe("heldMessageText", () => {
   it("shows the text, or a placeholder for an empty message", () => {
     expect(heldMessageText(held())).toBe("hello");

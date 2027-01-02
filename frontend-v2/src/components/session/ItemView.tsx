@@ -2,6 +2,7 @@
 
 import { attachmentSpecsFor } from "@waypoint/web-core/attachments";
 import { parseTaskNotification, planTextForEvent } from "@waypoint/web-core/events";
+import { parsePeerSender } from "@waypoint/web-core/links";
 import { cardKindOf, pairCardKindOf } from "@waypoint/web-core/session/cardKind";
 import { modelChangeText } from "@waypoint/web-core/session/cardText";
 import { forkNoteKind, summaryKeepsMore } from "@waypoint/web-core/session/fork";
@@ -25,6 +26,7 @@ import { ChangesNote } from "./cards/ChangesNote";
 import { ForkNote } from "./cards/ForkNote";
 import { ForkSummaryCard } from "./cards/ForkSummaryCard";
 import { HeuristicCard } from "./cards/HeuristicCard";
+import { PeerMark } from "./cards/PeerMark";
 import { PlanCard } from "./cards/PlanCard";
 import { Reasoning } from "./cards/Reasoning";
 import { RunLine } from "./cards/RunLine";
@@ -75,8 +77,15 @@ function Single({
   const { full, structured, exited } = useSessionContext();
   if (!structured) return <HeuristicCard event={event} />;
   switch (cardKindOf(event)) {
-    case "user_message":
-      return <Bubble tone="user" first={first} text={event.text} ts={event.ts} sequence={event.sequence} attachments={attachmentSpecsFor(event)} />;
+    case "user_message": {
+      const sender = parsePeerSender(event.metadata?.peer_sender);
+      return (
+        <>
+          {sender ? <PeerMark sender={sender} /> : null}
+          <Bubble tone="user" first={first} text={event.text} ts={event.ts} sequence={event.sequence} attachments={attachmentSpecsFor(event)} />
+        </>
+      );
+    }
     case "ask_answer":
       return <AnswerCard event={event} first={first} />;
     case "user_shell":

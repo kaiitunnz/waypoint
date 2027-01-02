@@ -15,6 +15,7 @@ import { cx } from "@/lib/cx";
 
 import { Clamped } from "../cards/Clamped";
 import { ShellPrompt } from "../cards/CommandText";
+import { PeerMark } from "../cards/PeerMark";
 import styles from "./QueueList.module.css";
 
 export interface QueueHandlers {
@@ -100,7 +101,11 @@ export function QueueList({ items, focus, onAction, onReleaseAll, onCancelAll }:
           return (
             <li key={`${item.kind}-${item.id}`} className={styles.item}>
               <div className={styles.meta}>
-                <span className={styles.origin}>{view.origin}</span>
+                {view.sender ? (
+                  <PeerMark sender={view.sender} className={styles.origin} />
+                ) : (
+                  <span className={styles.origin}>{view.origin}</span>
+                )}
                 <span>{view.when}</span>
                 {view.cadence ? <span>{view.cadence}</span> : null}
               </div>

@@ -1,0 +1,7 @@
+.mark {
+  align-self: flex-end;
+  max-width: 100%;
+  color: var(--faint);
+  font-size: var(--f-stamp);
+  overflow-wrap: anywhere;
+}

@@ -1,5 +1,5 @@
 import { cronToLabel, isRecurring } from "../recurrence";
-import type { HeldMessage, MessageSchedule } from "../types";
+import type { HeldMessage, MessageSchedule, PeerSender } from "../types";
 import { formatRelativeTime } from "../usage";
 import { heldMessageOriginLabel, heldMessageText, holdReasonLabel, messageText } from "./heldMessages";
 import { describeScheduledDelivery, pendingSchedulesSorted } from "./scheduledMessages";
@@ -33,6 +33,8 @@ export function heldCount(queue: QueueItem[]): number {
 
 export interface QueueItemView {
   origin: string;
+  // Set on a message from a linked server, whose origin has an address behind it.
+  sender: PeerSender | null;
   // A held message's age, or when a schedule delivers.
   when: string;
   // The repeat rule of a recurring schedule.
@@ -61,6 +63,7 @@ export function queueItemView(item: QueueItem, { focus }: QueueViewOptions): Que
     const reason = holdReasonLabel(message, focus);
     return {
       origin: heldMessageOriginLabel(message),
+      sender: message.peer_sender ?? null,
       when: formatRelativeTime(message.created_at),
       cadence: null,
       reason: reason.text,
@@ -73,6 +76,7 @@ export function queueItemView(item: QueueItem, { focus }: QueueViewOptions): Que
   const { schedule } = item;
   return {
     origin: "Scheduled",
+    sender: null,
     when: describeScheduledDelivery(schedule),
     cadence: isRecurring(schedule) ? cronToLabel(schedule.cron, schedule.timezone) : null,
     reason: null,

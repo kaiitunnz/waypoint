@@ -32,12 +32,14 @@ interface RevealOptions {
   touch?: boolean;
   // The text is cut in what it shows, not by the stylesheet, so it always has more to reveal.
   always?: boolean;
+  // Above the element where there is room, with a pointer too, where what it belongs to is below.
+  preferAbove?: boolean;
 }
 
 // Shows the whole of a value its element cuts: after a pause on hover with a pointer, and on a
 // long press with a touch. Nothing shows for text that fits, or for a null `text`, so a masked
 // value never reveals itself. Put `props` on the element whose `ref` is passed in and render `tip` beside it.
-export function useReveal(ref: RefObject<HTMLElement | null>, text: string | null | undefined, { mono = false, touch = true, always = false }: RevealOptions = {}) {
+export function useReveal(ref: RefObject<HTMLElement | null>, text: string | null | undefined, { mono = false, touch = true, always = false, preferAbove = false }: RevealOptions = {}) {
   const [open, setOpen] = useState(false);
   const timer = useRef<number | null>(null);
   // A finger covers what is below the value it presses.
@@ -54,7 +56,7 @@ export function useReveal(ref: RefObject<HTMLElement | null>, text: string | nul
   const cut = () => Boolean(text && ref.current && (always || isCut(ref.current)));
   const show = (touching: boolean) => {
     if (!cut()) return;
-    above.current = touching;
+    above.current = touching || preferAbove;
     setOpen(true);
   };
   useEffect(() => clear, [clear]);

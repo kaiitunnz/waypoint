@@ -29,6 +29,7 @@
     "./keyboardInset": "./src/keyboardInset.ts",
     "./launchTargets": "./src/launchTargets.ts",
     "./layoutRules": "./src/layoutRules.ts",
+    "./links": "./src/links.ts",
     "./markdown": "./src/markdown.ts",
     "./markdownCode": "./src/markdownCode.ts",
     "./modelDisplay": "./src/modelDisplay.ts",

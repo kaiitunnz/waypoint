@@ -59,6 +59,14 @@ describe("heldMessageText", () => {
     expect(heldMessageText(held({ text: "" }))).toBe("(no text)");
   });
 
+  it("drops the header of a linked server's message, which its origin says", () => {
+    const peer_sender = { server_id: "aaaaaaaa", server_name: "studio-mac", session_id: null, session_title: null };
+    const text = "[wp-msg from=@studio-mac]\nhello";
+    expect(heldMessageText(held({ peer_sender, text }))).toBe("hello");
+    // A local agent's own header is part of what it wrote.
+    expect(heldMessageText(held({ text }))).toBe(text);
+  });
+
   it("appends the attachment count with correct pluralisation", () => {
     expect(heldMessageText(held({ attachments: ["a"] }))).toBe("hello (+1 file)");
     expect(heldMessageText(held({ attachments: ["a", "b"] }))).toBe("hello (+2 files)");

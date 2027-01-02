@@ -1,4 +1,4 @@
-import { peerSenderLabel } from "../links";
+import { peerMessageBody, peerSenderLabel } from "../links";
 import type { HeldMessage } from "../types";
 
 export function heldMessageOriginLabel(message: HeldMessage): string {
@@ -15,7 +15,8 @@ export function messageText(text: string, attached: number): string {
 }
 
 export function heldMessageText(message: HeldMessage): string {
-  return messageText(message.text, message.attachments.length);
+  const text = message.peer_sender ? peerMessageBody(message.text) : message.text;
+  return messageText(text, message.attachments.length);
 }
 
 // `manual`: only the human releases the hold.

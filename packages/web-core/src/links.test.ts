@@ -15,6 +15,7 @@ import {
   makeLink,
   NEW_LINK_DRAFT,
   parsePeerSender,
+  peerMessageBody,
   peerSenderAddress,
   peerSenderLabel,
   removeLinkWays,
@@ -159,6 +160,13 @@ describe("the mark", () => {
     const bare = { ...sender, session_id: null, session_title: null };
     expect(peerSenderLabel(bare)).toBe("studio-mac");
     expect(peerSenderAddress(bare)).toBeNull();
+  });
+
+  it("says who sent it in place of the header line, and leaves the message as it was", () => {
+    expect(peerMessageBody("[wp-msg from=claude_code-1@studio-mac reply-to=claude_code-1@studio-mac]\nhello\n> [wp-msg quoted]"))
+      .toBe("hello\n> [wp-msg quoted]");
+    expect(peerMessageBody("[wp-msg from=@studio-mac]\n[brackets] stay")).toBe("[brackets] stay");
+    expect(peerMessageBody("no header")).toBe("no header");
   });
 
   it("reads a sender off an event and nothing else", () => {

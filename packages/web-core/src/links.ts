@@ -326,6 +326,12 @@ export function peerSenderAddress(sender: PeerSender): string | null {
   return sender.session_id ? `${sender.session_id}@${sender.server_name}` : null;
 }
 
+// A linked message's text without the first line its server wrote for the agent, which the
+// sender's mark says to the reader.
+export function peerMessageBody(text: string): string {
+  return text.replace(/^\[wp-msg [^\n]*\]\n/, "");
+}
+
 // The sender a message's event or held record names; null for any other message.
 export function parsePeerSender(value: unknown): PeerSender | null {
   if (!value || typeof value !== "object") return null;

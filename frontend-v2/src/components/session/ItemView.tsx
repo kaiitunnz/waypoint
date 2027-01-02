@@ -2,7 +2,7 @@
 
 import { attachmentSpecsFor } from "@waypoint/web-core/attachments";
 import { parseTaskNotification, planTextForEvent } from "@waypoint/web-core/events";
-import { parsePeerSender } from "@waypoint/web-core/links";
+import { parsePeerSender, peerMessageBody } from "@waypoint/web-core/links";
 import { cardKindOf, pairCardKindOf } from "@waypoint/web-core/session/cardKind";
 import { modelChangeText } from "@waypoint/web-core/session/cardText";
 import { forkNoteKind, summaryKeepsMore } from "@waypoint/web-core/session/fork";
@@ -79,10 +79,11 @@ function Single({
   switch (cardKindOf(event)) {
     case "user_message": {
       const sender = parsePeerSender(event.metadata?.peer_sender);
+      const text = sender && event.text ? peerMessageBody(event.text) : event.text;
       return (
         <>
           {sender ? <PeerMark sender={sender} /> : null}
-          <Bubble tone="user" first={first} text={event.text} ts={event.ts} sequence={event.sequence} attachments={attachmentSpecsFor(event)} />
+          <Bubble tone="user" first={first} text={text} ts={event.ts} sequence={event.sequence} attachments={attachmentSpecsFor(event)} />
         </>
       );
     }

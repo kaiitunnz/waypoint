@@ -36,8 +36,9 @@ export function ListedRows({ rows, servers, wayBack, onPressAlone, onEdit }: Lis
         <li className={styles.item}>
           <button type="button" role="checkbox" aria-checked={hidden.length === 0} className={styles.pick} onClick={listAllServers}>
             <span />
-            <span className={styles.pickName}>All servers</span>
-            <span />
+            <span className={styles.pickWhat}>
+              <span className={styles.pickName}>All servers</span>
+            </span>
             <span className={styles.tick}>{hidden.length === 0 ? check : null}</span>
           </button>
           <span className={styles.pickEnd} />
@@ -60,12 +61,14 @@ export function ListedRows({ rows, servers, wayBack, onPressAlone, onEdit }: Lis
                 onClick={() => (alone ? onPressAlone() : setServerListed(key, !listed))}
               >
                 <StatusLamp state={lamp} size="sm" />
-                <span className={styles.pickName}>{name}</span>
-                {way ? (
-                  <span className={styles.pickWord}>{way.word}</span>
-                ) : (
-                  <Cut className={cx(styles.pickAddress, "mono")} text={address} mono />
-                )}
+                <span className={cx(styles.pickWhat, !way && styles.addressed)}>
+                  <span className={styles.pickName}>{name}</span>
+                  {way ? (
+                    <span className={styles.pickWord}>{way.word}</span>
+                  ) : (
+                    <Cut className={cx(styles.pickAddress, "mono")} text={address} mono />
+                  )}
+                </span>
                 <span className={styles.tick}>{listed ? check : null}</span>
               </button>
               <span className={styles.pickEnd}>

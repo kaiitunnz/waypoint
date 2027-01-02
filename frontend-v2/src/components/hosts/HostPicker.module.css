@@ -182,8 +182,7 @@
   white-space: nowrap;
 }
 
-/* A list over several servers: a row shows or leaves out its server. The name is cut last, after
-   what stands where the address does. */
+/* A list over several servers: a row shows or leaves out its server. */
 .pick {
   display: flex;
   flex: 1 1 auto;
@@ -200,31 +199,43 @@
   width: 8px;
 }
 
+/* The name, with its address or state word. The address gives way first, and the name is cut only
+   where it has the line to itself. A state word with no room beside the name goes under it. */
+.pickWhat {
+  display: flex;
+  flex: 1 1 0;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  column-gap: 12px;
+  min-width: 0;
+}
+
+/* An address with room for only a stub of it drops to a second line, which is clipped off. */
+.pickWhat.addressed {
+  max-height: 1lh;
+  overflow: hidden;
+}
+
 .pickName {
   flex: 0 1 auto;
   min-width: 0;
+  max-width: 100%;
   overflow: hidden;
   font-size: var(--f-body);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.pickAddress,
-.pickWord,
-.pick > :nth-child(3) {
-  flex: 1 1 0;
-  min-width: 0;
-  overflow: hidden;
-  text-align: right;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .pickAddress {
+  flex: 1 1 8ch;
+  min-width: 0;
   color: var(--muted);
+  text-align: right;
 }
 
 .pickWord {
+  flex: none;
   font-size: var(--f-meta);
   color: var(--muted);
 }

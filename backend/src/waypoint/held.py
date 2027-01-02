@@ -28,6 +28,7 @@ from waypoint.schemas import (
     PeerOutcome,
     PeerReceipt,
     PeerSend,
+    PeerSender,
     SessionEnvelope,
     SessionInputRequest,
     SessionRecord,
@@ -99,6 +100,17 @@ class HeldQueue:
                 "link-session-ended",
             )
 
+    def refuse_unlinked(self, sender: PeerSender) -> None:
+        """Refuse a message whose link has ended since the other server sent it."""
+        if not self._linked(sender):
+            raise RefusalError(
+                status.HTTP_409_CONFLICT, "That link has ended", "link-ended"
+            )
+
+    def _linked(self, sender: PeerSender) -> bool:
+        link = self._runtime.storage.links.get(sender.server_id)
+        return link is not None and link.incoming is not None
+
     async def stop(self) -> None:
         self._stopped = True
         for handle in self._retries.values():
@@ -128,6 +140,7 @@ class HeldQueue:
                 if isinstance(request, PeerInputRequest):
                     # Again with nothing awaited before the send, so it cannot
                     # reopen what ended while this one waited its turn.
+                    self.refuse_unlinked(request.peer_sender)
                     self.refuse_ended(session)
                 if session.focus:
                     return await self._hold(
@@ -281,6 +294,10 @@ class HeldQueue:
         )
         self._pin(record)
         receipt = None
+        if peer is not None:
+            # Nothing is awaited from here to the write, so removing the link
+            # finds this row or this finds the link gone.
+            self.refuse_unlinked(peer.peer_sender)
         if peer is not None and peer.message_id is not None:
             outcome = PeerOutcome(
                 send=PeerSend.HELD, held_reason=hold_reason, can_reply=peer.can_reply
@@ -417,7 +434,11 @@ class HeldQueue:
                     self._unready_since.pop(session_id, None)
                     self._retry_later(session_id)
                     break
-                if not await transport.ready_for_input(session):
+                if not await (
+                    transport.ready_for_input(session)
+                    if held.peer_sender is None
+                    else transport.input_reaches_agent(session)
+                ):
                     self._await_input_box(session_id)
                     break
                 self._unready_since.pop(session_id, None)
@@ -517,7 +538,7 @@ class HeldQueue:
                 # Nothing reached the transcript: put it back.
                 self._put_back(record)
                 raise
-            if record.id in self._cancelled:
+            if record.id in self._cancelled or self._dropped_with_link(record):
                 self._unpin(record)
                 return
             self._dispatching.add(record.id)
@@ -583,15 +604,20 @@ class HeldQueue:
                 return previous
 
     def _put_back(self, record: HeldMessageRecord) -> None:
-        """Re-hold a claimed item unless it was cancelled meanwhile."""
+        """Re-hold a claimed item unless it was cancelled, or its link ended,
+        meanwhile."""
         restored = (
             record.id not in self._cancelled
+            and not self._dropped_with_link(record)
             and self._runtime.storage.create_held_message(record)
         )
         if not restored:
             self._unpin(record)
         elif not record.hold_reason.manual:
             self._auto_held.add(record.session_id)
+
+    def _dropped_with_link(self, record: HeldMessageRecord) -> bool:
+        return record.peer_sender is not None and not self._linked(record.peer_sender)
 
     def _title_of(self, session_id: str | None) -> str | None:
         sender = self._runtime.storage.get_session(session_id) if session_id else None

@@ -1,4 +1,5 @@
 import asyncio
+import os
 import re
 import shlex
 import uuid
@@ -147,6 +148,37 @@ class TmuxAdapter:
             pane_dead=pane_dead == "1",
             pane_pid=int(pane_pid) if pane_pid.isdigit() else None,
         )
+
+    async def foreground_programs(self, target: str) -> list[str]:
+        """The names of the programs in the pane's foreground process group, which
+        is what reads its keys. Raises where the pane is dead or gone.
+
+        The process table is asked, as tmux cannot name them on every kernel."""
+        state = await self.describe_target(target)
+        if state.pane_dead or state.pane_pid is None:
+            raise TmuxError(f"nothing runs in {target}")
+        process = await asyncio.create_subprocess_exec(
+            "ps",
+            "-A",
+            "-o",
+            "pid=,pgid=,tpgid=,comm=",
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        output, _ = await process.communicate()
+        rows = [
+            fields
+            for line in output.decode(errors="replace").splitlines()
+            if len(fields := line.split(maxsplit=3)) == 4
+        ]
+        pid = str(state.pane_pid)
+        front = next((tpgid for row, _, tpgid, _ in rows if row == pid), None)
+        # A login shell's name starts with "-", and macOS gives the whole path.
+        return [
+            os.path.basename(name).lstrip("-")
+            for _, pgid, _, name in rows
+            if pgid == front
+        ]
 
     async def send_input(self, target: str, text: str, submit: bool = True) -> None:
         if text:

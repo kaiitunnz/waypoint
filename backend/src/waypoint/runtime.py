@@ -3561,7 +3561,10 @@ class SessionRuntime:
             handled = await plugin.maybe_handle_input(self, session, request)
             if handled is not None:
                 return handled
-        if await transport.input_blocked(session):
+        if await transport.input_blocked(session) or (
+            isinstance(request, PeerInputRequest)
+            and not await transport.input_reaches_agent(session)
+        ):
             raise InputBlockedError()
         # Flip status and record the user event before send_input so the
         # broadcast snapshot carries status=RUNNING (Claude lags otherwise —

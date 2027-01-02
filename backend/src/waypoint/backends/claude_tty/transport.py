@@ -635,6 +635,9 @@ class ClaudeTtyTransport(TmuxTransport):
         async with self._input_lock(session):
             return await super().input_blocked(session)
 
+    def _shows_input_box(self, session: SessionRecord, screen: str) -> bool:
+        return pane_dialog.composer_drawn(screen)
+
     async def ready_for_input(self, session: SessionRecord) -> bool:
         try:
             snapshot = await self.adapter.capture_snapshot(self._target(session))

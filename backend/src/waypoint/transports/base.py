@@ -146,6 +146,12 @@ class TransportAdapter(ABC):
         pane is still booting reports False."""
         return True
 
+    async def input_reaches_agent(self, session: SessionRecord) -> bool:
+        """Whether text sent now would reach the agent. A linked server's message
+        is sent only then: a pane takes keys for whatever is in front, which may
+        be a shell once the agent has gone."""
+        return True
+
     async def resume(self, session: SessionRecord) -> bool:
         """Press Enter in the session's pane. Return whether it submitted
         input, which starts a turn; False when that can't be told."""

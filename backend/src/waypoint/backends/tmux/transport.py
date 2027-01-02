@@ -49,6 +49,26 @@ _FLUSH_SETTLE_TIMEOUT_SECONDS = 8.0
 _FLUSH_SETTLE_POLL_SECONDS = 0.3
 _FLUSH_SETTLE_STABLE_TICKS = 2
 
+# Programs that would run typed text as commands.
+_SHELLS = frozenset(
+    {
+        "ash",
+        "bash",
+        "csh",
+        "dash",
+        "elvish",
+        "fish",
+        "ksh",
+        "mksh",
+        "nu",
+        "pwsh",
+        "sh",
+        "tcsh",
+        "xonsh",
+        "zsh",
+    }
+)
+
 
 class TmuxTransport(TransportAdapter):
     is_structured = False
@@ -110,6 +130,35 @@ class TmuxTransport(TransportAdapter):
     def _typing_spec(self, session: SessionRecord) -> PaneTypingSpec | None:
         plugin = self._runtime.registry.get(session.backend)
         return plugin.pane_typing_spec() if isinstance(plugin, PaneTypedInput) else None
+
+    async def input_reaches_agent(
+        self,
+        session: SessionRecord,
+        *,
+        attempts: int = 20,
+        poll_seconds: float = 0.3,
+    ) -> bool:
+        target = self._target(session)
+        try:
+            # A booting agent draws its input box late.
+            for _ in range(attempts):
+                programs = await self.adapter.foreground_programs(target)
+                # A launch shell may wait in front beside its agent, so a shell
+                # only counts where nothing else reads the keys.
+                if all(name in _SHELLS for name in programs):
+                    return False
+                if self._shows_input_box(
+                    session, await self.adapter.capture_snapshot(target)
+                ):
+                    return True
+                await asyncio.sleep(poll_seconds)
+        except TmuxError as exc:
+            log.info("cannot read the pane of %s: %s", session.id, exc)
+        return False
+
+    def _shows_input_box(self, session: SessionRecord, screen: str) -> bool:
+        confirmer = self._confirmer(session)
+        return confirmer is not None and confirmer.pane_ready_for_input(screen)
 
     async def _send(
         self,

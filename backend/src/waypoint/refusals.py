@@ -15,6 +15,8 @@ RefusalCode = Literal[
     "waiting-on-dialog",
     # A link: the key is not, or is no longer, one this server accepts.
     "link-refused",
+    # This server ended the link.
+    "link-ended",
     # The link does not let this server read conversations.
     "link-read-off",
     "link-session-ended",

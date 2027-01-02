@@ -495,7 +495,8 @@ describe("a server that moves", () => {
     store.switchTo(a.key);
     const b = store.getSnapshot().servers[1];
 
-    store.move(b.key, A, "tb");
+    // The tab shows another entry now, so it is mounted afresh and gives the name.
+    expect(store.move(b.key, A, "tb", "desk")).toBe(true);
 
     expect(store.getSnapshot()).toMatchObject({ host: A, token: "tb", current: { key: b.key }, servers: [{ key: b.key }] });
     expect(tab().getSnapshot().current?.key).toBe(b.key);

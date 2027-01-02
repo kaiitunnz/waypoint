@@ -14,7 +14,7 @@ import { needsCounts, type NeedsCounts } from "@waypoint/web-core/needsYou";
 import { pendingAsksCount } from "@waypoint/web-core/pendingAsks";
 import { serverStore, type SavedServer } from "@waypoint/web-core/servers";
 import { visibleSessions } from "@waypoint/web-core/sessionSections";
-import type { ServerInfo, SessionRecord } from "@waypoint/web-core/types";
+import type { SessionRecord } from "@waypoint/web-core/types";
 
 import { useGiveServerName } from "@/lib/useGiveServerName";
 
@@ -34,8 +34,8 @@ export interface ShellData {
   launchTargets: LaunchTargetsState;
   // Read once here for the surfaces that repeat per session.
   catalog: BackendCatalog;
-  // The server's id, name and version; null until read, and from a server too old to say.
-  server: ServerInfo | null;
+  // Null until read, and from a server too old to say.
+  serverVersion: string | null;
 }
 
 const ShellDataContext = createContext<ShellData | null>(null);
@@ -66,9 +66,10 @@ export function useShellData(): ShellData {
   return value;
 }
 
-// What the server says of itself, which the device's list records.
-function useServerInfo(host: string, token: string): ServerInfo | null {
-  const [server, setServer] = useState<ServerInfo | null>(null);
+// Records in the device's list what the server says of itself, gives it the name held for it, and
+// returns its version.
+function useServerVersion(host: string, token: string): string | null {
+  const [version, setVersion] = useState<string | null>(null);
   const giveName = useGiveServerName();
   useEffect(() => {
     let active = true;
@@ -78,7 +79,7 @@ function useServerInfo(host: string, token: string): ServerInfo | null {
       .then((info) => {
         if (active && info) {
           serverStore.identify(token, info);
-          setServer(info);
+          setVersion(info.version);
         }
         const typed = serverStore.takeRename(token, info);
         if (typed) void giveName(host, token, typed);
@@ -87,7 +88,7 @@ function useServerInfo(host: string, token: string): ServerInfo | null {
       active = false;
     };
   }, [host, token, giveName]);
-  return server;
+  return version;
 }
 
 // Mounted once per signed-in host, so route changes keep its sockets and counts.
@@ -106,7 +107,7 @@ export function ShellDataProvider({
   const feed = useSessionsFeed(host, token);
   const launchTargets = useLaunchTargets(host, token);
   const catalog = useBackendCatalog(host, token, null);
-  const server = useServerInfo(host, token);
+  const serverVersion = useServerVersion(host, token);
   const {
     gates,
     failed: gatesFailed,
@@ -117,8 +118,8 @@ export function ShellDataProvider({
   const { connection } = feed;
 
   const shell = useMemo(
-    () => ({ host, token, saved, waiting, gates, gatesFailed, retryGates, connection, launchTargets, catalog, server }),
-    [host, token, saved, waiting, gates, gatesFailed, retryGates, connection, launchTargets, catalog, server],
+    () => ({ host, token, saved, waiting, gates, gatesFailed, retryGates, connection, launchTargets, catalog, serverVersion }),
+    [host, token, saved, waiting, gates, gatesFailed, retryGates, connection, launchTargets, catalog, serverVersion],
   );
   const sessions = useMemo<SessionsData>(
     () => ({

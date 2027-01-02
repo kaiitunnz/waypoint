@@ -11,6 +11,7 @@ import sqlite3
 import subprocess
 import sys
 import time
+import uuid
 from collections.abc import AsyncIterator, Callable, Collection, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -25,7 +26,7 @@ import uvicorn
 import yaml
 from websockets.exceptions import WebSocketException
 
-from waypoint.api import create_app
+from waypoint.api import create_app, session_matches_tag_filters
 from waypoint.attachments import AttachmentStore
 from waypoint.auth import renew_cli_token
 from waypoint.backends.account_profiles import (
@@ -37,12 +38,14 @@ from waypoint.backends.registry import get_registry
 from waypoint.cli_token import cli_environment
 from waypoint.client import (
     _UNSET,
+    LINK_REFUSAL,
     WaypointClient,
     WaypointError,
     WorktreeRequest,
     base_url,
     is_event_envelope,
     session_status_from_envelope,
+    split_address,
 )
 from waypoint.context_watch.contracts import DEFAULT_FIRST, DEFAULT_SECOND, WatchConfig
 from waypoint.context_watch.texts import PROMPTS
@@ -193,6 +196,10 @@ _START_AT_HELP = (
     "not backfilled. Only valid with --cron."
 )
 
+servers_app = typer.Typer(
+    help="The other servers this one is linked with.",
+    no_args_is_help=True,
+)
 schedule_app = typer.Typer(
     help=(
         "Manage scheduled launches and messages on a running Waypoint server, and "
@@ -237,6 +244,7 @@ ManagerIdOption = Annotated[
 ]
 app.add_typer(backends_app, name="backends")
 app.add_typer(sessions_app, name="sessions")
+app.add_typer(servers_app, name="servers")
 sessions_app.add_typer(attachments_app, name="attachments")
 sessions_app.add_typer(held_app, name="held")
 sessions_app.add_typer(watch_app, name="watch")
@@ -1425,8 +1433,23 @@ def sessions_list(
             "measured from last activity.",
         ),
     ] = None,
+    server: Annotated[
+        str | None,
+        typer.Option(
+            "--server",
+            help="List the sessions of a linked server (name or id) instead, each "
+            "with the id@server address the other commands take.",
+        ),
+    ] = None,
 ) -> None:
     """List all sessions."""
+    if server is not None:
+        if mine or spawned_by is not None or recursive:
+            raise typer.BadParameter(
+                "a link does not list by who spawned a session", param_hint="--server"
+            )
+        _list_linked(ctx, server, tag, idle_for)
+        return
     if mine:
         spawned_by = _mine_session(ctx)
     if recursive and spawned_by is None:
@@ -1445,12 +1468,30 @@ def sessions_list(
     _emit(_settings_from_ctx(ctx), _run)
 
 
+@servers_app.command("list")
+def servers_list(ctx: typer.Context) -> None:
+    """List the linked servers: which way each link goes, and what it allows.
+
+    ``outgoing`` is this server reaching that one, ``incoming`` that one reaching
+    this one, and ``read`` whether the way may read conversations. Links are made,
+    changed and removed in the app.
+    """
+    _emit(_settings_from_ctx(ctx), lambda c: c.list_links())
+
+
 @sessions_app.command("show")
 def sessions_show(
     ctx: typer.Context, session_id: Annotated[str, typer.Argument()]
 ) -> None:
-    """Show one session."""
-    _emit(_settings_from_ctx(ctx), lambda c: {"session": c.get_session(session_id)})
+    """Show one session, given by id, or by id@server for a linked server's."""
+    local_id, server = split_address(session_id)
+
+    def _run(c: WaypointClient) -> dict[str, Any]:
+        if server is None:
+            return {"session": c.get_session(session_id)}
+        return {"session": _addressed(c.linked_session(server, local_id), server)}
+
+    _emit(_settings_from_ctx(ctx), _run)
 
 
 @sessions_app.command("tag")
@@ -1489,6 +1530,7 @@ def sessions_tree(
     ctx: typer.Context, session_id: Annotated[str, typer.Argument()]
 ) -> None:
     """Show the spawn subtree rooted at a session (reconstructed from the server)."""
+    _require_local(session_id)
 
     def _run(c: WaypointClient) -> dict[str, Any]:
         root = c.find_session(session_id)
@@ -1568,6 +1610,7 @@ def sessions_events(
         raise typer.Exit(code=1)
 
     if follow:
+        _require_local(*session_ids or [])
         try:
             asyncio.run(
                 _follow_events_fleet(
@@ -1591,9 +1634,7 @@ def sessions_events(
     session_id = session_ids[0]
 
     def _get_and_process(c: WaypointClient) -> dict[str, Any]:
-        page = c.get_events(
-            session_id, messages=messages, before_sequence=before_sequence
-        )
+        page = _events_page(c, session_id, messages, before_sequence)
         if coalesce or compact:
             from waypoint.events import coalesce_events
 
@@ -1606,6 +1647,96 @@ def sessions_events(
         _settings_from_ctx(ctx),
         _get_and_process,
     )
+
+
+def _require_local(*session_ids: str) -> None:
+    """Refuse a command that a link does not allow, given a linked address."""
+    if any(split_address(each)[1] is not None for each in session_ids):
+        typer.echo(f"error: {LINK_REFUSAL}", err=True)
+        raise typer.Exit(code=1)
+
+
+def _events_page(
+    client: WaypointClient,
+    session_id: str,
+    messages: int | None,
+    before_sequence: int | None = None,
+) -> dict[str, Any]:
+    """A page of a session's events, here or, for ``id@server``, over a link."""
+    local_id, server = split_address(session_id)
+    if server is None:
+        return client.get_events(
+            session_id, messages=messages, before_sequence=before_sequence
+        )
+    return client.linked_events(
+        server, local_id, messages=messages, before_sequence=before_sequence
+    )
+
+
+def _addressed(session: dict[str, Any], server: str) -> dict[str, Any]:
+    """A linked server's session with the ids written as addresses."""
+    addressed = {**session, "id": f"{session['id']}@{server}"}
+    if parent := session.get("spawner_session_id"):
+        addressed["spawner_session_id"] = f"{parent}@{server}"
+    return addressed
+
+
+def _list_linked(
+    ctx: typer.Context, server: str, tags: list[str] | None, idle_for: str | None
+) -> None:
+    idle_seconds = _parse_duration(idle_for) if idle_for is not None else None
+
+    def _run(c: WaypointClient) -> dict[str, Any]:
+        sessions = c.linked_sessions(server)
+        if tags:
+            sessions = [
+                session
+                for session in sessions
+                if session_matches_tag_filters(session.get("tags") or {}, tags)
+            ]
+        if idle_seconds is not None:
+            sessions = _filter_idle(sessions, idle_seconds)
+        return {"sessions": [_addressed(session, server) for session in sessions]}
+
+    _emit(_settings_from_ctx(ctx), _run)
+
+
+def _send_over_link(
+    ctx: typer.Context,
+    server: str,
+    session_id: str,
+    text: str,
+    sender_session_id: str | None,
+    message_id: str,
+    reply: bool | None,
+) -> None:
+    outcome = _run_client(
+        _settings_from_ctx(ctx),
+        lambda c: c.linked_send(
+            server,
+            session_id,
+            text,
+            message_id=message_id,
+            sender_session_id=sender_session_id,
+            reply=reply,
+        ),
+    )
+    result = {
+        "id": f"{session_id}@{server}",
+        "message_id": message_id,
+        **{key: value for key, value in outcome.items() if value is not None},
+    }
+    typer.echo(json.dumps({"session": result}, indent=2))
+    match outcome["send"]:
+        case "failed":
+            raise typer.Exit(code=1)
+        case "unknown":
+            typer.echo(
+                "The message may have arrived. Repeat it only with "
+                f"--message-id {message_id}, so it is not delivered twice.",
+                err=True,
+            )
+            raise typer.Exit(code=3)
 
 
 def _conversation_events(events_page: dict[str, Any]) -> list[dict[str, Any]]:
@@ -1717,6 +1848,7 @@ def sessions_wait(
     if not session_ids:
         typer.echo("error: provide at least one SESSION_ID", err=True)
         raise typer.Exit(code=1)
+    _require_local(*session_ids)
 
     until_set = parse_wait_until(until)
     outcome_statuses: list[str | None] = []
@@ -2181,6 +2313,22 @@ def sessions_send(
             "in Focus holds messages that carry one."
         ),
     ] = None,
+    message_id: Annotated[
+        str | None,
+        typer.Option(
+            "--message-id",
+            help="(id@server only) The id of a send to repeat after it came back "
+            "unknown, so it is not delivered twice.",
+        ),
+    ] = None,
+    reply: Annotated[
+        bool | None,
+        typer.Option(
+            "--reply/--no-reply",
+            help="(id@server only) Whether the message asks to be answered. By "
+            "default a first message does and an answer does not.",
+        ),
+    ] = None,
 ) -> None:
     """Send a message to a session.
 
@@ -2192,7 +2340,31 @@ def sessions_send(
     On transport timeout, reports ``"send": "delivered"`` when the session
     advanced to running, or ``"send": "unknown"`` when delivery cannot be
     confirmed, and exits 1 in the unknown case.
+
+    A session of a linked server is ``<id>@<server>``. Its outcomes are
+    ``delivered`` and ``held`` (exit 0), ``failed`` or a refusal (exit 1: it did
+    not arrive) and ``unknown`` (exit 3: it may have, so repeat it only with
+    ``--message-id``). ``can_reply`` says whether that server has a way back.
     """
+    local_id, server = split_address(session_id)
+    if server is not None:
+        if attach or attachment_id:
+            raise typer.BadParameter("a link carries no files", param_hint="--attach")
+        _send_over_link(
+            ctx,
+            server,
+            local_id,
+            text,
+            sender_session_id,
+            message_id or uuid.uuid4().hex,
+            reply,
+        )
+        return
+    if message_id is not None or reply is not None:
+        raise typer.BadParameter(
+            "--message-id and --reply are for a session of a linked server",
+            param_hint="--message-id/--reply",
+        )
 
     def _run(c: WaypointClient) -> dict[str, Any]:
         uploaded = [
@@ -4424,7 +4596,7 @@ def sessions_output(
     if text:
         page = _run_client(
             _settings_from_ctx(ctx),
-            lambda c: c.get_events(session_id, messages=messages),
+            lambda c: _events_page(c, session_id, messages),
         )
         if not raw:
             from waypoint.events import coalesce_events
@@ -4440,7 +4612,7 @@ def sessions_output(
         return
 
     def _get_and_process(c: WaypointClient) -> dict[str, Any]:
-        page = c.get_events(session_id, messages=messages)
+        page = _events_page(c, session_id, messages)
         if not raw:
             from waypoint.events import coalesce_events
 

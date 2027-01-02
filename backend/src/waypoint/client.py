@@ -41,6 +41,9 @@ _UNSET: Any = _Unset()
 # The server waits for a booting pane and confirms the submit before answering a
 # request that types into one.
 _SEND_TIMEOUT_SECONDS = 120.0
+# Longer than everything this server does for a send over a link.
+_LINKED_SEND_TIMEOUT_SECONDS = 180.0
+LINK_REFUSAL = "A link cannot do that: it can list, read and send."
 # A compaction command sends up to two messages and one alert in the request.
 _COMPACT_TIMEOUT_SECONDS = 3 * _SEND_TIMEOUT_SECONDS + 30
 # A slow disk must not report a failure for a post that goes through.
@@ -85,6 +88,29 @@ def _error_detail(response: httpx.Response) -> str | None:
         return None
     detail = body.get("detail") if isinstance(body, dict) else None
     return detail if isinstance(detail, str) else None
+
+
+def split_address(value: str) -> tuple[str, str | None]:
+    """A session id, and the linked server an ``id@server`` address names."""
+    session_id, separator, server = value.partition("@")
+    return session_id, server if separator else None
+
+
+def _names_a_linked_session(path: str) -> bool:
+    parts = path.split("/")
+    return parts[1:3] == ["api", "sessions"] and any(
+        mark in part for part in parts[3:4] for mark in ("@", "%40")
+    )
+
+
+def _may_have_arrived(error: WaypointError) -> bool:
+    """Whether the server may have acted on the request that raised ``error``."""
+    if error.status_code is not None:
+        return error.status_code >= 500
+    cause = error.__cause__
+    return isinstance(cause, httpx.HTTPError) and not isinstance(
+        cause, (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
+    )
 
 
 def websocket_url(http_base_url: str, path: str, *, token: str) -> str:
@@ -149,6 +175,10 @@ def _delivered_or_held(payload: dict[str, Any]) -> dict[str, Any]:
             "held_message_id": payload["held_message"]["id"],
         }
     return session
+
+
+def _linked_path(server: str, session_id: str) -> str:
+    return f"/api/linked/{quote(server, safe='')}/sessions/{quote(session_id, safe='')}"
 
 
 class WaypointClient:
@@ -221,6 +251,9 @@ class WaypointClient:
     ) -> httpx.Response:
         """Call the API signed in. ``query_token`` also puts the token in the
         address, for a route that reads it there."""
+        if _names_a_linked_session(path):
+            # Never taken for a local session of the same id.
+            raise WaypointError(LINK_REFUSAL)
         params: dict[str, Any] | None = kwargs.pop("params", None)
 
         def send() -> httpx.Response:
@@ -254,6 +287,75 @@ class WaypointClient:
                 detail=_error_detail(response),
             )
         return response
+
+    # ── linked servers ──────────────────────────────────────────────────
+
+    def list_links(self) -> dict[str, Any]:
+        data: dict[str, Any] = self._request("GET", "/api/links").json()
+        return data
+
+    def linked_sessions(self, server: str) -> list[dict[str, Any]]:
+        path = f"/api/linked/{quote(server, safe='')}/sessions"
+        data: list[dict[str, Any]] = self._request("GET", path).json()["sessions"]
+        return data
+
+    def linked_session(self, server: str, session_id: str) -> dict[str, Any]:
+        data: dict[str, Any] = self._request(
+            "GET", _linked_path(server, session_id)
+        ).json()["session"]
+        return data
+
+    def linked_events(
+        self,
+        server: str,
+        session_id: str,
+        *,
+        messages: int | None = None,
+        before_sequence: int | None = None,
+    ) -> dict[str, Any]:
+        params = {
+            key: value
+            for key, value in (
+                ("messages", messages),
+                ("before_sequence", before_sequence),
+            )
+            if value is not None
+        }
+        data: dict[str, Any] = self._request(
+            "GET", f"{_linked_path(server, session_id)}/events", params=params
+        ).json()
+        return data
+
+    def linked_send(
+        self,
+        server: str,
+        session_id: str,
+        text: str,
+        *,
+        message_id: str,
+        sender_session_id: str | None = None,
+        reply: bool | None = None,
+    ) -> dict[str, Any]:
+        """Send over a link. The outcome says ``unknown`` where the message may
+        have arrived; only a repeat with the same ``message_id`` is safe then."""
+        body = {
+            "message_id": message_id,
+            "text": text,
+            "sender_session_id": sender_session_id,
+            "reply": reply,
+        }
+        try:
+            data: dict[str, Any] = self._request(
+                "POST",
+                f"{_linked_path(server, session_id)}/messages",
+                json=body,
+                timeout=_LINKED_SEND_TIMEOUT_SECONDS,
+            ).json()
+        except WaypointError as exc:
+            if not _may_have_arrived(exc):
+                raise
+            return {"send": "unknown"}
+        return data
 
     # ── sessions ────────────────────────────────────────────────────────
 

@@ -197,7 +197,7 @@ export function SessionsHome() {
           {searching ? <EachServer servers={listed}>{() => <SessionListFailed line className={styles.failed} />}</EachServer> : null}
           {results}
           {sectionsView}
-          {gone ? <ServersGone servers={listed} /> : null}
+          <ServersGone servers={listed} show={gone} />
           {phone && !searching ? <div ref={setSummariesSlot} className={styles.slot} /> : null}
         </div>
         {one ? (

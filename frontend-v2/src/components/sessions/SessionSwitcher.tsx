@@ -182,7 +182,7 @@ export function SessionSwitcher({ onClose }: { onClose: () => void }) {
           />
         </div>
         <EachServer servers={servers}>{() => <SessionListFailed line className={styles.failed} />}</EachServer>
-        {gone ? <ServersGone servers={servers} /> : null}
+        <ServersGone servers={servers} show={gone} />
         <ul ref={list} id={listId} role="listbox" aria-label="Sessions" className={styles.list}>
           {listed.map((entry, index) => renderEntry(entry, index))}
           {exitedHeading}

@@ -349,7 +349,7 @@ export function QueuePane() {
           {empty && leftOut.length === 0 ? (
             <EmptyState title={status === "open" && !q.trim() ? "Nothing needs you" : "Nothing here"} />
           ) : null}
-          {gone ? <ServersGone servers={listed} /> : null}
+          <ServersGone servers={listed} show={gone} />
           {pages.length > 0 ? (
             <div className={styles.more}>
               <ActionChip disabled={loadingMore} onClick={() => pages.forEach(({ read }) => read.list.loadMore())}>

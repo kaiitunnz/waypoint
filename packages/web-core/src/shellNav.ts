@@ -1,11 +1,23 @@
-export const sessionHref = (id: string) => `/session/${encodeURIComponent(id)}`;
+// A link names its server as `?server=`: by the server's id, or by the device's key for one too old
+// to say it (`serverRef`). A null `server` leaves that to whoever opens the link.
+export const SERVER_PARAM = "server";
+
+export function serverHref(href: string, server: string | null): string {
+  if (!server) return href;
+  return `${href}${href.includes("?") ? "&" : "?"}${SERVER_PARAM}=${encodeURIComponent(server)}`;
+}
+
+const sessionPath = (id: string) => `/session/${encodeURIComponent(id)}`;
+
+export const sessionHref = (id: string, server: string | null) => serverHref(sessionPath(id), server);
 
 // The session opened on its Terminal view; one without a terminal pane opens as usual.
-export const sessionTerminalHref = (id: string) => `${sessionHref(id)}?view=terminal`;
+export const sessionTerminalHref = (id: string, server: string | null) =>
+  serverHref(`${sessionPath(id)}?view=terminal`, server);
 
-// The session's workspace explorer, opened at `path` when given.
-export const sessionFilesHref = (id: string, path?: string) =>
-  `${sessionHref(id)}/files${path === undefined ? "" : `?path=${encodeURIComponent(path)}`}`;
+// The session's workspace explorer, opened at `path` unless null.
+export const sessionFilesHref = (id: string, server: string | null, path: string | null) =>
+  serverHref(`${sessionPath(id)}/files${path === null ? "" : `?path=${encodeURIComponent(path)}`}`, server);
 
 export type NavKey = "sessions" | "needs-you" | "assistant" | "board" | "usage";
 
@@ -60,13 +72,6 @@ export function showsTabBar(pathname: string, columns: boolean): boolean {
   const path = normalize(pathname);
   if (columns && isUnder(path, "/inbox")) return true;
   return ["/", "/inbox", "/board", "/telemetry"].includes(path);
-}
-
-// Where a switch of server leaves the app: a page of one server's (a session, its files, a
-// needs-you item) gives way to the home, and any other page stays.
-export function hrefAfterSwitch(pathname: string): string {
-  const path = normalize(pathname);
-  return isUnder(path, "/session") || path.startsWith("/inbox/") ? "/" : path;
 }
 
 const MAX_BADGE_COUNT = 99;

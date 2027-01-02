@@ -286,7 +286,10 @@ async def test_runtime_inbox_post_enqueues_and_delivers(tmp_path: Path) -> None:
 
     await runtime.notifications._drain_once()
     assert len(fake.sent) == 1
-    assert fake.sent[0].url == f"https://wp.example.ts.net/inbox/{item.id}"
+    server_id = storage.server_identity().id
+    assert fake.sent[0].url == (
+        f"https://wp.example.ts.net/inbox/{item.id}?server={server_id}"
+    )
     assert "Deploy?" in fake.sent[0].text
     assert storage.count_deliveries_by_status() == {"sent": 1}
     await runtime.notifications.stop()

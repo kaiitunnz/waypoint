@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { NAV_DESTINATIONS, activeNavKey, formatBadgeCount, hrefAfterSwitch, isSettingsPath, sessionFilesHref, sessionHref, settingsSectionHref, settingsSectionOf, showsTabBar } from "./shellNav";
+import { NAV_DESTINATIONS, activeNavKey, formatBadgeCount, isSettingsPath, sessionFilesHref, sessionHref, sessionTerminalHref, settingsSectionHref, settingsSectionOf, showsTabBar } from "./shellNav";
 
 describe("activeNavKey", () => {
   it("maps each route to its destination", () => {
@@ -29,8 +29,16 @@ describe("activeNavKey", () => {
 
 describe("sessionHref", () => {
   it("encodes the id", () => {
-    expect(sessionHref("claude_code-1")).toBe("/session/claude_code-1");
-    expect(sessionHref("a/b c")).toBe("/session/a%2Fb%20c");
+    expect(sessionHref("claude_code-1", null)).toBe("/session/claude_code-1");
+    expect(sessionHref("a/b c", null)).toBe("/session/a%2Fb%20c");
+  });
+
+  it("names the server after the link's own query", () => {
+    expect(sessionHref("s", "abc")).toBe("/session/s?server=abc");
+    expect(sessionTerminalHref("s", "abc")).toBe("/session/s?view=terminal&server=abc");
+    expect(sessionFilesHref("s", "abc", null)).toBe("/session/s/files?server=abc");
+    expect(sessionFilesHref("s", "abc", "a b/c.md")).toBe("/session/s/files?path=a%20b%2Fc.md&server=abc");
+    expect(sessionFilesHref("s", null, "x")).toBe("/session/s/files?path=x");
   });
 });
 
@@ -64,11 +72,11 @@ describe("formatBadgeCount", () => {
 
 describe("sessionFilesHref", () => {
   it("links a session's files route with the path encoded", () => {
-    expect(sessionFilesHref("a b", "~/src/x y.py")).toBe("/session/a%20b/files?path=~%2Fsrc%2Fx%20y.py");
+    expect(sessionFilesHref("a b", null, "~/src/x y.py")).toBe("/session/a%20b/files?path=~%2Fsrc%2Fx%20y.py");
   });
 
   it("opens the explorer at its root without a path", () => {
-    expect(sessionFilesHref("a b")).toBe("/session/a%20b/files");
+    expect(sessionFilesHref("a b", null, null)).toBe("/session/a%20b/files");
   });
 });
 
@@ -91,15 +99,5 @@ describe("settings paths", () => {
   it("keeps the page outside the navigation and the tab bar", () => {
     expect(activeNavKey("/settings")).toBeNull();
     expect(showsTabBar("/settings", false)).toBe(false);
-  });
-});
-
-describe("hrefAfterSwitch", () => {
-  it.each(["/session/claude_code-1", "/session/claude_code-1/files", "/session/claude_code-1/", "/inbox/ibx-1"])("leaves %s, a page of one server's, for the home", (path) => {
-    expect(hrefAfterSwitch(path)).toBe("/");
-  });
-
-  it.each(["/", "/inbox", "/board", "/telemetry", "/assistant", "/settings", "/settings/general"])("stays on %s", (path) => {
-    expect(hrefAfterSwitch(path)).toBe(path);
   });
 });

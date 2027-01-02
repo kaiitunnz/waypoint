@@ -36,6 +36,8 @@ interface DecisionCardProps<Id extends string> {
   locked?: boolean;
   // The body takes its full height, with no scroll cap.
   roomy?: boolean;
+  // Stands where the buttons do on an ask that takes no answer from here.
+  gone?: ReactNode;
 }
 
 // Every action locks while one is in flight.
@@ -52,13 +54,14 @@ export function DecisionCard<Id extends string>({
   lockId,
   locked = false,
   roomy,
+  gone,
 }: DecisionCardProps<Id>) {
   const [noteOpen, setNoteOpen] = useState(false);
   const [note, setNote] = useState("");
   const { sessionId, openTerminal } = useSessionContext();
   const { phase, send, busy: pending, dismiss } = useAskResponder(lockId, sessionId, openTerminal);
   const sending = (id: Id) => phase.state === "sending" && phase.action === id;
-  const busy = pending || locked || availability !== "actionable";
+  const busy = pending || locked || availability !== "actionable" || gone !== undefined;
 
   const run = (id: Id) => {
     if (busy) return;
@@ -76,51 +79,57 @@ export function DecisionCard<Id extends string>({
   return (
     <section className={cx(styles.card, roomy && styles.roomy)} aria-label="Needs your decision" tabIndex={-1} data-decision>
       <div className={styles.head}>
-        <span className={styles.lamp}>
-          <StatusLamp state="needs" size="sm" flat />
-        </span>
+        {gone === undefined ? (
+          <span className={styles.lamp}>
+            <StatusLamp state="needs" size="sm" flat />
+          </span>
+        ) : null}
         <h3 className={styles.title}>{title}</h3>
         {pager?.(pending)}
         <CopyButton text={copyText} label={copyLabel} />
       </div>
       <div className={styles.body}>{children}</div>
-      <div className={styles.foot} {...revealRegionProps}>
-        {supportsNote && noteOpen ? (
-          <TextArea
-            autoFocus
-            rows={2}
-            value={note}
-            disabled={busy}
-            aria-label="Note"
-            placeholder="Note"
-            onChange={(event) => {
-              setNote(event.target.value);
-              dismiss();
-            }}
-            onKeyDown={onNoteKey}
-          />
-        ) : null}
-        <div className={styles.actions}>
-          {actions.map((action) => (
-            <Button
-              key={action.id}
-              variant={action.primary ? "primary" : "text"}
-              size="sm"
-              disabled={busy}
-              busy={sending(action.id)}
-              onClick={() => run(action.id)}
-            >
-              {sending(action.id) && action.loadingLabel ? action.loadingLabel : action.label}
-            </Button>
-          ))}
-          {supportsNote && !noteOpen ? (
-            <Button variant="text" size="sm" className={styles.end} disabled={busy} onClick={() => setNoteOpen(true)}>
-              Add note
-            </Button>
-          ) : null}
-        </div>
-      </div>
-      <AskStatus availability={availability} phase={phase} />
+      {gone ?? (
+        <>
+          <div className={styles.foot} {...revealRegionProps}>
+            {supportsNote && noteOpen ? (
+              <TextArea
+                autoFocus
+                rows={2}
+                value={note}
+                disabled={busy}
+                aria-label="Note"
+                placeholder="Note"
+                onChange={(event) => {
+                  setNote(event.target.value);
+                  dismiss();
+                }}
+                onKeyDown={onNoteKey}
+              />
+            ) : null}
+            <div className={styles.actions}>
+              {actions.map((action) => (
+                <Button
+                  key={action.id}
+                  variant={action.primary ? "primary" : "text"}
+                  size="sm"
+                  disabled={busy}
+                  busy={sending(action.id)}
+                  onClick={() => run(action.id)}
+                >
+                  {sending(action.id) && action.loadingLabel ? action.loadingLabel : action.label}
+                </Button>
+              ))}
+              {supportsNote && !noteOpen ? (
+                <Button variant="text" size="sm" className={styles.end} disabled={busy} onClick={() => setNoteOpen(true)}>
+                  Add note
+                </Button>
+              ) : null}
+            </div>
+          </div>
+          <AskStatus availability={availability} phase={phase} />
+        </>
+      )}
     </section>
   );
 }

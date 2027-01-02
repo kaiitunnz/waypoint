@@ -16,9 +16,13 @@ import type { PendingQuestionAsk } from "@waypoint/web-core/types";
 
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
+import { useStaleWord } from "@/components/shell/useStaleWord";
+import { cx } from "@/lib/cx";
 import { usePhoneLayout } from "@/lib/layout";
 
 import { AskCard } from "./AskCard";
+import cardStyles from "./AskCard.module.css";
+import { AskGone } from "./AskGone";
 import { OpenHeadline, OpenLink } from "./AskOpen";
 import { AskStatus } from "./AskStatus";
 import { PromptField } from "./PromptField";
@@ -41,6 +45,7 @@ export function QuestionAsk({ ask, agent, now, openHref }: QuestionAskProps) {
   const [picks, setPicks] = useState<PromptPick[]>(() => emptyPicks(prompts));
   const [open, setOpen] = useState(false);
   const { phase, send, busy, dismiss } = useAskResponder(ask.id, ask.session_id);
+  const stale = useStaleWord();
   const actionable = ask.availability === "actionable";
   const disabled = busy || !actionable;
   const answerable = isAnswerable(prompts, picks);
@@ -69,6 +74,17 @@ export function QuestionAsk({ ask, agent, now, openHref }: QuestionAskProps) {
 
   const headline = single ? single.question : ask.title;
   const status = <AskStatus availability={ask.availability} phase={phase} />;
+
+  if (stale) {
+    return (
+      <AskCard ask={ask} agent={agent} now={now} linked={openHref === undefined}>
+        <div className={cx(styles.review, styles.asked)}>
+          <h3 className={cx(styles.headline, cardStyles.old)}>{headline}</h3>
+          <AskGone sessionId={ask.session_id} word={stale} />
+        </div>
+      </AskCard>
+    );
+  }
 
   return (
     <AskCard ask={ask} agent={agent} now={now} linked={openHref === undefined}>

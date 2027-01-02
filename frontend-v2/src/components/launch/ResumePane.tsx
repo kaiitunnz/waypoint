@@ -8,6 +8,7 @@ import { humaniseBackend } from "@waypoint/web-core/backends";
 import { refusalKind } from "@waypoint/web-core/errors";
 import { envSummary } from "@waypoint/web-core/launch/env";
 import { modelChoices } from "@waypoint/web-core/launch/models";
+import { useServerNow } from "@waypoint/web-core/hooks/useServerNow";
 import { deleteThreadDetail, formatThreadTime, keptThread, threadEmptyHint, threadFilterOptions, type AgentThread, type KeptThread } from "@waypoint/web-core/launch/threads";
 
 import { ActionChip } from "@/components/ui/ActionChip";
@@ -41,6 +42,7 @@ const KEPT_TITLE = "Can't delete this thread";
 export function ResumePane({ resume, catalog, targetLabel, busy, onOpenSession }: ResumePaneProps) {
   const pointer = usePointerUI();
   const { toast } = useToast();
+  const now = useServerNow(30_000);
   // The thread the dialog asks about and, once the server has kept it, why.
   const [deleting, setDeleting] = useState<{ thread: AgentThread; kept?: KeptThread } | null>(null);
   // The same thread's key, for a delete that ends after the person has left its dialog.
@@ -173,7 +175,7 @@ export function ResumePane({ resume, catalog, targetLabel, busy, onOpenSession }
                   <span className={styles.threadHead}>
                     <span className={styles.threadTitle}>{thread.title}</span>
                     <time className={styles.time} dateTime={thread.updated_at}>
-                      {formatThreadTime(thread.updated_at)}
+                      {formatThreadTime(thread.updated_at, now)}
                     </time>
                   </span>
                   {thread.preview ? <span className={styles.preview}>{thread.preview}</span> : null}

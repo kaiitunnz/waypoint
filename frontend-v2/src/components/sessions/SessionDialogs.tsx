@@ -6,6 +6,8 @@ import type { AssistantSettingsSource, SessionRecord } from "@waypoint/web-core/
 import { ForkDialog } from "@/components/session/fork/ForkDialog";
 import { SessionSettingsDialog } from "@/components/session/settings/SessionSettingsDialog";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { useAuth } from "@/lib/auth";
+import { useShellData } from "@/lib/shell-data";
 
 import { RenameDialog } from "./RenameDialog";
 
@@ -17,7 +19,8 @@ export type HomeDialog =
   | { kind: "delete"; session: SessionRecord }
   | { kind: "deleteExited" };
 
-function confirmation(dialog: Exclude<HomeDialog, { kind: "rename" | "settings" | "fork" }>, actions: SessionActions) {
+// `server` names the one the dialog is on, where that needs saying.
+function confirmation(dialog: Exclude<HomeDialog, { kind: "rename" | "settings" | "fork" }>, actions: SessionActions, server: string | null) {
   switch (dialog.kind) {
     case "terminate":
       return {
@@ -37,7 +40,7 @@ function confirmation(dialog: Exclude<HomeDialog, { kind: "rename" | "settings" 
       };
     case "deleteExited":
       return {
-        title: "Delete exited sessions",
+        title: server === null ? "Delete exited sessions" : `Delete exited sessions on ${server}`,
         detail: "Every exited session and its transcript is deleted. This cannot be undone.",
         confirmLabel: "Delete exited",
         failureTitle: "Couldn't delete the exited sessions",
@@ -55,6 +58,8 @@ interface SessionDialogsProps {
 }
 
 export function SessionDialogs({ dialog, actions, onClose, assistant }: SessionDialogsProps) {
+  const { saved } = useShellData();
+  const { servers } = useAuth();
   if (!dialog) return null;
   if (dialog.kind === "rename") {
     return (
@@ -71,6 +76,6 @@ export function SessionDialogs({ dialog, actions, onClose, assistant }: SessionD
   if (dialog.kind === "settings") {
     return <SessionSettingsDialog session={dialog.session} assistant={assistant} onApplied={actions.recordUpdate} onClose={onClose} />;
   }
-  const { run, ...text } = confirmation(dialog, actions);
+  const { run, ...text } = confirmation(dialog, actions, servers.length > 1 ? saved.name : null);
   return <ConfirmDialog open {...text} onConfirm={run} onClose={onClose} />;
 }

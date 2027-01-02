@@ -1,28 +1,32 @@
 "use client";
 
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+// What the app reads from one server. `ShellScope` says which one the components under it mean;
+// `server-connections` reads them all.
 
-import { fetchServerInfo } from "@waypoint/web-core/api";
-import { useBackendCatalog, type BackendCatalog } from "@waypoint/web-core/backends";
+import { createContext, useContext, type ReactNode } from "react";
+
+import type { BackendCatalog } from "@waypoint/web-core/backends";
 import type { BoardGate } from "@waypoint/web-core/board";
-import { useBoardGates } from "@waypoint/web-core/hooks/useBoardGates";
-import { useInboxCount } from "@waypoint/web-core/hooks/useInboxCount";
-import { useLaunchTargets, type LaunchTargetsState } from "@waypoint/web-core/hooks/useLaunchTargets";
-import { useSessionsFeed, type SessionsFeed } from "@waypoint/web-core/hooks/useSessionsFeed";
+import { ServerClockContext } from "@waypoint/web-core/hooks/useServerNow";
+import type { LaunchTargetsState } from "@waypoint/web-core/hooks/useLaunchTargets";
+import type { SessionsFeed } from "@waypoint/web-core/hooks/useSessionsFeed";
+import type { ServerStanding } from "@waypoint/web-core/merged";
+import type { NeedsCounts } from "@waypoint/web-core/needsYou";
+import type { SavedServer } from "@waypoint/web-core/servers";
 import type { ConnectionState } from "@waypoint/web-core/session/connection";
-import { needsCounts, type NeedsCounts } from "@waypoint/web-core/needsYou";
-import { pendingAsksCount } from "@waypoint/web-core/pendingAsks";
-import { serverStore, type SavedServer } from "@waypoint/web-core/servers";
-import { visibleSessions } from "@waypoint/web-core/sessionSections";
 import type { SessionRecord } from "@waypoint/web-core/types";
 
-import { useGiveServerName } from "@/lib/useGiveServerName";
-
 export interface ShellData {
+  // This device's key for the server's entry.
+  key: string;
+  // What links name the server by.
+  serverRef: string;
   host: string;
+  // Empty once the sign-in ran out.
   token: string;
-  // This device's entry for the server on screen.
+  // This device's entry for the server.
   saved: SavedServer;
+  standing: ServerStanding;
   // Pending asks, open inbox items and board gates: everything waiting on the human.
   waiting: NeedsCounts;
   // Null until first read.
@@ -38,8 +42,6 @@ export interface ShellData {
   serverVersion: string | null;
 }
 
-const ShellDataContext = createContext<ShellData | null>(null);
-
 // The feed changes on every session event, so it lives apart from ShellData, which
 // the navigation reads for its counts.
 export interface SessionsData extends SessionsFeed {
@@ -48,12 +50,13 @@ export interface SessionsData extends SessionsFeed {
   askSessionIds: ReadonlySet<string>;
 }
 
+const ShellDataContext = createContext<ShellData | null>(null);
 const SessionsDataContext = createContext<SessionsData | null>(null);
 
 export function useSessionsData(): SessionsData {
   const value = useContext(SessionsDataContext);
   if (!value) {
-    throw new Error("useSessionsData needs a ShellDataProvider");
+    throw new Error("useSessionsData needs a ServerScope");
   }
   return value;
 }
@@ -61,77 +64,17 @@ export function useSessionsData(): SessionsData {
 export function useShellData(): ShellData {
   const value = useContext(ShellDataContext);
   if (!value) {
-    throw new Error("useShellData needs a ShellDataProvider");
+    throw new Error("useShellData needs a ServerScope");
   }
   return value;
 }
 
-// Records in the device's list what the server says of itself, gives it the name held for it, and
-// returns its version.
-function useServerVersion(host: string, token: string): string | null {
-  const [version, setVersion] = useState<string | null>(null);
-  const giveName = useGiveServerName();
-  useEffect(() => {
-    let active = true;
-    fetchServerInfo(host, token)
-      // Unread, the list keeps what it had, and the next visit asks again.
-      .catch(() => undefined)
-      .then((info) => {
-        if (active && info) {
-          serverStore.identify(token, info);
-          setVersion(info.version);
-        }
-        const typed = serverStore.takeRename(token, info);
-        if (typed) void giveName(host, token, typed);
-      });
-    return () => {
-      active = false;
-    };
-  }, [host, token, giveName]);
-  return version;
-}
-
-// Mounted once per signed-in host, so route changes keep its sockets and counts.
-export function ShellDataProvider({
-  host,
-  token,
-  saved,
-  children,
-}: {
-  host: string;
-  token: string;
-  saved: SavedServer;
-  children: ReactNode;
-}) {
-  const inboxCount = useInboxCount(host, token);
-  const feed = useSessionsFeed(host, token);
-  const launchTargets = useLaunchTargets(host, token);
-  const catalog = useBackendCatalog(host, token, null);
-  const serverVersion = useServerVersion(host, token);
-  const {
-    gates,
-    failed: gatesFailed,
-    retry: retryGates,
-  } = useBoardGates(host, token, feed.boardRevision + feed.inboxRevision);
-  const asks = pendingAsksCount(feed.pendingAsks);
-  const waiting = useMemo(() => needsCounts(asks, inboxCount, gates ?? []), [asks, inboxCount, gates]);
-  const { connection } = feed;
-
-  const shell = useMemo(
-    () => ({ host, token, saved, waiting, gates, gatesFailed, retryGates, connection, launchTargets, catalog, serverVersion }),
-    [host, token, saved, waiting, gates, gatesFailed, retryGates, connection, launchTargets, catalog, serverVersion],
-  );
-  const sessions = useMemo<SessionsData>(
-    () => ({
-      ...feed,
-      visible: visibleSessions(feed.sessions ?? []),
-      askSessionIds: new Set((feed.pendingAsks?.items ?? []).map((ask) => ask.session_id)),
-    }),
-    [feed],
-  );
+export function ShellScope({ shell, sessions, children }: { shell: ShellData; sessions: SessionsData; children: ReactNode }) {
   return (
     <ShellDataContext.Provider value={shell}>
-      <SessionsDataContext.Provider value={sessions}>{children}</SessionsDataContext.Provider>
+      <SessionsDataContext.Provider value={sessions}>
+        <ServerClockContext.Provider value={shell.host}>{children}</ServerClockContext.Provider>
+      </SessionsDataContext.Provider>
     </ShellDataContext.Provider>
   );
 }

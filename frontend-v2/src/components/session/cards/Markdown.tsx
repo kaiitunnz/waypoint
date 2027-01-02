@@ -35,7 +35,7 @@ const REHYPE_PLUGINS_RESERVED = [...COMMON_REHYPE_PLUGINS, rehypeAppendReserve];
 const InLink = createContext(false);
 
 function MarkdownAnchor({ href, title, children, ...rest }: ComponentPropsWithoutRef<"a">) {
-  const { sessionId, openPath } = useSessionContext();
+  const { sessionId, server, openPath } = useSessionContext();
   if (href && isWorkspacePathHref(href)) {
     // Without a session there are no files to open.
     if (!sessionId) return <span className={styles.path}>{children}</span>;
@@ -43,7 +43,7 @@ function MarkdownAnchor({ href, title, children, ...rest }: ComponentPropsWithou
     const bare = (rest as { "data-wp-bare"?: string })["data-wp-bare"] === "true";
     return (
       <Link
-        href={sessionFilesHref(sessionId, href)}
+        href={sessionFilesHref(sessionId, server, href)}
         className={styles.path}
         onClick={(event) => {
           // A new-tab or new-window click keeps the page link; a plain click opens the explorer in place.

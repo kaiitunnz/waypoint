@@ -3,7 +3,7 @@
 import { useCallback, useMemo, useState, type ReactNode } from "react";
 
 import { errorSentence } from "@waypoint/web-core/errors";
-import { useSessionActions } from "@waypoint/web-core/hooks/useSessionActions";
+import { useSessionActions, type SessionActions } from "@waypoint/web-core/hooks/useSessionActions";
 import type { AssistantSettingsSource, SessionRecord } from "@waypoint/web-core/types";
 
 import { useErrorDialogs } from "@/components/errors/ErrorDialogs";
@@ -33,17 +33,20 @@ interface SessionMenuOptions {
   assistant?: AssistantSettingsSource;
 }
 
-export function useSessionMenuActions({ onRemoved, onUpdated, assistant }: SessionMenuOptions = {}): SessionMenuActions {
+// The session actions of the server in scope.
+export function useScopedSessionActions(): SessionActions {
   const { host, token } = useShellData();
   const feed = useSessionsData();
   const { toast } = useToast();
   const reportError = useCallback((message: string) => toast({ message: errorSentence(message, "Something went wrong"), tone: "error" }), [toast]);
   const { connected } = useErrorDialogs();
   const reconnected = useCallback(<T,>(run: () => Promise<T>) => connected(run, { verb: "reconnect" }), [connected]);
-  const actions = useSessionActions(host, token, feed, reportError, reconnected);
-  const [dialog, setDialog] = useState<HomeDialog | null>(null);
+  return useSessionActions(host, token, feed, reportError, reconnected);
+}
 
-  const confirmed = useMemo(
+// `actions`, telling the screen what they did to a session.
+export function useConfirmedActions(actions: SessionActions, { onRemoved, onUpdated }: Pick<SessionMenuOptions, "onRemoved" | "onUpdated">): SessionActions {
+  return useMemo(
     () => ({
       ...actions,
       setPinned: (sessionId: string, pinned: boolean) => actions.setPinned(sessionId, pinned, onUpdated),
@@ -56,6 +59,12 @@ export function useSessionMenuActions({ onRemoved, onUpdated, assistant }: Sessi
     }),
     [actions, onRemoved, onUpdated],
   );
+}
+
+export function useSessionMenuActions({ onRemoved, onUpdated, assistant }: SessionMenuOptions = {}): SessionMenuActions {
+  const actions = useScopedSessionActions();
+  const confirmed = useConfirmedActions(actions, { onRemoved, onUpdated });
+  const [dialog, setDialog] = useState<HomeDialog | null>(null);
   const onAction = (action: SessionAction, session: SessionRecord) => {
     if (action === "pin" || action === "unpin") void confirmed.setPinned(session.id, action === "pin");
     else setDialog({ kind: action, session });

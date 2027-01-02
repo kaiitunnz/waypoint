@@ -48,12 +48,14 @@ export function relativeFromNow(target: Date, now: number = serverNow()): string
   return `in ${days} days`;
 }
 
-// When a one-time message would be sent, or null while the input is invalid.
+// When a one-time message would be sent, or null while the input is invalid. `serverAt` is the
+// time at the server that sends it.
 export function schedulePreview(
   timing: OneTimeTiming,
   delay: string,
   at: string,
   now: Date = new Date(),
+  serverAt: number = toServerTime(now.getTime()),
 ): { absolute: string; relative: string } | null {
   let target: Date;
   if (timing === "delay") {
@@ -77,7 +79,7 @@ export function schedulePreview(
     minute: "2-digit",
   });
   // The server sends a picked time when its own clock reaches it; a delay runs from now.
-  const from = timing === "delay" ? now.getTime() : toServerTime(now.getTime());
+  const from = timing === "delay" ? now.getTime() : serverAt;
   return { absolute, relative: relativeFromNow(target, from) };
 }
 

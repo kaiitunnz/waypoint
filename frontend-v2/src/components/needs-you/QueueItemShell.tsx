@@ -10,6 +10,8 @@ import { Icon } from "@/components/ui/Icon";
 import { IconButton } from "@/components/ui/IconButton";
 import { cx } from "@/lib/cx";
 import { usePointerUI } from "@/lib/layout";
+import { useShellData } from "@/lib/shell-data";
+import { useStaleWord } from "@/components/shell/useStaleWord";
 
 import type { EntryView } from "./entryView";
 import styles from "./QueueItemShell.module.css";
@@ -48,7 +50,10 @@ export function QueueItemShell({
   footer,
 }: QueueItemShellProps) {
   const pointer = usePointerUI();
-  const deletable = entry.source === "inbox";
+  const { serverRef } = useShellData();
+  // A server not heard from takes no delete.
+  const stale = useStaleWord();
+  const deletable = entry.source === "inbox" && !stale;
   const swipe = useSwipeAction({
     disabled: selecting || !deletable,
     onAction: () => onDelete(entry.key),
@@ -80,7 +85,7 @@ export function QueueItemShell({
         ) : (
           <Link
             {...link}
-            href={needsHref(entry.routeId)}
+            href={needsHref(entry.routeId, serverRef)}
             draggable={false}
             className={classes.target}
             onClick={(event) => {

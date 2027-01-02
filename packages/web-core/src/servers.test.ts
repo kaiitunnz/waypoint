@@ -202,7 +202,7 @@ describe("one server, one entry", () => {
     store.identify("told", info("a", "studio-mac"));
 
     expect(store.getSnapshot().servers.map((server) => [server.key, server.id, server.name])).toEqual([[old.key, "a", "studio-mac"]]);
-    expect(onDropped.getSnapshot()).toMatchObject({ current: null, gone: true, token: "" });
+    expect(onDropped.getSnapshot()).toMatchObject({ current: { key: old.key }, gone: false });
   });
 
   it("keeps the entry on screen when another turns out to be the same server", () => {
@@ -337,7 +337,7 @@ describe("signing out", () => {
     expect(forgotten).toEqual([A]);
   });
 
-  it("leaves the others signed in, and shows in every tab on that server", () => {
+  it("leaves the others signed in, and moves every tab on that server to one of them", () => {
     const { tab, keys } = device();
     const store = tab();
     const a = signIn(store, A, "ta", info("a"));
@@ -350,7 +350,7 @@ describe("signing out", () => {
 
     expect(keys).toEqual({ host: B, token: "tb" });
     expect(store.getSnapshot()).toMatchObject({ host: B, token: "tb" });
-    expect(other.getSnapshot()).toMatchObject({ current: null, gone: true });
+    expect(other.getSnapshot()).toMatchObject({ host: B, token: "tb", gone: false });
     expect(tab().getSnapshot().host).toBe(B);
   });
 
@@ -370,10 +370,124 @@ describe("signing out", () => {
     expect(keys).toEqual({ host: A, token: "ta" });
   });
 
+  it("leaves a tab with nowhere to go where every other sign-in has run out", () => {
+    const { tab } = device();
+    const store = tab();
+    const a = signIn(store, A, "ta", info("a"));
+    signIn(store, B, "tb", info("b"));
+    store.refused("tb", B);
+    store.switchTo(a.key);
+
+    store.signOut(a.key);
+
+    expect(store.getSnapshot()).toMatchObject({ current: null, gone: true, token: "" });
+  });
+
   it("does nothing for an entry already gone", () => {
     const { tab } = device();
 
     expect(tab().signOut("nope")).toBeNull();
+  });
+});
+
+describe("which servers a tab lists", () => {
+  function three() {
+    const held = device();
+    const store = held.tab();
+    const a = signIn(store, A, "ta", info("a"));
+    const b = signIn(store, B, "tb", info("b"));
+    const c = signIn(store, C, "tc", info("c"));
+    return { ...held, store, a, b, c };
+  }
+
+  it("leaves out any of them, and shows every one again", () => {
+    const { store, a, b } = three();
+
+    store.setListed(a.key, false);
+    store.setListed(b.key, false);
+    expect(store.getSnapshot()).toMatchObject({ host: C, hidden: [a.key, b.key] });
+    store.setListed(a.key, true);
+    expect(store.getSnapshot().hidden).toEqual([b.key]);
+
+    store.listAll();
+    expect(store.getSnapshot().hidden).toEqual([]);
+  });
+
+  it("keeps one listed", () => {
+    const { store, a, b, c } = three();
+    store.setListed(a.key, false);
+    store.setListed(b.key, false);
+
+    store.setListed(c.key, false);
+
+    expect(store.getSnapshot().hidden).toEqual([a.key, b.key]);
+  });
+
+  it("lists one alone, and shows it", () => {
+    const { store, a, b, c } = three();
+
+    store.showOnly(b.key);
+
+    expect(store.getSnapshot()).toMatchObject({ host: B, hidden: [a.key, c.key] });
+    // A switch leaves the lists as they are.
+    store.switchTo(a.key);
+    expect(store.getSnapshot()).toMatchObject({ host: A, hidden: [a.key, c.key] });
+  });
+
+  it("is each tab's own, and a new tab opens as the last choice left it", () => {
+    const { store, a, b, c, tab } = three();
+    const other = tab();
+    other.getSnapshot();
+
+    store.showOnly(a.key);
+
+    expect(other.getSnapshot()).toMatchObject({ host: C, hidden: [] });
+    expect(tab().getSnapshot()).toMatchObject({ host: A, hidden: [b.key, c.key] });
+  });
+
+  it("changes a tab's own list, not the one another tab left", () => {
+    const { store, a, b, c, tab } = three();
+    const other = tab();
+    other.getSnapshot();
+    // The shared choice for new tabs is now the other tab's.
+    other.setListed(a.key, false);
+
+    store.setListed(b.key, false);
+    expect(store.getSnapshot().hidden).toEqual([b.key]);
+
+    other.setListed(c.key, false);
+    store.switchTo(c.key);
+    expect(store.getSnapshot().hidden).toEqual([b.key]);
+
+    signIn(store, C, "tc2", info("c"));
+    expect(store.getSnapshot().hidden).toEqual([b.key]);
+  });
+
+  it("lists a server signed in to, new or again", () => {
+    const { store, a, c } = three();
+    store.showOnly(a.key);
+
+    signIn(store, B, "tb2", info("b"));
+
+    expect(store.getSnapshot()).toMatchObject({ host: B, hidden: [c.key] });
+    const d = "http://100.9.9.9:8787";
+    signIn(store, d, "td", info("d"));
+    expect(store.getSnapshot().hidden).toEqual([c.key]);
+  });
+
+  it("hides nothing once only the hidden ones, or one server, would be left", () => {
+    const { store, a, b, c, tab } = three();
+    store.showOnly(a.key);
+    const other = tab();
+    other.getSnapshot();
+
+    store.signOut(a.key);
+
+    expect(store.getSnapshot().hidden).toEqual([]);
+    expect(other.getSnapshot().hidden).toEqual([]);
+    store.setListed(b.key, false);
+    store.signOut(c.key);
+    expect(store.getSnapshot()).toMatchObject({ hidden: [], servers: [{ key: b.key }] });
   });
 });
 
@@ -584,5 +698,87 @@ describe("a server that moves", () => {
     expect(second.getSnapshot()).toMatchObject({ host: A, token: "" });
     expect(first.getSnapshot()).toMatchObject({ host: C, token: "ta" });
     expect(keys).toEqual({ host: C, token: "ta" });
+  });
+});
+
+describe("naming stored text", () => {
+  it("files by the device's key until the server says its id, then by the id", () => {
+    const { tab } = device({ host: A, token: "ta" });
+    const filed: { key: string; ref: string; urls: string[] }[][] = [];
+    const store = tab(undefined, { file: (servers) => filed.push(servers) });
+
+    const { current } = store.getSnapshot();
+    expect(filed.at(-1)).toEqual([{ key: current!.key, ref: current!.key, urls: [A, A] }]);
+
+    store.identify("ta", info("a", "studio-mac"));
+    store.getSnapshot();
+
+    expect(filed.at(-1)).toEqual([{ key: current!.key, ref: "a", urls: [A, A] }]);
+  });
+
+  it("names an address a tab was left on after its server moved", () => {
+    const { tab } = device();
+    const left = new MemoryStorage();
+    signIn(tab(left), A, "ta", info("a"));
+    const other = tab();
+    other.move(other.getSnapshot().servers[0].key, B, "ta2");
+    const filed: { key: string; ref: string; urls: string[] }[][] = [];
+
+    tab(left, { file: (servers) => filed.push(servers) }).getSnapshot();
+
+    expect(filed.at(-1)).toEqual([expect.objectContaining({ ref: "a", urls: [B, A] })]);
+  });
+});
+
+describe("the text of an entry that leaves the list", () => {
+  const handedOn = (start?: { host?: string; token?: string }) => {
+    const made = device(start);
+    const refiled: [string, string][] = [];
+    const tab = (session = new MemoryStorage()) => made.tab(session, { refile: (from, to) => refiled.push([from, to]) });
+    return { tab, refiled };
+  };
+
+  it("goes to the entry a merge keeps", () => {
+    const { tab, refiled } = handedOn({ host: B, token: "tb" });
+    const store = tab();
+    const adopted = store.getSnapshot().servers[0].key;
+    const known = signIn(store, A, "ta", info("a"));
+
+    store.identify("tb", info("a"));
+
+    expect(refiled).toEqual([[adopted, "a"]]);
+    expect(store.getSnapshot().servers.map((server) => server.key)).toEqual([known.key]);
+  });
+
+  it("goes to whatever signs in at the address of one without an id", () => {
+    const { tab, refiled } = handedOn();
+    const store = tab();
+    const old = signIn(store, A, "ta");
+
+    signIn(store, B, "tb", info("b"));
+    store.move(store.getSnapshot().current!.key, A, "tb2");
+
+    expect(refiled).toEqual([[old.key, "b"]]);
+  });
+
+  it("goes back under its address when one without an id is signed out", () => {
+    const { tab, refiled } = handedOn();
+    const store = tab();
+    const old = signIn(store, A, "ta");
+
+    store.signOut(old.key);
+
+    expect(refiled).toEqual([[old.key, A]]);
+  });
+
+  it("stays under the id of a server that has one", () => {
+    const { tab, refiled } = handedOn();
+    const store = tab();
+    const known = signIn(store, A, "ta", info("a"));
+
+    store.signOut(known.key);
+    signIn(store, A, "tz", info("z"));
+
+    expect(refiled).toEqual([]);
   });
 });

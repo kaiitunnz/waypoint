@@ -116,6 +116,39 @@
   }
 }
 
+/* Where Review would stand, on an ask that takes no answer. */
+.gone {
+  flex: none;
+  font-size: var(--f-meta);
+  color: var(--muted);
+}
+
+.signIn {
+  composes: chip from "../ui/ActionChip.module.css";
+  flex: none;
+}
+
+/* A question that takes no answer has the word on its own line. */
+.review.asked {
+  align-items: center;
+  margin-top: 4px;
+}
+
+.review.asked .headline {
+  margin-top: 0;
+}
+
+.review.asked .signIn {
+  margin-block: -3px;
+}
+
+/* Under an opened ask, which has no box for the word to stand beside. */
+.goneRow {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 8px;
+}
+
 /* A path alone stands right under the title, with the link centred on its line: the link
    keeps its height and borrows what it needs beyond the line from around it. */
 .review.lone {

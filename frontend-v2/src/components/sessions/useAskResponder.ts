@@ -2,6 +2,7 @@
 
 import { useCallback, useId } from "react";
 
+import { rowKey } from "@waypoint/web-core/merged";
 import type { RetryOptions } from "@waypoint/web-core/pendingAskActions";
 
 import { useErrorDialogs } from "@/components/errors/ErrorDialogs";
@@ -23,11 +24,12 @@ type Reply = (host: string, token: string, retry: RetryOptions) => Promise<void>
 // Runs one response to an ask. A failure leaves the card as it was, under a notice or a dialog.
 // With a `lockId` under an AskLocksProvider, every surface of the ask shares the phase.
 export function useAskResponder(lockId: string | undefined, sessionId: string, openTerminal?: (() => void) | null) {
-  const { host, token } = useShellData();
+  const { host, token, key: server } = useShellData();
   const own = useId();
   const shared = useAskLocks();
   const phases = useAskPhases();
-  const [locks, id] = shared && lockId !== undefined ? [shared, lockId] : [phases, own];
+  // Two servers can give their asks the same id.
+  const [locks, id] = shared && lockId !== undefined ? [shared, rowKey(server, lockId)] : [phases, own];
   const { setPhase: setById } = locks;
   const setPhase = useCallback((next: AskPhase) => setById(id, next), [setById, id]);
   const phase = locks.phase(id);

@@ -61,6 +61,11 @@
   white-space: nowrap;
 }
 
+/* A row of a server not heard from. */
+.stale {
+  opacity: 0.5;
+}
+
 .hit {
   font-weight: 600;
   color: var(--text-strong);

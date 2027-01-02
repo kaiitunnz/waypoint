@@ -1,7 +1,7 @@
 import { rankItems, type RankedItem } from "./fuzzy";
 import { matchesQuery, parseQuery, type SearchGroup } from "./search";
-import { byRecency, SESSION_SEARCH_FIELDS } from "./sessionHistory";
-import { byPin } from "./sessionSections";
+import { SESSION_SEARCH_FIELDS } from "./sessionHistory";
+import { type ItemRules } from "./sessionSections";
 import type { SessionRecord } from "./types";
 
 const SWITCHER_SECTIONS = ["needs", "pinned", "live", "exited"] as const;
@@ -15,17 +15,23 @@ export const SWITCHER_SECTION_LABELS: Record<SwitcherSection, string> = {
   exited: "Exited",
 };
 
-export interface SwitcherEntry {
-  session: SessionRecord;
+// A list's items: `key` names one among all of them.
+export interface RankRules<T> extends ItemRules<T> {
+  key: (item: T) => string;
+}
+
+export interface RankedEntry<T> {
+  item: T;
   section: SwitcherSection;
   // Matched character positions in the title, for highlighting.
   positions: number[];
 }
 
-function sectionOf(session: SessionRecord, askSessionIds: ReadonlySet<string>): SwitcherSection {
-  if (session.status === "exited") return "exited";
-  if (askSessionIds.has(session.id)) return "needs";
-  return session.pinned_at ? "pinned" : "live";
+function sectionOf<T>(item: T, { session, needs }: RankRules<T>): SwitcherSection {
+  const { status, pinned_at } = session(item);
+  if (status === "exited") return "exited";
+  if (needs(item)) return "needs";
+  return pinned_at ? "pinned" : "live";
 }
 
 const where = (session: SessionRecord) =>
@@ -69,21 +75,22 @@ function readQuery(query: string, sessions: SessionRecord[]): QueryGroup[] {
   return groups.length > 0 ? groups : [{ filters: [], needle: query.trim() }];
 }
 
-function rankGroup(sessions: SessionRecord[], { filters, needle }: QueryGroup): RankedItem<SessionRecord>[] {
+function rankGroup<T>(items: T[], { session }: RankRules<T>, { filters, needle }: QueryGroup): RankedItem<T>[] {
   const matched =
-    filters.length > 0 ? sessions.filter((s) => matchesQuery(s, [filters], SESSION_SEARCH_FIELDS)) : sessions;
-  return rankItems(matched, needle, (s) => s.title, where);
+    filters.length > 0 ? items.filter((item) => matchesQuery(session(item), [filters], SESSION_SEARCH_FIELDS)) : items;
+  return rankItems(matched, needle, (item) => session(item).title, (item) => where(session(item)));
 }
 
 // One group ranks by its free text; an OR query lists each match once, in the order given.
-function rankQuery(sessions: SessionRecord[], groups: QueryGroup[]): Pick<RankedItem<SessionRecord>, "item" | "positions">[] {
-  if (groups.length === 1) return rankGroup(sessions, groups[0]);
+function rankQuery<T>(items: T[], rules: RankRules<T>, groups: QueryGroup[]): Pick<RankedItem<T>, "item" | "positions">[] {
+  if (groups.length === 1) return rankGroup(items, rules, groups[0]);
   const found = new Map<string, number[]>();
-  for (const { item, positions } of groups.flatMap((group) => rankGroup(sessions, group))) {
-    if (!found.has(item.id)) found.set(item.id, positions);
+  for (const { item, positions } of groups.flatMap((group) => rankGroup(items, rules, group))) {
+    const key = rules.key(item);
+    if (!found.has(key)) found.set(key, positions);
   }
-  return sessions.flatMap((item) => {
-    const positions = found.get(item.id);
+  return items.flatMap((item) => {
+    const positions = found.get(rules.key(item));
     return positions ? [{ item, positions }] : [];
   });
 }
@@ -92,33 +99,19 @@ function rankQuery(sessions: SessionRecord[], groups: QueryGroup[]): Pick<Ranked
 // directory. A blank query keeps every session, newest first, except that pinned ones
 // head Exited, newest pin first; a query ranks within each section, so the section
 // order never changes.
-export function rankSessionsForSwitcher(
-  sessions: SessionRecord[],
-  askSessionIds: ReadonlySet<string>,
-  query: string,
-): SwitcherEntry[] {
-  const groups = readQuery(query, sessions);
-  const bySection = new Map<SwitcherSection, SessionRecord[]>(SWITCHER_SECTIONS.map((s) => [s, []]));
-  for (const session of [...sessions].sort(byRecency)) {
-    bySection.get(sectionOf(session, askSessionIds))?.push(session);
+export function rankForSwitcher<T>(items: readonly T[], rules: RankRules<T>, query: string): RankedEntry<T>[] {
+  const groups = readQuery(query, items.map(rules.session));
+  const bySection = new Map<SwitcherSection, T[]>(SWITCHER_SECTIONS.map((s) => [s, []]));
+  for (const item of [...items].sort(rules.recency)) {
+    bySection.get(sectionOf(item, rules))?.push(item);
   }
   // Unpinned ones tie, so they stay newest first.
-  bySection.get("exited")?.sort(byPin);
+  bySection.get("exited")?.sort(rules.pin);
   return SWITCHER_SECTIONS.flatMap((section) =>
-    rankQuery(bySection.get(section) ?? [], groups).map(
-      ({ item, positions }): SwitcherEntry => ({ session: item, section, positions }),
+    rankQuery(bySection.get(section) ?? [], rules, groups).map(
+      ({ item, positions }): RankedEntry<T> => ({ item, section, positions }),
     ),
   );
-}
-
-// Server-paged history, already matched by the server, follows the ranked live
-// entries as Exited, minus sessions the list already holds.
-export function mergeSwitcherEntries(ranked: SwitcherEntry[], history: SessionRecord[]): SwitcherEntry[] {
-  const known = new Set(ranked.map((entry) => entry.session.id));
-  const older = history
-    .filter((session) => !known.has(session.id))
-    .map((session): SwitcherEntry => ({ session, section: "exited", positions: [] }));
-  return [...ranked, ...older];
 }
 
 export function stepSelection(index: number, step: 1 | -1, count: number): number | null {

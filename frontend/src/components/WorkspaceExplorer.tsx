@@ -216,6 +216,7 @@ export function WorkspaceExplorer({
     host,
     token,
     sessionId,
+    server: null,
     active,
     initialPath,
     initialDir,

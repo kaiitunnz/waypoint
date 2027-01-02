@@ -8,6 +8,7 @@ import { sessionHref } from "@waypoint/web-core/shellNav";
 
 import { useToast } from "@/components/ui/Toast";
 import { useServerRouter } from "@/lib/server-router";
+import { useShellData } from "@/lib/shell-data";
 
 import { useSayFailure } from "./useSayFailure";
 
@@ -24,19 +25,20 @@ export function useFormFailure(key: string) {
   const { dismiss } = useToast();
   const sayFailure = useSayFailure();
   const router = useServerRouter();
+  const { serverRef } = useShellData();
   const clear = useCallback(() => dismiss(key), [dismiss, key]);
   const say = useCallback(
     (error: unknown, { title, retry }: FormFailure) => {
       const blocking = error instanceof ApiError ? error.sessionId : null;
       sayFailure(error, {
         fallback: title,
-        refused: () => ({ title, action: blocking ? { label: "Open session", onSelect: () => router.push(sessionHref(blocking)) } : undefined }),
+        refused: () => ({ title, action: blocking ? { label: "Open session", onSelect: () => router.push(sessionHref(blocking, serverRef)) } : undefined }),
         key,
         message: (detail) => titledSentence(title, detail),
         retry,
       });
     },
-    [sayFailure, router, key],
+    [sayFailure, router, serverRef, key],
   );
   return useMemo(() => ({ say, clear }), [say, clear]);
 }

@@ -26,7 +26,7 @@ interface WorkspacePageProps {
 }
 
 export function WorkspacePage({ id, path }: WorkspacePageProps) {
-  const { host, token } = useShellData();
+  const { host, token, serverRef } = useShellData();
   const catalog = useBackendCatalog(host, token, null);
   const [session, setSession] = useState<SessionRecord | null>(null);
   const bridgeRef = useRef<WorkspaceBridge | null>(null);
@@ -65,8 +65,8 @@ export function WorkspacePage({ id, path }: WorkspacePageProps) {
 
   // Markdown in a preview links to other files of the workspace.
   const context = useMemo(
-    () => ({ host, token, sessionId: id, cwd, agentName: agent, full: false, structured: true, exited: false, openFiles: null, openPath, openDiff }),
-    [host, token, id, cwd, agent, openPath, openDiff],
+    () => ({ host, token, server: serverRef, sessionId: id, cwd, agentName: agent, full: false, structured: true, exited: false, openFiles: null, openPath, openDiff }),
+    [host, token, serverRef, id, cwd, agent, openPath, openDiff],
   );
 
   return (
@@ -74,7 +74,7 @@ export function WorkspacePage({ id, path }: WorkspacePageProps) {
       <WorkspaceProvider host={host} token={token} sessionId={id} active statusKey={session?.status ?? ""} bridgeRef={bridgeRef}>
         <div className={styles.screen}>
           <header className={styles.bar}>
-            <Link href={sessionHref(id)} className={styles.back} aria-label="Back to the session">
+            <Link href={sessionHref(id, serverRef)} className={styles.back} aria-label="Back to the session">
               <Icon name="chevron-left" size={22} />
             </Link>
             <div className={styles.titles}>

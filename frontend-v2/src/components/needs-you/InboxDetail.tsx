@@ -9,6 +9,7 @@ import { formatInboxTime, requiredAnswersLeft } from "@waypoint/web-core/inbox";
 import { inboxPictures } from "@waypoint/web-core/pictures";
 import type { InboxAttachmentBlock, InboxBlock, InboxItem } from "@waypoint/web-core/types";
 
+import { AtServer } from "@/components/shell/AtServer";
 import { LoadFailed } from "@/components/ui/LoadFailed";
 import { useShownPictures } from "@/components/session/cards/Pictures";
 import { SessionContextProvider } from "@/components/session/SessionContext";
@@ -123,7 +124,7 @@ export function InboxDetail({ id }: { id: string }) {
     <SourceLine
       lead={<SourceGlyph icon="mail" done={resolved} />}
       name={item.from_label ?? "unknown"}
-      kind="Inbox"
+      kind={<AtServer text="Inbox" />}
       time={pointer ? undefined : <time dateTime={item.created_at}>{formatInboxTime(item.created_at, now)}</time>}
     />
   );

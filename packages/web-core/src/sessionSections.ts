@@ -1,5 +1,5 @@
 import { matchesQuery, parseQuery } from "./search";
-import { byRecency, SESSION_SEARCH_FIELDS } from "./sessionHistory";
+import { SESSION_SEARCH_FIELDS } from "./sessionHistory";
 import type { SessionRecord } from "./types";
 
 // Sources the home never lists (each has its own surface or is ephemeral).
@@ -11,52 +11,39 @@ export function visibleSessions(sessions: SessionRecord[]): SessionRecord[] {
   );
 }
 
-export interface SessionSections {
-  // Pinned and not exited; newest pin first.
-  pinned: SessionRecord[];
-  // Running or idle and not pinned. A session with a pending ask is shown by its
-  // Needs-you card instead.
-  live: SessionRecord[];
-  // Exited and pinned; newest pin first. They head the Exited group.
-  pinnedExited: SessionRecord[];
-  // Exited and not pinned, among the sessions the live list still carries.
-  exited: SessionRecord[];
+// How a list reads its items, so that rows of several servers sort as one server's sessions do.
+export interface ItemRules<T> {
+  session: (item: T) => SessionRecord;
+  // The session's pending ask shows it under Needs you.
+  needs: (item: T) => boolean;
+  recency: (a: T, b: T) => number;
+  pin: (a: T, b: T) => number;
 }
 
-export const byPin = (a: SessionRecord, b: SessionRecord): number =>
-  (b.pinned_at ?? "").localeCompare(a.pinned_at ?? "");
-
-export function buildSections(
-  sessions: SessionRecord[],
-  askSessionIds: ReadonlySet<string>,
-): SessionSections {
-  const pinned: SessionRecord[] = [];
-  const live: SessionRecord[] = [];
-  const pinnedExited: SessionRecord[] = [];
-  const exited: SessionRecord[] = [];
-  for (const session of sessions) {
-    if (session.status === "exited") (session.pinned_at ? pinnedExited : exited).push(session);
-    else if (session.pinned_at) pinned.push(session);
-    else if (!askSessionIds.has(session.id)) live.push(session);
+export function sectionItems<T>(items: readonly T[], { session, needs, recency, pin }: ItemRules<T>) {
+  const pinned: T[] = [];
+  const live: T[] = [];
+  const pinnedExited: T[] = [];
+  const exited: T[] = [];
+  for (const item of items) {
+    const { status, pinned_at } = session(item);
+    if (status === "exited") (pinned_at ? pinnedExited : exited).push(item);
+    else if (pinned_at) pinned.push(item);
+    else if (!needs(item)) live.push(item);
   }
-  pinned.sort(byPin);
-  live.sort(byRecency);
-  pinnedExited.sort(byPin);
-  exited.sort(byRecency);
+  pinned.sort(pin);
+  live.sort(recency);
+  pinnedExited.sort(pin);
+  exited.sort(recency);
   return { pinned, live, pinnedExited, exited };
 }
 
-export interface SessionSearch {
-  lead: SessionRecord[];
-  rest: SessionRecord[];
-}
-
-// The session query syntax (fields, quotes, regex, OR) over the sessions in hand.
-export function searchSessions(sessions: SessionRecord[], query: string): SessionSearch {
+// The session query syntax (fields, quotes, regex, OR) over the items in hand.
+export function searchItems<T>(items: readonly T[], { session, recency }: Pick<ItemRules<T>, "session" | "recency">, query: string) {
   const terms = parseQuery(query);
-  const matches = sessions.filter((session) => matchesQuery(session, terms, SESSION_SEARCH_FIELDS));
+  const matches = items.filter((item) => matchesQuery(session(item), terms, SESSION_SEARCH_FIELDS));
   return {
-    lead: matches.filter((session) => session.pinned_at).sort(byRecency),
-    rest: matches.filter((session) => !session.pinned_at).sort(byRecency),
+    lead: matches.filter((item) => session(item).pinned_at).sort(recency),
+    rest: matches.filter((item) => !session(item).pinned_at).sort(recency),
   };
 }

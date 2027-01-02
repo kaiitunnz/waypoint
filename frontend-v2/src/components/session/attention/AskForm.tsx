@@ -1,6 +1,6 @@
 "use client";
 
-import type { KeyboardEvent } from "react";
+import type { KeyboardEvent, ReactNode } from "react";
 
 import { isModifiedEnterShortcut } from "@waypoint/web-core/keyboard";
 import { revealRegionProps } from "@waypoint/web-core/revealField";
@@ -49,15 +49,17 @@ interface AskFormViewProps {
   held?: AskPhase;
   // Cmd/Ctrl+Enter anywhere in the form sends it.
   submitKey?: boolean;
+  // Stands where the buttons do on a question that takes no answer from here.
+  gone?: ReactNode;
 }
 
-export function AskFormView({ toolUseId, questions, headed = false, formState, held, submitKey }: AskFormViewProps) {
+export function AskFormView({ toolUseId, questions, headed = false, formState, held, submitKey, gone }: AskFormViewProps) {
   const controller = useAskController();
   const draft = controller.draft(toolUseId);
   const operation = controller.operation(toolUseId);
   const waiting = held?.state === "sending" || held?.state === "sent";
   const busy = operation !== null || waiting;
-  const actionable = formState === "actionable";
+  const actionable = formState === "actionable" && gone === undefined;
   const { hasAnswer } = askFormView(questions, draft);
   const canSend = actionable && !busy && hasAnswer;
 
@@ -88,41 +90,45 @@ export function AskFormView({ toolUseId, questions, headed = false, formState, h
         locked={busy}
         onSubmit={submit}
       />
-      {reattach ? (
-        <div className={styles.reattach}>
-          <p>This session isn&apos;t running</p>
-          <ActionChip icon="refresh" onClick={controller.reattach}>
-            Reattach
-          </ActionChip>
-        </div>
-      ) : (
-        <AskStatus availability={formState === "loading" ? "starting" : formState} phase={phase} />
+      {gone ?? (
+        <>
+          {reattach ? (
+            <div className={styles.reattach}>
+              <p>This session isn&apos;t running</p>
+              <ActionChip icon="refresh" onClick={controller.reattach}>
+                Reattach
+              </ActionChip>
+            </div>
+          ) : (
+            <AskStatus availability={formState === "loading" ? "starting" : formState} phase={phase} />
+          )}
+          <div className={styles.actions}>
+            <Button variant="primary" size="sm" disabled={!canSend} busy={operation === "send"} onClick={submit}>
+              Send
+            </Button>
+            {hasAnswer ? (
+              <Button
+                variant="text"
+                size="sm"
+                disabled={busy || !actionable}
+                onClick={() => controller.updateDraft(toolUseId, clearAskAnswers)}
+              >
+                Clear
+              </Button>
+            ) : null}
+            <Button
+              variant="text"
+              size="sm"
+              className={styles.end}
+              disabled={!actionable || busy}
+              busy={operation === "cancel"}
+              onClick={cancel}
+            >
+              Cancel question
+            </Button>
+          </div>
+        </>
       )}
-      <div className={styles.actions}>
-        <Button variant="primary" size="sm" disabled={!canSend} busy={operation === "send"} onClick={submit}>
-          Send
-        </Button>
-        {hasAnswer ? (
-          <Button
-            variant="text"
-            size="sm"
-            disabled={busy || !actionable}
-            onClick={() => controller.updateDraft(toolUseId, clearAskAnswers)}
-          >
-            Clear
-          </Button>
-        ) : null}
-        <Button
-          variant="text"
-          size="sm"
-          className={styles.end}
-          disabled={!actionable || busy}
-          busy={operation === "cancel"}
-          onClick={cancel}
-        >
-          Cancel question
-        </Button>
-      </div>
     </div>
   );
 }

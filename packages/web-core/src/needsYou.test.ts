@@ -176,7 +176,8 @@ describe("routes", () => {
   });
 
   it("builds and decodes a detail path", () => {
-    expect(needsHref("question:s:t")).toBe("/inbox/question%3As%3At");
+    expect(needsHref("question:s:t", null)).toBe("/inbox/question%3As%3At");
+    expect(needsHref("question:s:t", "abc")).toBe("/inbox/question%3As%3At?server=abc");
     expect(decodeNeedsId("question%3As%3At")).toBe("question:s:t");
     expect(decodeNeedsId("%")).toBe("%");
   });

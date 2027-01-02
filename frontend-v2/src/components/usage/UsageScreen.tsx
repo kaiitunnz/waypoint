@@ -6,6 +6,7 @@ import { useServerNow } from "@waypoint/web-core/hooks/useServerNow";
 import { useUsagePage } from "@waypoint/web-core/hooks/useUsagePage";
 import { buildAccounts } from "@waypoint/web-core/usagePage";
 
+import { PageServer } from "@/components/hosts/PageServer";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { useToast } from "@/components/ui/Toast";
 import { useShellData } from "@/lib/shell-data";
@@ -29,7 +30,7 @@ export function UsageScreen() {
 
   return (
     <>
-      <PageHeader title="Usage" />
+      <PageHeader title="Usage" titleExtra={<PageServer />} />
       <div className={styles.page}>
         <AccountsSection usage={usage} accounts={accounts} now={now} />
       </div>

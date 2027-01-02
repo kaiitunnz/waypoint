@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { buildSections, searchSessions, visibleSessions } from "./sessionSections";
+import { buildSections, searchSessions } from "./oneServer.testing";
+import { visibleSessions } from "./sessionSections";
 import type { SessionRecord } from "./types";
 
 const session = (id: string, overrides: Partial<SessionRecord> = {}): SessionRecord =>

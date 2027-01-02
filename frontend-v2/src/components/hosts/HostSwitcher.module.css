@@ -17,6 +17,16 @@
   color: var(--faint);
 }
 
+/* Servers on the button that are not heard from. */
+.sign {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+  font-size: var(--f-meta);
+  color: var(--muted);
+}
+
 .name {
   overflow: hidden;
   text-overflow: ellipsis;

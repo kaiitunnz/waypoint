@@ -2,6 +2,7 @@
 
 import { useCallback, useId } from "react";
 
+import { useServerNow } from "@waypoint/web-core/hooks/useServerNow";
 import { defaultRecurrenceState, type RecurrenceState, type TimingMode } from "@waypoint/web-core/recurrence";
 import {
   DELAY_PRESETS,
@@ -51,7 +52,9 @@ interface ScheduleWhenProps {
 
 export function ScheduleWhen({ host, token, value, onChange, error }: ScheduleWhenProps) {
   const id = useId();
-  const preview = schedulePreview(value.timing, value.delay, value.at);
+  // The form can be on another server than the page's.
+  const serverAt = useServerNow(30_000);
+  const preview = schedulePreview(value.timing, value.delay, value.at, new Date(), serverAt);
   const onValidChange = useCallback((recurrenceValid: boolean) => onChange({ recurrenceValid }), [onChange]);
   return (
     <>

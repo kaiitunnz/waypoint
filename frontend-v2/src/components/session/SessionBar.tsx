@@ -33,6 +33,8 @@ interface SessionBarProps extends SessionTitleSource {
   overflow: ReactNode;
   // Takes the title's place.
   heading: FixedHeading | null;
+  // Beside that heading.
+  headingExtra?: ReactNode;
 }
 
 interface TitleProps {
@@ -81,7 +83,7 @@ function Title({ title, standing, agent, edit, onSwitch }: TitleProps) {
 }
 
 // Touch has no nav rail, so this header holds the way back.
-export function SessionBar({ session, agentName, rename, standing, agent, othersNeedYou, onSwitch, rail, pane, view, overflow, heading }: SessionBarProps) {
+export function SessionBar({ session, agentName, rename, standing, agent, othersNeedYou, onSwitch, rail, pane, view, overflow, heading, headingExtra }: SessionBarProps) {
   const { title, edit } = useSessionTitle({ session: heading ? null : session, agentName, rename });
   return (
     <GlassBar>
@@ -96,7 +98,7 @@ export function SessionBar({ session, agentName, rename, standing, agent, others
       </Link>
       {heading ? (
         <div className={styles.title}>
-          <ScreenHeading {...heading} nameClass={styles.name} />
+          <ScreenHeading {...heading} nameClass={styles.name} extra={headingExtra} />
           {standing ? <SessionStatusLine standing={standing} agent={agent} className={styles.sub} /> : null}
         </div>
       ) : (

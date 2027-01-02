@@ -1,0 +1,23 @@
+.block {
+  composes: block from "../ui/LoadFailed.module.css";
+}
+
+.glyph {
+  composes: glyph from "../ui/LoadFailed.module.css";
+}
+
+.server {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+/* Each sentence reads with its own button, well clear of the next. */
+.server + .server {
+  margin-top: 20px;
+}
+
+.sentence {
+  composes: title from "../ui/LoadFailed.module.css";
+}

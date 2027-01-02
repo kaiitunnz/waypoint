@@ -8,6 +8,8 @@ interface SessionContextValue {
   host: string;
   token: string;
   sessionId: string;
+  // What links name the session's server by; null with no session.
+  server: string | null;
   // The session's working directory: paths inside it read relative to it.
   cwd: string;
   // Who the agent's messages are from, for assistive technology.
@@ -34,8 +36,8 @@ interface SessionContextValue {
 }
 
 // For cards outside a session screen, which has no explorer to open a path in.
-export function detachedContext(host: string, token: string, sessionId = "", cwd = "", agentName = ""): SessionContextValue {
-  return { host, token, sessionId, cwd, agentName, full: false, structured: true, exited: false, openFiles: null, openPath: null, openDiff: null };
+export function detachedContext(host: string, token: string, server: string | null = null, sessionId = "", cwd = "", agentName = ""): SessionContextValue {
+  return { host, token, server, sessionId, cwd, agentName, full: false, structured: true, exited: false, openFiles: null, openPath: null, openDiff: null };
 }
 
 const SessionContext = createContext<SessionContextValue | null>(null);

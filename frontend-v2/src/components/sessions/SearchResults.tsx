@@ -7,7 +7,7 @@ import { SectionHeading } from "@/components/ui/SectionHeading";
 
 import { PagingFooter } from "./PagingFooter";
 import styles from "./SessionsHome.module.css";
-import type { ExitedPaging } from "./useExitedSessions";
+import type { ExitedPaging } from "./useExitedPage";
 
 interface SearchResultsProps {
   total: number;

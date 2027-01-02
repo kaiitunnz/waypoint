@@ -8,13 +8,17 @@ import { splitPath } from "@waypoint/web-core/workspacePaths";
 
 import { CommandText } from "@/components/session/cards/CommandText";
 import { PathLabel } from "@/components/session/cards/PathLabel";
+import { useStaleWord } from "@/components/shell/useStaleWord";
 import { Button } from "@/components/ui/Button";
 import { TextInput } from "@/components/ui/Field";
 import { TitleText } from "@/components/ui/SummaryText";
 import { cx } from "@/lib/cx";
+import { useShellData } from "@/lib/shell-data";
 
 import { DecisionButtons, useApprovalReply } from "./ApprovalReply";
 import { AskCard } from "./AskCard";
+import cardStyles from "./AskCard.module.css";
+import { AskGone } from "./AskGone";
 import { OpenHeadline, OpenLink } from "./AskOpen";
 import { AskStatus } from "./AskStatus";
 import styles from "./Ask.module.css";
@@ -29,8 +33,10 @@ interface DecisionAskProps {
 
 // A tool approval or a plan approval.
 export function DecisionAsk({ ask, agent, now, openHref }: DecisionAskProps) {
+  const { serverRef } = useShellData();
   const { planBody } = decisionView(ask);
   const reply = useApprovalReply(ask);
+  const stale = useStaleWord();
   const askSession = useAskSessions();
   const { cwd, fromScreen } = askSession(ask.session_id);
   const preview = askPreview(ask, cwd);
@@ -61,6 +67,22 @@ export function DecisionAsk({ ask, agent, now, openHref }: DecisionAskProps) {
       <p className={styles.clamp}>{body}</p>
     ) : null;
 
+  if (stale) {
+    return (
+      <AskCard ask={ask} agent={agent} now={now} linked={openHref === undefined}>
+        <h3 className={cx(styles.headline, cardStyles.old)}>{title}</h3>
+        <div className={cx(styles.review, path && !gist && styles.lone)}>
+          <div className={cardStyles.old}>
+            {command}
+            {path}
+            {gist}
+          </div>
+          <AskGone sessionId={ask.session_id} word={stale} />
+        </div>
+      </AskCard>
+    );
+  }
+
   if (!inline) {
     return (
       <AskCard ask={ask} agent={agent} now={now} linked={openHref === undefined}>
@@ -71,7 +93,7 @@ export function DecisionAsk({ ask, agent, now, openHref }: DecisionAskProps) {
             {path}
             {gist}
           </div>
-          <OpenLink href={openHref ?? needsHref(ask.id)} label="Review" />
+          <OpenLink href={openHref ?? needsHref(ask.id, serverRef)} label="Review" />
         </div>
         {status}
       </AskCard>

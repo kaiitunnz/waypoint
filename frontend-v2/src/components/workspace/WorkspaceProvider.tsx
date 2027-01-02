@@ -14,6 +14,7 @@ import type { DiffLayout } from "@waypoint/web-core/workspace/diffView";
 import type { ExplorerPane, WorkspaceOpen } from "@waypoint/web-core/workspace/openTarget";
 
 import { ListedChangesProvider, type ListedChanges } from "@/components/session/SessionContext";
+import { useShellData } from "@/lib/shell-data";
 import { useShallowStable } from "@/lib/useShallowStable";
 
 // What the screen calls to bring something up in the explorer once it has opened a surface for it.
@@ -75,7 +76,8 @@ export function WorkspaceProvider({ host, token, sessionId, active, statusKey, b
   const [enabled, setEnabled] = useState(false);
   if (active && !enabled) setEnabled(true);
 
-  const explorer = useShallowStable(useWorkspaceExplorer({ host, token, sessionId, enabled, active, statusKey, keepGitOnError: true, keepDiffOnRefresh: true }));
+  const { serverRef } = useShellData();
+  const explorer = useShallowStable(useWorkspaceExplorer({ host, token, sessionId, server: serverRef, enabled, active, statusKey, keepGitOnError: true, keepDiffOnRefresh: true }));
   const tree = useShallowStable(
     useWorkspaceTree({
       host,

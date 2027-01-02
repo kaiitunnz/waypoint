@@ -1,253 +1,234 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { Fragment, useMemo, useRef, useState, type ReactNode } from "react";
 
-import { useBackendCatalog, humaniseBackend } from "@waypoint/web-core/backends";
-import { useBoardSummary } from "@waypoint/web-core/hooks/useBoardSummary";
-import { useLaunchContext } from "@waypoint/web-core/hooks/useLaunchContext";
-import { seedRecentCwdsFromHistory } from "@waypoint/web-core/launch/folders";
 import { useConversationPreviews } from "@waypoint/web-core/hooks/useConversationPreviews";
-import { useServerNow } from "@waypoint/web-core/hooks/useServerNow";
-import { useScheduleTargetSessions } from "@waypoint/web-core/hooks/useScheduleTargetSessions";
-import { useSessionActivity } from "@waypoint/web-core/hooks/useSessionActivity";
-import { useUsageSummary } from "@waypoint/web-core/hooks/useUsageSummary";
+import { useClientNow } from "@waypoint/web-core/hooks/useServerNow";
+import {
+  mergeSections,
+  rowsByPin,
+  rowsByRecency,
+  searchRows,
+  serverTime,
+  sessionRowKey,
+  sumCounts,
+  type SessionRow,
+} from "@waypoint/web-core/merged";
 import { agentModelLabel, lampWord, sessionLamp } from "@waypoint/web-core/sessionPresentation";
-import { buildSections, searchSessions } from "@waypoint/web-core/sessionSections";
-import { summarizeScheduled } from "@waypoint/web-core/usageSummary";
-import type { PendingAsk, SessionRecord } from "@waypoint/web-core/types";
 
-import { LaunchDialog, type LaunchRequest } from "@/components/launch/LaunchDialog";
-import { StartFromPreset } from "@/components/launch/StartFromPreset";
-import { ScheduledSheet } from "@/components/scheduled/ScheduledSheet";
+import type { LaunchRequest } from "@/components/launch/LaunchDialog";
+import { ServerLauncher } from "@/components/launch/ServerLauncher";
+import { EachServer } from "@/components/shell/EachServer";
+import { ServerScope } from "@/components/shell/ServerScope";
+import { ShowsServer } from "@/components/shell/ShowsServer";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { List } from "@/components/ui/List";
 import { SectionHeading } from "@/components/ui/SectionHeading";
 import { cx } from "@/lib/cx";
 import { usePhoneLayout } from "@/lib/layout";
+import { useListedRows, useListedServers, useSavedServers } from "@/lib/listed-servers";
+import { useDefaultServer } from "@/lib/server-connections";
 import { useShowExited } from "@/lib/show-exited";
-import { useSessionsData, useShellData } from "@/lib/shell-data";
 
 import { ExitedGroup } from "./ExitedGroup";
 import { HomeHeader } from "./HomeHeader";
+import { HomeServer, type HomeServerHandle } from "./HomeServer";
 import { NeedsYouSection } from "./NeedsYouSection";
 import { SearchResults } from "./SearchResults";
+import { ServersGone } from "./ServersGone";
 import { SessionListFailed } from "./SessionListFailed";
-import { SessionMenu } from "./SessionMenu";
 import { CompactRow, LiveTile, ResultRow } from "./SessionRows";
-import { useExitedSessions } from "./useExitedSessions";
-import { useSessionMenuActions } from "./useSessionMenuActions";
-import { useSwitcher } from "./SwitcherProvider";
-import { BoardSummaryCard, LimitsReadout, LimitsStrip, ScheduledSummaryList } from "./Summaries";
 import styles from "./SessionsHome.module.css";
+import { useSwitcher } from "./SwitcherProvider";
+import { ListSessionMenu, useListDialogs } from "./useListDialogs";
+import { useMergedActivities } from "./useMergedActivities";
+import { useMergedExited } from "./useMergedExited";
 
-const NO_SESSIONS: SessionRecord[] = [];
+const NOTHING = { all: 0, sessions: 0, inbox: 0, board: 0 };
 
 export function SessionsHome() {
   const phone = usePhoneLayout();
-  const { host, token, waiting, launchTargets } = useShellData();
-  const feed = useSessionsData();
-  const { visible: sessions, askSessionIds } = feed;
-  const { onAction, openDialog, dialogs } = useSessionMenuActions();
+  const saved = useSavedServers();
+  const listed = useListedServers();
+  const many = saved.length > 1;
+  const clock = useClientNow(30_000);
   const switcher = useSwitcher();
-  const catalog = useBackendCatalog(host, token, null);
-  const now = useServerNow(30_000);
-  const usage = useUsageSummary(host, token);
-  const board = useBoardSummary(host, token, feed.boardRevision);
+  const { openDialog, dialogs } = useListDialogs();
 
   const [query, setQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   const [showExited, setShowExited] = useShowExited();
-  const launch = useLaunchContext(host, token, launchTargets.targets, launchTargets.activeTargetId);
-  const [launchRequest, setLaunchRequest] = useState<LaunchRequest | null>(null);
-  const [scheduledOpen, setScheduledOpen] = useState(false);
-  const { refresh: refreshLaunch } = launch;
-  const { sessions: knownSessions, schedules: knownSchedules } = feed;
-  const openLaunch = useCallback(
-    (request: LaunchRequest) => {
-      // Folders the server knows join the recent folders.
-      if (knownSessions) seedRecentCwdsFromHistory(host, knownSessions, knownSchedules);
-      setLaunchRequest(request);
-      // Presets may have changed in another tab or client.
-      void refreshLaunch();
-    },
-    [host, knownSessions, knownSchedules, refreshLaunch],
-  );
   const searching = query.trim() !== "";
 
-  const asks = useMemo(() => feed.pendingAsks?.items ?? [], [feed.pendingAsks]);
-  const sections = useMemo(() => buildSections(sessions, askSessionIds), [sessions, askSessionIds]);
-  const found = useMemo(() => searchSessions(sessions, query), [sessions, query]);
+  const { rows, asks, askKeys } = useListedRows(listed);
+  const sections = useMemo(() => mergeSections(rows, askKeys), [rows, askKeys]);
+  const found = useMemo(() => searchRows(rows, query), [rows, query]);
   const previewed = useMemo(() => [...sections.pinned, ...sections.live], [sections.pinned, sections.live]);
   const [previews] = useConversationPreviews();
-  const activities = useSessionActivity(host, token, previewed, previews);
-
-  // Exited history is paged from the server, per query; live and pinned sessions
-  // arrive over the socket.
-  const {
-    count: exitedCount,
-    listed,
-    paging,
-  } = useExitedSessions({
+  const activities = useMergedActivities(listed, previewed, previews);
+  // Exited history is paged from each server, per query; live and pinned sessions
+  // arrive over the sockets.
+  const exited = useMergedExited({
+    servers: listed,
     query,
     live: searching ? found.rest : sections.exited,
     lead: searching ? found.lead : sections.pinnedExited,
+    leadOrder: searching ? rowsByRecency : rowsByPin,
     enabled: searching || showExited,
   });
+  const waiting = useMemo(() => sumCounts(listed.map((server) => server.data?.shell.waiting ?? NOTHING)), [listed]);
 
-  const agentFor = useCallback((session: SessionRecord) => agentModelLabel(session, catalog), [catalog]);
-  const agentLabel = useCallback(
-    (ask: PendingAsk) => humaniseBackend(ask.session_backend, catalog),
-    [catalog],
-  );
+  // The parts of one server: the only one listed, else the one the app stands on.
+  const fallback = useDefaultServer();
+  const alone = listed.length === 1 && listed[0].standing !== "signed-out" ? listed[0] : null;
+  const one = alone?.saved ?? fallback;
+  const oneHost = saved.find((server) => server.saved.key === one?.key)?.tag.host ?? "";
+  const homeServer = useRef<HomeServerHandle>(null);
+  // A launch form moved to a server other than the one the home's parts are of.
+  const [elsewhere, setElsewhere] = useState<{ server: string; request: LaunchRequest } | null>(null);
+  // Presets are one server's, so a moved form starts on none chosen.
+  const moveLaunch = (server: string, { mode }: LaunchRequest) => {
+    const request: LaunchRequest = { mode, preset: { kind: "default" } };
+    if (server === one?.key) {
+      setElsewhere(null);
+      homeServer.current?.launch(request);
+    } else setElsewhere({ server, request });
+  };
+  const [stripSlot, setStripSlot] = useState<HTMLElement | null>(null);
+  const [summariesSlot, setSummariesSlot] = useState<HTMLElement | null>(null);
 
-  const menuFor = (session: SessionRecord) => (
-    <SessionMenu
-      session={session}
-      subtitle={agentFor(session)}
-      onAction={onAction}
-    />
-  );
-  const rowProps = (session: SessionRecord) => {
-    const lamp = sessionLamp(session, askSessionIds.has(session.id));
+  const catalogs = useMemo(() => new Map(listed.map((server) => [server.saved.key, server.data?.shell.catalog])), [listed]);
+  const rowProps = (row: SessionRow) => {
+    const lamp = sessionLamp(row.session, askKeys.has(sessionRowKey(row)));
+    const agent = agentModelLabel(row.session, catalogs.get(row.server.key));
     return {
-      session,
+      session: row.session,
       lamp,
-      word: lampWord(lamp, session.status),
-      now,
-      agent: agentFor(session),
-      menu: menuFor(session),
+      word: lampWord(lamp, row.session.status),
+      now: serverTime(row.server, clock),
+      agent,
+      menu: <ListSessionMenu session={row.session} subtitle={agent} openDialog={openDialog} />,
     };
   };
-  const cardGroup = (title: string, group: SessionRecord[]) =>
+  const inServer = (row: SessionRow, children: ReactNode) => (
+    <ServerScope key={sessionRowKey(row)} server={row.server.key} fallback={null}>
+      {children}
+    </ServerScope>
+  );
+  const cardGroup = (title: string, group: SessionRow[]) =>
     group.length > 0 ? (
       <section>
         <SectionHeading title={title} count={group.length} dense={phone} />
         <ul className={styles.tiles}>
-          {group.map((session) => (
-            <LiveTile key={session.id} {...rowProps(session)} previews={previews} activity={activities.get(session.id)} />
-          ))}
+          {group.map((row) => inServer(row, <LiveTile {...rowProps(row)} previews={previews} activity={activities.activityOf(row)} />))}
         </ul>
       </section>
     ) : null;
 
-  const loading = feed.sessions === null;
-  const empty = !loading && sessions.length === 0 && waiting.all === 0 && exitedCount === 0;
+  // No list reads as empty while a server has yet to answer, or is not heard from.
+  const answered = listed.every((server) => server.data?.sessions.sessions != null && !server.stale);
+  const bare = rows.length === 0 && waiting.all === 0 && exited.count === 0;
+  // A list left with no rows says which servers it has not heard from, once the others have answered.
+  const gone =
+    listed.some((server) => server.stale) &&
+    (searching
+      ? exited.total === 0 && !exited.paging.loading && !exited.paging.failed
+      : bare && !exited.counting);
+  const empty = !searching && answered && bare;
+  const loading = many && !searching && bare && listed.some((server) => server.standing === "loading");
 
-  const results = searching ? (
+  const results = searching && !gone ? (
     <SearchResults
-      total={listed.total}
-      rows={listed.items.map((session) => (
-        <ResultRow key={session.id} {...rowProps(session)} />
-      ))}
-      paging={paging}
+      total={exited.total}
+      rows={exited.rows.map((row) => inServer(row, <ResultRow {...rowProps(row)} />))}
+      paging={exited.paging}
       phone={phone}
     />
   ) : null;
 
+  // Several servers are deleted from one at a time, and only one that is there.
+  const deletions = many
+    ? listed
+        .filter((server) => !server.stale && exited.countOf(server.saved.key) > 0)
+        .map((server) => ({ id: server.saved.key, label: `Delete exited on ${server.saved.name}…` }))
+    : listed.map((server) => ({ id: server.saved.key, label: "Delete exited…" }));
+
   const sectionsView = searching ? null : (
     <>
-      <NeedsYouSection
-        asks={asks}
-        inbox={waiting.inbox}
-        board={waiting.board}
-        phone={phone}
-        agentLabel={agentLabel}
-        now={now}
-      />
-      <SessionListFailed />
+      <NeedsYouSection asks={asks} inbox={waiting.inbox} board={waiting.board} phone={phone} clock={clock} />
+      <EachServer servers={listed}>{() => <SessionListFailed />}</EachServer>
       {cardGroup("Pinned", sections.pinned)}
       {cardGroup("Live", sections.live)}
-      {exitedCount > 0 ? (
+      {exited.count > 0 ? (
         <ExitedGroup
-          count={exitedCount}
+          count={exited.count}
           short={phone}
           divided={phone}
           open={showExited}
           onToggle={() => setShowExited(!showExited)}
-          onDeleteExited={() => openDialog({ kind: "deleteExited" })}
-          paging={paging}
+          deletions={deletions}
+          onDelete={(server) => openDialog(server, { kind: "deleteExited" })}
+          paging={exited.paging}
         >
           <div className={styles.inset}>
-            <List>
-              {listed.items.map((session) => (
-                <CompactRow key={session.id} {...rowProps(session)} detailed={!phone} />
-              ))}
-            </List>
+            <List>{exited.rows.map((row) => inServer(row, <CompactRow {...rowProps(row)} detailed={!phone} />))}</List>
           </div>
         </ExitedGroup>
       ) : null}
       {empty ? <EmptyState title="No sessions yet" detail="Start one with New." /> : null}
-    </>
-  );
-
-  const titleSessions = useScheduleTargetSessions(host, token, feed.sessions ?? NO_SESSIONS, feed.messageSchedules);
-  const titleById = useMemo(
-    () => new Map(titleSessions.map((session) => [session.id, session.title])),
-    [titleSessions],
-  );
-  const scheduled = useMemo(
-    () => summarizeScheduled(feed.schedules, feed.messageSchedules, titleById, 3, now),
-    [feed.schedules, feed.messageSchedules, titleById, now],
-  );
-  const openScheduled = () => setScheduledOpen(true);
-
-  const main = (
-    <>
-      <HomeHeader
-        phone={phone}
-        query={query}
-        onQuery={setQuery}
-        searchOpen={searchOpen}
-        onSearchOpen={setSearchOpen}
-        onNew={() => openLaunch({ mode: "new", preset: { kind: "default" } })}
-        onTitle={switcher.open}
-      />
-      {phone ? <LimitsStrip usage={usage} now={now} catalog={catalog} /> : null}
-      {searching ? <SessionListFailed line className={styles.failed} /> : null}
-      {results}
-      {sectionsView}
-      {phone && !searching ? (
-        <div className={styles.summaries}>
-          <ScheduledSummaryList summary={scheduled} now={now} onOpen={openScheduled} />
-          <BoardSummaryCard summary={board} hideEmpty />
-        </div>
-      ) : null}
+      {loading ? <p className={styles.status}>Loading sessions…</p> : null}
     </>
   );
 
   return (
-    <div className={cx(styles.home, !phone && styles.full)}>
-      <div className={styles.main}>{main}</div>
-      {phone ? null : (
-        <aside className={styles.side} aria-label="Limits and summaries">
-          <div className={styles.sideInner}>
-            {launch.ready ? (
-              <StartFromPreset
-                presets={launch.presets}
-                defaultPresetId={launch.defaultPresetId}
-                catalog={launch.catalog}
-                onOpen={openLaunch}
+    <ShowsServer shows={listed.length > 1}>
+      <div className={cx(styles.home, !phone && styles.full)}>
+        <div className={styles.main}>
+          <HomeHeader
+            phone={phone}
+            query={query}
+            onQuery={setQuery}
+            searchOpen={searchOpen}
+            onSearchOpen={setSearchOpen}
+            onNew={() => homeServer.current?.launch({ mode: "new", preset: { kind: "default" } })}
+            onTitle={switcher.open}
+          />
+          {phone ? <div ref={setStripSlot} className={styles.slot} /> : null}
+          {searching ? <EachServer servers={listed}>{() => <SessionListFailed line className={styles.failed} />}</EachServer> : null}
+          {results}
+          {sectionsView}
+          <ServersGone servers={listed} show={gone} />
+          {phone && !searching ? <div ref={setSummariesSlot} className={styles.slot} /> : null}
+        </div>
+        {one ? (
+          <ServerScope server={one.key} fallback={phone ? null : <aside className={styles.side} />}>
+            <Fragment key={`${one.key} ${oneHost}`}>
+              <HomeServer
+                ref={homeServer}
+                phone={phone}
+                searching={searching}
+                stripSlot={stripSlot}
+                summariesSlot={summariesSlot}
+                // The server button says it where its server is the one listed.
+                named={many && !(listed.length === 1 && listed[0].saved.key === one.key)}
+                onElsewhere={moveLaunch}
               />
-            ) : null}
-            <LimitsReadout usage={usage} now={now} catalog={catalog} />
-            <ScheduledSummaryList summary={scheduled} now={now} onOpen={openScheduled} />
-            <BoardSummaryCard summary={board} />
-          </div>
-        </aside>
-      )}
-
-      <LaunchDialog request={launchRequest} launch={launch} onClose={() => setLaunchRequest(null)} />
-      {scheduledOpen ? (
-        <ScheduledSheet
-          onClose={() => setScheduledOpen(false)}
-          schedules={feed.schedules}
-          messages={feed.messageSchedules}
-          titleById={titleById}
-          catalog={catalog}
-          now={now}
-        />
-      ) : null}
-      {dialogs}
-    </div>
+            </Fragment>
+          </ServerScope>
+        ) : null}
+        {elsewhere ? (
+          <ServerLauncher
+            key={elsewhere.server}
+            server={elsewhere.server}
+            request={elsewhere.request}
+            onPickServer={(server) => moveLaunch(server, elsewhere.request)}
+            onClose={() => setElsewhere(null)}
+          />
+        ) : null}
+        {exited.readers}
+        {activities.readers}
+        {dialogs}
+      </div>
+    </ShowsServer>
   );
 }

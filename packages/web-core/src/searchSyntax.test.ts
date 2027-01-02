@@ -1,9 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import fixtures from "./searchSyntax.fixtures.json";
-import { searchSessions } from "./sessionSections";
+import { rankSessions, searchSessions } from "./oneServer.testing";
 import { insertExample, searchSyntax } from "./searchSyntax";
-import { rankSessionsForSwitcher } from "./switcher";
 import type { SessionRecord } from "./types";
 
 // Shared with backend/tests/test_session_history.py, which holds the server's search to them.
@@ -28,7 +27,7 @@ describe("searchSyntax", () => {
     const home = searchSessions(sessions, syntax);
     expect(sorted([...home.lead, ...home.rest])).toEqual(expected);
 
-    const switcher = rankSessionsForSwitcher(sessions, new Set(), syntax);
+    const switcher = rankSessions(sessions, new Set(), syntax);
     expect(sorted(switcher.map((entry) => entry.session))).toEqual(expected);
   });
 

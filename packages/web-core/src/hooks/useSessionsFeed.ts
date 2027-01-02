@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   connectSessionsSocket,
+  fetchInboxUnresolvedCount,
   fetchLiveSessions,
   fetchMessageSchedules,
   fetchPendingAsks,
@@ -12,6 +13,7 @@ import {
   parseLiveSessionList,
 } from "../api";
 import { parseInboxUpdate, type InboxSubscribe } from "../inbox";
+import { keepSocket, type KeptSocket } from "../keptSocket";
 import { applyPendingAsksSnapshot, parsePendingAsksSnapshot } from "../pendingAsks";
 import type { ConnectionState } from "../session/connection";
 import { applySessionState, upsertLiveSession } from "../sessionHistory";
@@ -30,6 +32,8 @@ export interface SessionsFeed {
   // Why the first list did not arrive; null once one has, and while it is read again.
   loadError: unknown;
   reload: () => void;
+  // Connects now, where the socket is waiting to try again.
+  reconnect: () => void;
   historyRevision: string;
   pendingAsks: PendingAsksSnapshot | null;
   schedules: ScheduledSession[];
@@ -38,6 +42,8 @@ export interface SessionsFeed {
   boardRevision: number;
   // Bumped on every `inbox_update` frame.
   inboxRevision: number;
+  // Inbox items not yet resolved.
+  inboxCount: number;
   // The `inbox_update` frames, and "reconnected" after a gap. Stable.
   subscribeInbox: InboxSubscribe;
   connection: ConnectionState;
@@ -51,17 +57,29 @@ const NO_SCHEDULES: ScheduledSession[] = [];
 const NO_MESSAGE_SCHEDULES: MessageSchedule[] = [];
 
 // Everything `/ws/sessions` carries, over one connection: the live session list,
-// pending asks (docs/pending_asks.md), schedules, inbox and board activity.
-export function useSessionsFeed(host: string, token: string): SessionsFeed {
+// pending asks (docs/pending_asks.md), schedules, inbox and board activity. With
+// `pauseWhenHidden` the socket of a page hidden a while is let go, what arrived is
+// kept, and the page's return reads what it missed.
+export function useSessionsFeed(
+  host: string,
+  token: string,
+  { pauseWhenHidden = false }: { pauseWhenHidden?: boolean } = {},
+): SessionsFeed {
+  const pauses = useRef(pauseWhenHidden);
+  useEffect(() => {
+    pauses.current = pauseWhenHidden;
+  }, [pauseWhenHidden]);
   const [sessions, setSessions] = useState<SessionRecord[] | null>(null);
   const [loadError, setLoadError] = useState<unknown>(null);
   const readList = useRef<() => void>(() => {});
+  const kept = useRef<KeptSocket | null>(null);
   const [historyRevision, setHistoryRevision] = useState("");
   const [pendingAsks, setPendingAsks] = useState<PendingAsksSnapshot | null>(null);
   const [schedules, setSchedules] = useState(NO_SCHEDULES);
   const [messageSchedules, setMessageSchedules] = useState(NO_MESSAGE_SCHEDULES);
   const [boardRevision, setBoardRevision] = useState(0);
   const [inboxRevision, setInboxRevision] = useState(0);
+  const [inboxCount, setInboxCount] = useState(0);
   const inboxListeners = useRef(new Set<Parameters<InboxSubscribe>[0]>());
   const [connection, setConnection] = useState<ConnectionState>("connecting");
 
@@ -70,9 +88,7 @@ export function useSessionsFeed(host: string, token: string): SessionsFeed {
       return;
     }
     let active = true;
-    let socket: WebSocket | null = null;
-    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-    let attempt = 0;
+    let countFrames = 0;
     let askAbort: AbortController | null = null;
     // A frame is newer than any REST seed that resolves after it.
     let listFrameSeen = false;
@@ -87,6 +103,14 @@ export function useSessionsFeed(host: string, token: string): SessionsFeed {
       const controller = new AbortController();
       askAbort = controller;
       fetchPendingAsks(host, token, controller.signal).then(applyAsks).catch(() => undefined);
+    };
+    const refreshCount = () => {
+      const seen = countFrames;
+      fetchInboxUnresolvedCount(host, token)
+        .then((count) => {
+          if (active && seen === countFrames) setInboxCount(count);
+        })
+        .catch(() => undefined);
     };
 
     const seedList = () => {
@@ -113,86 +137,87 @@ export function useSessionsFeed(host: string, token: string): SessionsFeed {
         .catch(() => undefined);
     seedSchedules(false);
     refreshAsks();
+    refreshCount();
 
-    function connect() {
-      socket = connectSessionsSocket(
-        host,
-        token,
-        (message: SessionEnvelope) => {
-          switch (message.type) {
-            case "session_list_update": {
-              const live = parseLiveSessionList(message.payload);
-              listFrameSeen = true;
-              setSessions(live.sessions);
-              setHistoryRevision(live.historyRevision);
-              break;
-            }
-            case "session_state":
-              applySessionState(host, message.payload.session as SessionRecord);
-              break;
-            case "pending_asks": {
-              const parsed = parsePendingAsksSnapshot(message.payload);
-              if (parsed) applyAsks(parsed);
-              break;
-            }
-            case "schedule_list_update":
-              scheduleFrameSeen = true;
-              setSchedules(message.payload.schedules as ScheduledSession[]);
-              if ("message_schedules" in message.payload) {
-                setMessageSchedules(message.payload.message_schedules as MessageSchedule[]);
-              }
-              break;
-            case "board_update":
-              setBoardRevision((revision) => revision + 1);
-              break;
-            case "inbox_update": {
-              const update = parseInboxUpdate(message.payload);
-              setInboxRevision((revision) => revision + 1);
-              inboxListeners.current.forEach((listener) => listener(update));
-              break;
-            }
+    const onMessage = (message: SessionEnvelope) => {
+      switch (message.type) {
+        case "session_list_update": {
+          const live = parseLiveSessionList(message.payload);
+          listFrameSeen = true;
+          setSessions(live.sessions);
+          setHistoryRevision(live.historyRevision);
+          break;
+        }
+        case "session_state":
+          applySessionState(host, message.payload.session as SessionRecord);
+          break;
+        case "pending_asks": {
+          const parsed = parsePendingAsksSnapshot(message.payload);
+          if (parsed) applyAsks(parsed);
+          break;
+        }
+        case "schedule_list_update":
+          scheduleFrameSeen = true;
+          setSchedules(message.payload.schedules as ScheduledSession[]);
+          if ("message_schedules" in message.payload) {
+            setMessageSchedules(message.payload.message_schedules as MessageSchedule[]);
           }
-        },
-        undefined,
-        {
-          onOpen: () => {
-            attempt = 0;
-            if (active) setConnection("open");
-            refreshAsks();
-            // The socket replays the session list and asks on connect, not schedules,
-            // board or inbox activity, so a reconnect re-reads what it missed.
-            if (opened) {
-              seedSchedules(true);
-              setBoardRevision((revision) => revision + 1);
-              setInboxRevision((revision) => revision + 1);
-              inboxListeners.current.forEach((listener) => listener("reconnected"));
-            }
-            opened = true;
-          },
-          onClose: () => {
-            if (!active) return;
-            setConnection("reconnecting");
-            const delay = Math.min(15000, 500 * 2 ** attempt);
-            attempt += 1;
-            reconnectTimer = setTimeout(connect, delay);
-          },
-        },
-      );
-    }
+          break;
+        case "board_update":
+          setBoardRevision((revision) => revision + 1);
+          break;
+        case "inbox_update": {
+          const update = parseInboxUpdate(message.payload);
+          const count = message.payload.unresolved_count;
+          if (typeof count === "number") {
+            countFrames += 1;
+            setInboxCount(count);
+          }
+          setInboxRevision((revision) => revision + 1);
+          inboxListeners.current.forEach((listener) => listener(update));
+          break;
+        }
+      }
+    };
 
-    connect();
+    const socket = keepSocket(
+      ({ onOpen, onClose }) => connectSessionsSocket(host, token, onMessage, undefined, { onOpen, onClose }),
+      {
+        pausesWhenHidden: () => pauses.current,
+        onOpen: () => {
+          if (active) setConnection("open");
+          refreshAsks();
+          // The socket replays the session list and asks on connect, not schedules,
+          // board or inbox activity, so a reconnect re-reads what it missed. The count
+          // is read on every open, for an item posted before the socket subscribed.
+          refreshCount();
+          if (opened) {
+            seedSchedules(true);
+            setBoardRevision((revision) => revision + 1);
+            setInboxRevision((revision) => revision + 1);
+            inboxListeners.current.forEach((listener) => listener("reconnected"));
+          }
+          opened = true;
+        },
+        onDown: () => {
+          if (active) setConnection("reconnecting");
+        },
+      },
+    );
+
+    kept.current = socket;
 
     return () => {
       active = false;
       askAbort?.abort();
-      if (reconnectTimer !== null) clearTimeout(reconnectTimer);
-      socket?.close();
+      socket.close();
       setSessions(null);
       setLoadError(null);
       setHistoryRevision("");
       setPendingAsks(null);
       setSchedules(NO_SCHEDULES);
       setMessageSchedules(NO_MESSAGE_SCHEDULES);
+      setInboxCount(0);
       setConnection("connecting");
     };
   }, [host, token]);
@@ -206,6 +231,7 @@ export function useSessionsFeed(host: string, token: string): SessionsFeed {
   }, []);
 
   const reload = useCallback(() => readList.current(), []);
+  const reconnect = useCallback(() => kept.current?.retry(), []);
 
   const upsertSession = useCallback((session: SessionRecord) => {
     setSessions((current) => (current === null ? current : upsertLiveSession(current, session)));
@@ -227,12 +253,14 @@ export function useSessionsFeed(host: string, token: string): SessionsFeed {
       // A list that has arrived outranks an earlier failed read.
       loadError: sessions === null ? loadError : null,
       reload,
+      reconnect,
       historyRevision,
       pendingAsks,
       schedules,
       messageSchedules,
       boardRevision,
       inboxRevision,
+      inboxCount,
       subscribeInbox,
       connection,
       upsertSession,
@@ -243,12 +271,14 @@ export function useSessionsFeed(host: string, token: string): SessionsFeed {
       sessions,
       loadError,
       reload,
+      reconnect,
       historyRevision,
       pendingAsks,
       schedules,
       messageSchedules,
       boardRevision,
       inboxRevision,
+      inboxCount,
       subscribeInbox,
       connection,
       upsertSession,

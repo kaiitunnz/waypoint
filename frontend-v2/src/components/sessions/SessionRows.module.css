@@ -8,6 +8,12 @@
   color: var(--faint);
 }
 
+.where {
+  display: inline-flex;
+  min-width: 0;
+  color: var(--faint);
+}
+
 .when {
   display: inline-flex;
   justify-content: flex-end;
@@ -103,6 +109,11 @@
   min-width: 0;
   font-size: var(--f-body);
   color: var(--muted);
+}
+
+/* A row of a server not heard from. */
+.stale {
+  opacity: 0.5;
 }
 
 .menu {

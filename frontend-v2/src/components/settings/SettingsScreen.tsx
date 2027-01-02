@@ -1,13 +1,17 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type MouseEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 
 import { usePathname } from "next/navigation";
 
 import { SETTINGS_HREF, settingsSectionHref, settingsSectionOf } from "@waypoint/web-core/shellNav";
 
+import { PageServer } from "@/components/hosts/PageServer";
+import { SignInRow } from "@/components/shell/ServerNotices";
+import { TabServer } from "@/components/shell/TabServer";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { LinkRow, SettingsSection } from "@/components/ui/Settings";
+import { useAuth } from "@/lib/auth";
 import { cx } from "@/lib/cx";
 import { useMultiColumn, usePhoneLayout } from "@/lib/layout";
 
@@ -18,22 +22,41 @@ const SCOPE_TITLES: Record<SettingsScope, string> = { device: "This device", ser
 const BACK_HOME = { href: "/", label: "Sessions" };
 
 // Scopes are named only once there is more than one.
-function byScope(sections: SettingsSectionSpec[]): { title?: string; sections: SettingsSectionSpec[] }[] {
+function byScope(sections: SettingsSectionSpec[]): { scope: SettingsScope; title?: string; sections: SettingsSectionSpec[] }[] {
   const scopes = [...new Set(sections.map((section) => section.scope))];
   return scopes.map((scope) => ({
+    scope,
     title: scopes.length > 1 ? SCOPE_TITLES[scope] : undefined,
     sections: sections.filter((section) => section.scope === scope),
   }));
 }
 
+// A server's sections are the tab's server's; a device's are this browser's.
+function Scoped({ scope, children }: { scope: SettingsScope; children: ReactNode }) {
+  if (scope !== "server") return children;
+  return <TabServer signedOut={(server) => <SignInRow server={server} />}>{children}</TabServer>;
+}
+
 const GROUPS = byScope(SETTINGS_SECTIONS);
 const PAGE_ORDER = GROUPS.flatMap((group) => group.sections);
+
+// A scope's name, with the server button beside a server's.
+function ScopeTitle({ scope, title }: { scope: SettingsScope; title: string }) {
+  if (scope !== "server") return title;
+  return (
+    <span className={styles.named}>
+      {title}
+      <PageServer />
+    </span>
+  );
+}
 
 export function SettingsScreen() {
   // The path, not the route's params: picking from the section list replaces it in place.
   const sectionId = settingsSectionOf(usePathname());
   const phone = usePhoneLayout();
   const columns = useMultiColumn();
+  const servers = useAuth().servers.length;
   const section = sectionId === undefined ? undefined : settingsSection(sectionId);
   // Every section is on the page, so a section's path opens the page at it.
   useEffect(() => {
@@ -44,9 +67,15 @@ export function SettingsScreen() {
   if (phone && section) {
     return (
       <>
-        <PageHeader title={section.title} back={{ href: SETTINGS_HREF, label: "Settings" }} />
+        <PageHeader
+          title={section.title}
+          titleExtra={section.scope === "server" ? <PageServer /> : null}
+          back={{ href: SETTINGS_HREF, label: "Settings" }}
+        />
         <div className={styles.page}>
-          <section.Component />
+          <Scoped scope={section.scope}>
+            <section.Component />
+          </Scoped>
         </div>
       </>
     );
@@ -57,7 +86,7 @@ export function SettingsScreen() {
         <PageHeader title="Settings" back={BACK_HOME} />
         <div className={styles.page}>
           {GROUPS.map((group) => (
-            <SettingsSection key={group.title ?? "all"} title={group.title}>
+            <SettingsSection key={group.title ?? "all"} title={group.title ? <ScopeTitle scope={group.scope} title={group.title} /> : undefined}>
               {group.sections.map((entry) => (
                 <LinkRow key={entry.id} label={entry.title} href={settingsSectionHref(entry.id)} />
               ))}
@@ -75,13 +104,19 @@ export function SettingsScreen() {
         <div>
           {GROUPS.map((group) => (
             <div key={group.title ?? "all"}>
-              {group.title ? <p className={styles.scope}>{group.title}</p> : null}
-              {group.sections.map((entry) => (
-                <section key={entry.id} id={entry.id} className={styles.section}>
-                  <h2 className={styles.title}>{entry.title}</h2>
-                  <entry.Component />
-                </section>
-              ))}
+              {group.title ? (
+                <div className={cx(styles.scope, group.scope === "server" && servers > 1 && styles.server)}>
+                  <ScopeTitle scope={group.scope} title={group.title} />
+                </div>
+              ) : null}
+              <Scoped scope={group.scope}>
+                {group.sections.map((entry) => (
+                  <section key={entry.id} id={entry.id} className={styles.section}>
+                    <h2 className={styles.title}>{entry.title}</h2>
+                    <entry.Component />
+                  </section>
+                ))}
+              </Scoped>
             </div>
           ))}
         </div>

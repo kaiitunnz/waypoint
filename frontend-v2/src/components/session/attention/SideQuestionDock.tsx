@@ -5,10 +5,12 @@ import { useRef, useState } from "react";
 import { dismissSideQuestion, forkSideQuestion } from "@waypoint/web-core/api";
 import { sideQuestionStripLabel, sortedSideQuestions } from "@waypoint/web-core/session/sideQuestions";
 import type { SideQuestion } from "@waypoint/web-core/types";
+import { sessionHref } from "@waypoint/web-core/shellNav";
 
 import { Button } from "@/components/ui/Button";
 import { Flyout } from "@/components/ui/Flyout";
 import { useServerRouter } from "@/lib/server-router";
+import { useShellData } from "@/lib/shell-data";
 import { useFailureToast } from "@/lib/useFailureToast";
 
 import { useSessionContext } from "../SessionContext";
@@ -26,6 +28,7 @@ interface SideQuestionDockProps {
 export function SideQuestionDock({ questions, open, autoFocus, onOpenChange }: SideQuestionDockProps) {
   const { host, token, sessionId } = useSessionContext();
   const router = useServerRouter();
+  const { serverRef } = useShellData();
   const fail = useFailureToast();
   const [dismissing, setDismissing] = useState<Set<string>>(new Set());
   const [forking, setForking] = useState<string | null>(null);
@@ -51,7 +54,7 @@ export function SideQuestionDock({ questions, open, autoFocus, onOpenChange }: S
     setForking(id);
     try {
       const forked = await forkSideQuestion(host, token, sessionId, id);
-      router.push(`/session/${forked.id}`);
+      router.push(sessionHref(forked.id, serverRef));
     } catch (error) {
       setForking(null);
       fail(error, "Could not open the side question");

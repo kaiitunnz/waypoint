@@ -323,6 +323,9 @@ describe.each([
     const local = new Date(picked.getTime() - picked.getTimezoneOffset() * 60_000).toISOString().slice(0, 19);
     expect(schedulePreview("datetime", "", local, new Date())?.relative).toBe("in 10 min");
     expect(schedulePreview("delay", "15", "", new Date())?.relative).toBe("in 15 min");
+    // A form on another server than the page's is given that server's time.
+    expect(schedulePreview("datetime", "", local, new Date(), SERVER - 3_600_000)?.relative).toBe("in 1h 10m");
+    expect(schedulePreview("delay", "15", "", new Date(), SERVER - 3_600_000)?.relative).toBe("in 15 min");
   });
 });
 
@@ -359,6 +362,35 @@ describe("several servers", () => {
     const stop = subscribeServerClock(listener);
 
     selectServerClock(host);
+
+    expect(listener).toHaveBeenCalledTimes(1);
+    stop();
+    selectServerClock(null);
+  });
+
+  it("reads each server's own clock by its address", async () => {
+    vi.setSystemTime(SERVER);
+    const ahead = freshHost();
+    const behind = freshHost();
+    serve(SERVER + MINUTES_3);
+    await syncServerClock(ahead);
+    serve(SERVER - MINUTES_3);
+    await syncServerClock(behind);
+    selectServerClock(ahead);
+
+    expect(serverNow(ahead)).toBeGreaterThan(SERVER);
+    expect(serverNow(behind)).toBeLessThan(SERVER);
+    selectServerClock(null);
+  });
+
+  it("tells subscribers of a server off screen too", async () => {
+    vi.setSystemTime(SERVER);
+    selectServerClock(freshHost());
+    const listener = vi.fn();
+    const stop = subscribeServerClock(listener);
+
+    serve(SERVER + MINUTES_3);
+    await syncServerClock(freshHost());
 
     expect(listener).toHaveBeenCalledTimes(1);
     stop();

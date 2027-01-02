@@ -204,6 +204,7 @@ def render_message(
     intent: NotificationIntent,
     *,
     public_base_url: str,
+    server_id: str,
     preview_chars: int,
     title_chars: int,
 ) -> OutboundMessage:
@@ -222,6 +223,7 @@ def render_message(
     return OutboundMessage(
         intent_id=intent.dedupe_key,
         text=text,
-        url=f"{public_base_url}{intent.target_path}",
+        # The app may be signed in to several servers; v1 ignores the parameter.
+        url=f"{public_base_url}{intent.target_path}?server={server_id}",
         button_label=button_label,
     )

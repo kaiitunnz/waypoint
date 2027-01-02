@@ -79,10 +79,12 @@ interface LaunchDialogProps {
   returnFocus?: RefObject<HTMLElement | null>;
   // A form that opens before its reads are in: a touch sheet fills its height, so it keeps its size when they arrive.
   fill?: boolean;
+  // Moves the form to another server, which its target chip then offers.
+  onPickServer?: (server: string) => void;
 }
 
 // Launch, resume, attach or schedule a session. The form starts fresh on each open.
-export function LaunchDialog({ request, launch, onClose, over, returnFocus, fill }: LaunchDialogProps) {
+export function LaunchDialog({ request, launch, onClose, over, returnFocus, fill, onPickServer }: LaunchDialogProps) {
   if (!request) return null;
   if (!launch.ready || over?.waiting) {
     const failure = launch.error;
@@ -104,6 +106,7 @@ export function LaunchDialog({ request, launch, onClose, over, returnFocus, fill
       over={over}
       returnFocus={returnFocus}
       fill={fill}
+      onPickServer={onPickServer}
     />
   );
 }
@@ -115,8 +118,9 @@ function LaunchSurface({
   over,
   returnFocus,
   fill,
+  onPickServer,
 }: Omit<LaunchDialogProps, "request"> & { request: LaunchRequest }) {
-  const { host, token, launchTargets } = useShellData();
+  const { host, token, launchTargets, serverRef } = useShellData();
   const router = useServerRouter();
   const { toast } = useToast();
   const pointer = usePointerUI();
@@ -209,7 +213,7 @@ function LaunchSurface({
   const mounted = useMountedRef();
   function leave(sessionId: string) {
     if (mounted.current) onClose();
-    router.push(sessionHref(sessionId));
+    router.push(sessionHref(sessionId, serverRef));
   }
   function open(sessionId: string) {
     if (mounted.current) leave(sessionId);
@@ -293,7 +297,7 @@ function LaunchSurface({
     <div className={styles.header}>
       <div className={styles.titleBlock}>
         <h2 className={styles.title}>{TITLES[mode]}</h2>
-        <TargetChip activeId={targetId} onSelect={selectTarget} disabled={busy} />
+        <TargetChip activeId={targetId} onSelect={selectTarget} disabled={busy} onPickServer={onPickServer} />
       </div>
       {pointer ? modes : null}
     </div>

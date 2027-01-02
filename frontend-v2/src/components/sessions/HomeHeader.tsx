@@ -67,11 +67,11 @@ export function HomeHeader({
             </button>
           )}
         </h1>
-        <HostSwitcher />
+        <HostSwitcher lists />
         {phone ? (
           <>
-            <span className={styles.grow} />
             <IconButton
+              className={styles.end}
               label={searchOpen ? "Close search" : "Search sessions"}
               onClick={() => {
                 if (searchOpen) onQuery("");

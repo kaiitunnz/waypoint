@@ -2,3 +2,8 @@
   composes: card from "../../styles/attention.module.css";
   padding: 10px 14px 12px;
 }
+
+/* What is old on an ask of a server not heard from. The way out beside it is never dimmed. */
+.old {
+  opacity: 0.55;
+}

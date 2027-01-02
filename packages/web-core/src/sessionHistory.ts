@@ -407,7 +407,8 @@ export function useSessionHistory({
   const trimmed = query.trim();
   const debouncedQuery = useDebouncedValue(trimmed, QUERY_DEBOUNCE_MS);
   // Opened during render, so the first render reads a stable snapshot.
-  const key = enabled && host && token ? openHistoryEntry(host, debouncedQuery, excludeSources, withItems) : null;
+  // Without a sign-in the pages already read stay readable; nothing is fetched.
+  const key = enabled && host ? openHistoryEntry(host, debouncedQuery, excludeSources, withItems) : null;
   const entry = useSyncExternalStore(
     subscribe,
     () => (key ? entries.get(key) ?? null : null),
@@ -429,7 +430,7 @@ export function useSessionHistory({
   useEffect(() => {
     // An empty revision means no list frame has arrived yet; the first one
     // triggers the fetch, so starting earlier would only repeat it.
-    if (!key || !revision) return;
+    if (!key || !token || !revision) return;
     const previous = lastRun.current;
     lastRun.current = { key, revision };
     const fresh = !previous || previous.key !== key;
@@ -443,11 +444,11 @@ export function useSessionHistory({
   }, [key, revision, stale, token, pageSize]);
 
   const more = useCallback(() => {
-    if (key) loadMore(key, token, pageSize, () => authRef.current?.());
+    if (key && token) loadMore(key, token, pageSize, () => authRef.current?.());
   }, [key, token, pageSize]);
 
   const retry = useCallback(() => {
-    if (key) void revalidateHistoryEntry(key, token, revision, pageSize, () => authRef.current?.());
+    if (key && token) void revalidateHistoryEntry(key, token, revision, pageSize, () => authRef.current?.());
   }, [key, token, revision, pageSize]);
 
   // Until the typed query settles, the cached rows belong to the previous

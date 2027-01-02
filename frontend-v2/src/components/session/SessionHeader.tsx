@@ -28,6 +28,8 @@ interface SessionHeaderProps extends SessionTitleSource {
   overflow: ReactNode;
   // Takes the title's place.
   heading: FixedHeading | null;
+  // Beside that heading.
+  headingExtra?: ReactNode;
 }
 
 interface EditableTitleProps {
@@ -72,7 +74,7 @@ function EditableTitle({ title, edit, onSwitch }: EditableTitleProps) {
   );
 }
 
-export function SessionHeader({ session, agentName, rename, standing, agent, onSwitch, rail, pane, view, density, overflow, heading }: SessionHeaderProps) {
+export function SessionHeader({ session, agentName, rename, standing, agent, onSwitch, rail, pane, view, density, overflow, heading, headingExtra }: SessionHeaderProps) {
   const { title, edit } = useSessionTitle({ session: heading ? null : session, agentName, rename });
   return (
     <GlassBar>
@@ -80,7 +82,7 @@ export function SessionHeader({ session, agentName, rename, standing, agent, onS
         {rail ? <PanelButton panel="rail" control={rail} inHeader /> : null}
         <div className={styles.ttl}>
           {heading ? (
-            <ScreenHeading {...heading} nameClass={styles.name} />
+            <ScreenHeading {...heading} nameClass={styles.name} extra={headingExtra} />
           ) : edit ? (
             <EditableTitle title={title} edit={edit} onSwitch={onSwitch} />
           ) : (

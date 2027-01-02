@@ -57,7 +57,9 @@ interface SessionMenuProps extends HeldOpen {
 }
 
 export function SessionMenu({ session, subtitle, onAction, header, extra = [], assistant, title = session.title, open, onOpenChange }: SessionMenuProps) {
-  const { catalog } = useShellData();
+  const { catalog, standing } = useShellData();
+  // Without a sign-in there is nothing to do to it; its row asks for one.
+  if (standing === "signed-out") return null;
   const item = ({ id, label, tone }: MenuAction): ScreenAction => ({
     id,
     label,

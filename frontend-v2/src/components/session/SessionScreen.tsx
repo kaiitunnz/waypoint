@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { postAction } from "@waypoint/web-core/api";
 import { assistantStrip, isAssistantAction, offersStarterPrompts } from "@waypoint/web-core/assistant";
@@ -42,6 +42,7 @@ import { TerminalCompose } from "@/components/composer/TerminalCompose";
 import type { UnsentRunner } from "@/components/composer/useComposerSend";
 import { useSessionFocus } from "@/components/composer/useSessionFocus";
 import { ActionMenu, SessionMenu } from "@/components/sessions/SessionMenu";
+import { useListDialogs } from "@/components/sessions/useListDialogs";
 import { useSessionMenuActions } from "@/components/sessions/useSessionMenuActions";
 import { useSwitcher } from "@/components/sessions/SwitcherProvider";
 import { LoadFailed } from "@/components/ui/LoadFailed";
@@ -52,6 +53,7 @@ import { cx } from "@/lib/cx";
 import { usePointerUI } from "@/lib/layout";
 import { useLocalSetting } from "@/lib/local-setting";
 import { useServerRouter } from "@/lib/server-router";
+import { useAskingSessions } from "@/lib/server-connections";
 import { useSessionsData, useShellData } from "@/lib/shell-data";
 import { useTrimLimit } from "@/lib/transcript-trim";
 import { useFailureToast } from "@/lib/useFailureToast";
@@ -104,9 +106,11 @@ interface SessionScreenProps {
   // Told the chosen view, where the caller outlives the screen.
   onViewChange?: (view: SessionView) => void;
   assistant?: AssistantSide;
+  // Beside a screen's fixed heading.
+  headingExtra?: ReactNode;
 }
 
-export function SessionScreen({ id, initialView, onViewChange, assistant }: SessionScreenProps) {
+export function SessionScreen({ id, initialView, onViewChange, assistant, headingExtra }: SessionScreenProps) {
   const chrome = screenChrome(assistant !== undefined);
   const pointer = usePointerUI();
   // What gives the message box the focus: the assistant's, or that of the fork this screen is new from.
@@ -117,7 +121,7 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
   const panels = useSessionPanels(railFolded, chrome.rail);
   const [measureConversation, narrowHeader] = useElementWidth(isNarrowHeader, false);
   const router = useServerRouter();
-  const { host, token } = useShellData();
+  const { host, token, serverRef, key: serverKey } = useShellData();
   const feed = useSessionsData();
   const switcher = useSwitcher();
   const { toast, dismiss } = useToast();
@@ -179,6 +183,18 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
     [id, setSession],
   );
   const { onAction, rename, reattach, recordUpdate, dialogs } = useSessionMenuActions({ onRemoved, onUpdated, assistant: assistant?.settings });
+  // The rail's rows may be other servers', where an id can be the same as this session's.
+  const onRailRemoved = useCallback(
+    (server: string, removed: string) => (server === serverKey ? onRemoved(removed) : undefined),
+    [serverKey, onRemoved],
+  );
+  const onRailUpdated = useCallback(
+    (server: string, updated: SessionRecord) => {
+      if (server === serverKey) onUpdated(updated);
+    },
+    [serverKey, onUpdated],
+  );
+  const railDialogs = useListDialogs({ onRemoved: onRailRemoved, onUpdated: onRailUpdated });
   // A second reattach, from the menu or the question form, would restart the session the
   // first one restored; the ref stops a second tap before the next render.
   const [reconnecting, setReconnecting] = useState(false);
@@ -217,7 +233,7 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
 
   useSessionNotices({ host, token, session, modelNotice: stream.modelNotice, clipboard: stream.clipboard });
 
-  const redirect = assistant ? null : assistantRedirect(session ?? feed.sessions?.find((item) => item.id === id) ?? null, initialView);
+  const redirect = assistant ? null : assistantRedirect(session ?? feed.sessions?.find((item) => item.id === id) ?? null, initialView, serverRef);
   useEffect(() => {
     if (redirect) router.replace(redirect);
   }, [redirect, router]);
@@ -301,8 +317,8 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
   const openFiles = useMemo(() => (canOpenFiles ? () => setFilesOpen(true) : null), [canOpenFiles]);
   const openTerminal = useMemo(() => (hasPane ? () => setView("terminal") : null), [hasPane, setView]);
   const context = useMemo(
-    () => ({ host, token, sessionId: id, cwd, agentName, full, structured, exited, openFiles, openPath, openDiff, socketOpens: stream.socketOpens, noteSend: optimistic.noteSend, openTerminal }),
-    [host, token, id, cwd, agentName, full, structured, exited, openFiles, openPath, openDiff, stream.socketOpens, optimistic.noteSend, openTerminal],
+    () => ({ host, token, server: serverRef, sessionId: id, cwd, agentName, full, structured, exited, openFiles, openPath, openDiff, socketOpens: stream.socketOpens, noteSend: optimistic.noteSend, openTerminal }),
+    [host, token, serverRef, id, cwd, agentName, full, structured, exited, openFiles, openPath, openDiff, stream.socketOpens, optimistic.noteSend, openTerminal],
   );
 
   const dormant = composerAvailability(session, catalog).dormant;
@@ -366,7 +382,8 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
 
   const asking = feed.askSessionIds.has(id);
   const standing = session ? sessionStanding(session, asking || (pendingQuestions?.questions.length ?? 0) > 0, connection) : null;
-  const othersNeedYou = feed.askSessionIds.size - (asking ? 1 : 0);
+  const askingSessions = useAskingSessions();
+  const othersNeedYou = Math.max(0, askingSessions - (asking ? 1 : 0));
 
   const fullHeader = pointer && !narrowHeader;
   const viewSwitch = hasPane || terminalOnly ? <ViewSwitch value={activeView} onChange={switchView} variant={fullHeader ? "text" : "icon"} terminalOnly={terminalOnly} /> : null;
@@ -656,7 +673,15 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
         >
           <PaneWidthProvider wide={paneWide} onSettled={setWorkspacePaneWidth}>
             <div ref={measureScreen} className={cx(styles.screen, railColumn && styles.railOpen, paneColumn && styles.paneOpen)}>
-              {railColumn ? <SessionRail currentId={id} catalog={catalog} onAction={onAction} control={panels.rail} onNewSession={newSession.open} /> : null}
+              {railColumn ? (
+                <SessionRail
+                  currentId={id}
+                  openDialog={railDialogs.openDialog}
+                  onUpdated={onRailUpdated}
+                  control={panels.rail}
+                  onNewSession={newSession.open}
+                />
+              ) : null}
               <section ref={conversationRef} className={cx(styles.conv, terminalView && styles.terminal)} aria-label="Conversation">
                 {pointer ? (
                   <SessionHeader
@@ -672,6 +697,7 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
                     density={inlineDensity}
                     overflow={overflow}
                     heading={chrome.heading}
+                    headingExtra={headingExtra}
                   />
                 ) : (
                   <SessionBar
@@ -687,6 +713,7 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
                     view={viewSwitch}
                     overflow={overflow}
                     heading={chrome.heading}
+                    headingExtra={headingExtra}
                   />
                 )}
                 {body}
@@ -759,8 +786,8 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
                 <SideDrawer side="left" label="Sessions" onClose={panels.closeDrawer}>
                   <SessionRail
                     currentId={id}
-                    catalog={catalog}
-                    onAction={onAction}
+                    openDialog={railDialogs.openDialog}
+                    onUpdated={onRailUpdated}
                     control={panels.rail}
                     // The form opens over the screen, so the drawer gives way to it.
                     onNewSession={() => {
@@ -796,6 +823,7 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
             ) : null}
             {panels.mode === "none" ? <WorkspaceSheet open={workspaceSheetOpen} onClose={() => setWorkspaceSheetOpen(false)} /> : null}
             {dialogs}
+            {railDialogs.dialogs}
             {assistantDialog}
             {newSession.launcher}
           </PaneWidthProvider>

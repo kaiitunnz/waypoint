@@ -1,5 +1,6 @@
 import type { SessionStanding } from "@waypoint/web-core/sessionPresentation";
 
+import { AtServer } from "@/components/shell/AtServer";
 import { StatusLamp } from "@/components/ui/StatusLamp";
 import { cx } from "@/lib/cx";
 
@@ -19,7 +20,9 @@ export function SessionStatusLine({ standing, agent, className }: SessionStatusL
         {standing.lamp === "exited" ? null : <StatusLamp state={standing.lamp} size="sm" flat />}
         {standing.word}
       </span>
-      <span className={styles.agent}>{agent}</span>
+      <span className={styles.agent}>
+        <AtServer text={agent} />
+      </span>
     </span>
   );
 }

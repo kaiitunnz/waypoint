@@ -11,6 +11,7 @@ import type { ScreenChrome } from "@waypoint/web-core/session/screenChrome";
 import { canInterrupt, composerAvailability, isExitedSession } from "@waypoint/web-core/session/send";
 import { currentTodoEvent, readTodoEntries, summarizeTodos } from "@waypoint/web-core/todos";
 import type { EventRecord, SessionRecord } from "@waypoint/web-core/types";
+import { sessionHref } from "@waypoint/web-core/shellNav";
 
 import type { Refusal } from "@/components/ui/ConfirmDialog";
 import { usePointerUI } from "@/lib/layout";
@@ -77,7 +78,7 @@ export function Composer({
   unsentRunner,
   blockedWayOut,
 }: ComposerProps) {
-  const { host, token } = useShellData();
+  const { host, token, serverRef } = useShellData();
   const router = useServerRouter();
   const pointer = usePointerUI();
   const root = useRef<HTMLDivElement>(null);
@@ -100,7 +101,7 @@ export function Composer({
   });
   const { draft, setDraft, holdDraft, releaseDraft, field, attachments, completions, reportError, shell, shellCommand } = composerField;
 
-  const openSession = useCallback((id: string) => router.push(`/session/${id}`), [router]);
+  const openSession = useCallback((id: string) => router.push(sessionHref(id, serverRef)), [router, serverRef]);
   // For a control about to remove itself: its focus goes to the field. On touch
   // only a keyboard's focus moves, so a tap does not raise the on-screen one.
   const keepFocus = useCallback(() => {

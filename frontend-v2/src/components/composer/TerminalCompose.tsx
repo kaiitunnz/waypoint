@@ -11,6 +11,7 @@ import { isExitedSession } from "@waypoint/web-core/session/send";
 import type { TerminalConnectionState } from "@waypoint/web-core/session/terminalConnection";
 import { submitTerminalMessage } from "@waypoint/web-core/sessionDelivery";
 import type { SessionRecord } from "@waypoint/web-core/types";
+import { sessionHref } from "@waypoint/web-core/shellNav";
 
 import { cx } from "@/lib/cx";
 import { usePointerUI } from "@/lib/layout";
@@ -61,7 +62,7 @@ export function TerminalCompose({
   onScheduleOpenChange,
   onScheduled,
 }: TerminalComposeProps) {
-  const { host, token } = useShellData();
+  const { host, token, serverRef } = useShellData();
   const router = useServerRouter();
   const pointer = usePointerUI();
   // Folded, unless the box it replaces had the focus or the person's own clear or switch asks for it.
@@ -131,7 +132,7 @@ export function TerminalCompose({
       setDraft("");
       attachments.release(attachmentIds);
       completions.reset();
-      if (openSessionId) router.push(`/session/${openSessionId}`);
+      if (openSessionId) router.push(sessionHref(openSessionId, serverRef));
     } catch (error) {
       if (!isAuthError(error)) reportError(error instanceof Error ? error.message : "failed to send input");
     } finally {

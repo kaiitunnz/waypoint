@@ -157,7 +157,7 @@ function Group({ kind, rows, onClose }: GroupProps) {
 }
 
 function Row({ row, onClose }: { row: RowView; onClose: () => void }) {
-  const { host, token } = useShellData();
+  const { host, token, serverRef } = useShellData();
   const router = useServerRouter();
   const { toast } = useToast();
   const fail = useFailureToast();
@@ -175,7 +175,7 @@ function Row({ row, onClose }: { row: RowView; onClose: () => void }) {
       const sessionId = row.sessionId;
       if (!sessionId) return;
       onClose();
-      router.push(sessionHref(sessionId));
+      router.push(sessionHref(sessionId, serverRef));
       return;
     }
     setSending(true);

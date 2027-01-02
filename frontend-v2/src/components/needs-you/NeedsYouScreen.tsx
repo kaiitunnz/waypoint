@@ -1,11 +1,12 @@
 "use client";
 
-import { useSelectedLayoutSegment } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, type CSSProperties, type ReactNode } from "react";
+import { useSearchParams, useSelectedLayoutSegment } from "next/navigation";
+import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 
 import { useResizablePane } from "@waypoint/web-core/hooks/useResizablePane";
 import { decodeNeedsId } from "@waypoint/web-core/needsYou";
 import type { PaneWidthConfig } from "@waypoint/web-core/paneResize";
+import { SERVER_PARAM } from "@waypoint/web-core/shellNav";
 
 import { AskLocksProvider } from "@/components/sessions/AskLocks";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -28,6 +29,13 @@ const QUEUE_WIDTH: PaneWidthConfig = {
   snap: 14,
 };
 
+// Reads the open item's server off its link, apart, so the screen itself renders without it.
+function SelectedServer({ onRead }: { onRead: (ref: string | null) => void }) {
+  const ref = useSearchParams().get(SERVER_PARAM);
+  useLayoutEffect(() => onRead(ref), [ref, onRead]);
+  return null;
+}
+
 // Both panes stay mounted in every layout, so a half-written answer survives a resize
 // and the queue keeps its place.
 export function NeedsYouScreen({ children }: { children: ReactNode }) {
@@ -35,6 +43,7 @@ export function NeedsYouScreen({ children }: { children: ReactNode }) {
   const segment = useSelectedLayoutSegment();
   const selected = segment ? decodeNeedsId(segment) : null;
   const columns = useMultiColumn();
+  const [selectedServer, setSelectedServer] = useState<string | null>(null);
   const pane = useResizablePane(QUEUE_WIDTH);
 
   // The pane scrolls for every item in turn; each one starts at its top.
@@ -63,10 +72,13 @@ export function NeedsYouScreen({ children }: { children: ReactNode }) {
     else router.replace("/inbox", { scroll: false });
   }, [columns, router]);
 
-  const context = useMemo(() => ({ columns, selected, leave }), [columns, selected, leave]);
+  const context = useMemo(() => ({ columns, selected, selectedServer, leave }), [columns, selected, selectedServer, leave]);
 
   return (
     <AskLocksProvider>
+      <Suspense fallback={null}>
+        <SelectedServer onRead={setSelectedServer} />
+      </Suspense>
       <NeedsYouContext.Provider value={context}>
         <div
           className={cx(styles.screen, columns && styles.split)}

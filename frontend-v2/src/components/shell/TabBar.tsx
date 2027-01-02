@@ -8,14 +8,14 @@ import { activeNavKey, NAV_DESTINATIONS } from "@waypoint/web-core/shellNav";
 
 import { Badge } from "@/components/ui/Badge";
 import { cx } from "@/lib/cx";
-import { useShellData } from "@/lib/shell-data";
+import { useWaitingEverywhere } from "@/lib/server-connections";
 
 import { NavIcon } from "./NavIcon";
 import styles from "./TabBar.module.css";
 
 export function TabBar() {
   const active = activeNavKey(usePathname());
-  const { waiting } = useShellData();
+  const waiting = useWaitingEverywhere();
   // Toasts sit above the tab bar only while there is one.
   useEffect(() => {
     const root = document.documentElement;

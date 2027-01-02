@@ -9,8 +9,7 @@ import { browserStorage } from "../storedFlag";
 import type { AttachmentSpec, EventRecord } from "../types";
 import { DRAFT_MAX_AGE_MS, DRAFT_MAX_TEXT, pruneStored, whenIdle, type StorageLike } from "./draftStore";
 import { refusedMessage } from "./refusedMessage";
-
-const PREFIX = "waypoint.unsent/";
+import { UNSENT_PREFIX as PREFIX, storageScope } from "./storageScope";
 const PRUNE_INTERVAL_MS = 10 * 60 * 1000;
 
 export interface UnsentMessage {
@@ -70,7 +69,7 @@ export function arrivedIds(events: readonly Pick<EventRecord, "kind" | "metadata
 }
 
 export function unsentKey(host: string, sessionId: string): string {
-  return `${PREFIX}${encodeURIComponent(host)}/${encodeURIComponent(sessionId)}`;
+  return `${PREFIX}${encodeURIComponent(storageScope(host))}/${encodeURIComponent(sessionId)}`;
 }
 
 export function createUnsentStore({ storage = browserStorage, now = serverNow, idle = whenIdle }: UnsentStoreOptions = {}) {

@@ -13,6 +13,7 @@ import { PaneSeam } from "@/components/workspace/PaneWidth";
 import { ShownProvider } from "@/components/workspace/Shown";
 import { useWorkspace } from "@/components/workspace/WorkspaceProvider";
 import { cx } from "@/lib/cx";
+import { useShellData } from "@/lib/shell-data";
 
 import { Inspector, type InspectorProps } from "./inspector/Inspector";
 import { PanelButton, type PanelControl } from "./PanelButton";
@@ -56,7 +57,8 @@ function ChangesCount() {
 // Opens the explorer on its own page, at the file the tab has open; the pane's own state stays with the session.
 function FullPageLink({ tab }: { tab: PaneTab }) {
   const { explorer, sessionId, changeSelection } = useWorkspace();
-  const href = tab === "changes" && changeSelection ? sessionFilesHref(sessionId, changeSelection.path) : explorer.fullPageHref;
+  const { serverRef } = useShellData();
+  const href = tab === "changes" && changeSelection ? sessionFilesHref(sessionId, serverRef, changeSelection.path) : explorer.fullPageHref;
   return (
     <IconLink label="Open in full page" size="sm" href={href}>
       <Icon name="fullscreen" size={18} />

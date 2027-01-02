@@ -79,9 +79,11 @@ export function DecisionCard<Id extends string>({
   return (
     <section className={cx(styles.card, roomy && styles.roomy)} aria-label="Needs your decision" tabIndex={-1} data-decision>
       <div className={styles.head}>
-        <span className={styles.lamp}>
-          <StatusLamp state={gone === undefined ? "needs" : "exited"} size="sm" flat />
-        </span>
+        {gone === undefined ? (
+          <span className={styles.lamp}>
+            <StatusLamp state="needs" size="sm" flat />
+          </span>
+        ) : null}
         <h3 className={styles.title}>{title}</h3>
         {pager?.(pending)}
         <CopyButton text={copyText} label={copyLabel} />

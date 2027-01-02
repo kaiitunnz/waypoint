@@ -177,9 +177,12 @@ function AskView({ ask }: { ask: PendingAsk }) {
   const stale = useStaleWord();
   const terminal = ask.kind !== "question" && needsTerminal(ask, session.fromScreen);
   const href = terminal ? sessionTerminalHref(ask.session_id, serverRef) : sessionHref(ask.session_id, serverRef);
+  // A stale ask has no lamp. In the header the line keeps the room, and above the card it starts
+  // where the card's title does.
+  const slot = pointer ? <StatusLamp state="exited" size="sm" flat /> : undefined;
   const source = (
     <SourceLine
-      lead={<StatusLamp state={stale ? "exited" : "needs"} size="sm" flat />}
+      lead={stale ? slot : <StatusLamp state="needs" size="sm" flat />}
       name={ask.session_title}
       href={pointer ? href : undefined}
       kind={<AtServer text={agent} />}

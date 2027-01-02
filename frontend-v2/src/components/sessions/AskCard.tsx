@@ -32,7 +32,8 @@ export function AskCard({ ask, agent, now, linked, children }: AskCardProps) {
     <section className={styles.card} aria-label={`${ask.session_title}: ${plainTitle(title)}`}>
       <SourceLine
         className={stale ? styles.old : undefined}
-        lead={<StatusLamp state={stale ? "exited" : "needs"} size="sm" flat />}
+        // A stale card holds no room for a lamp, so its title starts where its text does.
+        lead={stale ? undefined : <StatusLamp state="needs" size="sm" flat />}
         name={ask.session_title}
         href={linked ? sessionHref(ask.session_id, serverRef) : undefined}
         kind={<AtServer text={agent} />}

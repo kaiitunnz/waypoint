@@ -6,7 +6,8 @@ import { cx } from "@/lib/cx";
 import styles from "./SourceLine.module.css";
 
 interface SourceLineProps {
-  lead: ReactNode;
+  // With none, the line starts at its name.
+  lead?: ReactNode;
   name: string;
   href?: string;
   kind: ReactNode;
@@ -17,7 +18,7 @@ interface SourceLineProps {
 export function SourceLine({ lead, name, href, kind, time, className }: SourceLineProps) {
   return (
     <div className={cx(styles.source, className)}>
-      <span className={styles.lead}>{lead}</span>
+      {lead ? <span className={styles.lead}>{lead}</span> : null}
       <span className={styles.what}>
         {href ? (
           <Link href={href} className={styles.name}>

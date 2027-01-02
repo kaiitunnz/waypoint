@@ -113,11 +113,12 @@ export function useAskingSessions(): number {
   return useSyncExternalStore(subscribe, askingEverywhere, () => 0);
 }
 
-// The server the app stands on where a page names none: the tab's, else the one used last of those
-// signed in; null with no sign-in at all.
+// The server the app stands on where a page names none: the tab's, else the one used last of the
+// others signed in; null with no sign-in at all.
 export function useDefaultServer(): SavedServer | null {
   const { servers, current, token } = useAuth();
-  return current && token ? current : lastSignedIn(servers);
+  // A tab can be refused where another still reaches the same server, which the tab itself cannot.
+  return current && token ? current : lastSignedIn(servers.filter((server) => server.key !== current?.key));
 }
 
 // Has `serverNow()` answer for `host` while a page of that server's is up.

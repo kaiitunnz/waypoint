@@ -3,8 +3,8 @@
 import { useSearchParams } from "next/navigation";
 import { Fragment, useEffect, useState, type ReactNode } from "react";
 
-import { resolveRouteServer, type RouteServer } from "@waypoint/web-core/merged";
-import { findServer, serverRef, type SavedServer } from "@waypoint/web-core/servers";
+import { resolveRouteServer } from "@waypoint/web-core/merged";
+import { serverRef, type SavedServer } from "@waypoint/web-core/servers";
 import { SERVER_PARAM } from "@waypoint/web-core/shellNav";
 
 import { useAuth } from "@/lib/auth";
@@ -35,21 +35,16 @@ export function ServerRoute({ id, children }: { id: string; children: ReactNode 
   const [bound, setBound] = useState<{ id: string; key: string } | null>(null);
 
   const held = bound?.id === id ? bound.key : null;
-  const kept = held === null ? undefined : servers.find((server) => server.key === held);
   const mayStillSay = (server: SavedServer) => {
     const data = all.get(server.key);
     return !data || (!data.identified && data.shell.standing !== "away" && data.shell.standing !== "needs-https");
   };
-  // The server held stays, signed out or not, until the link names another.
-  const route: RouteServer<SavedServer> =
-    kept && (ref === null || findServer(servers, ref)?.key === kept.key)
-      ? { status: "found", server: kept }
-      : resolveRouteServer(ref, servers, current?.key ?? null, mayStillSay);
+  const route = resolveRouteServer(ref, servers, current?.key ?? null, mayStillSay, held);
   const found = route.status === "found" ? route.server : null;
   if (found && found.key !== held) setBound({ id, key: found.key });
 
   // The page's server has left the list.
-  const left = held !== null && !kept && !found;
+  const left = held !== null && !found && !servers.some((server) => server.key === held);
   useEffect(() => {
     if (left) router.replace("/");
   }, [left, router]);
@@ -62,7 +57,7 @@ export function ServerRoute({ id, children }: { id: string; children: ReactNode 
     if (url.searchParams.has(SERVER_PARAM)) return;
     url.searchParams.set(SERVER_PARAM, named);
     writeUrl(url);
-  }, [named]);
+  }, [named, ref]);
 
   if (route.status === "pending" || left) return <Splash />;
   if (!found) return <UnknownServer />;

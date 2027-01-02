@@ -9,7 +9,6 @@ import type { PendingAsk } from "@waypoint/web-core/types";
 import { AtServer } from "@/components/shell/AtServer";
 import { useStaleWord } from "@/components/shell/useStaleWord";
 import { StatusLamp } from "@/components/ui/StatusLamp";
-import { cx } from "@/lib/cx";
 import { useShellData } from "@/lib/shell-data";
 
 import { SourceLine } from "./SourceLine";
@@ -30,8 +29,9 @@ export function AskCard({ ask, agent, now, linked, children }: AskCardProps) {
   const stale = useStaleWord();
   const title = askTitle(ask, useAskSessions()(ask.session_id).cwd);
   return (
-    <section className={cx(styles.card, stale && styles.stale)} aria-label={`${ask.session_title}: ${plainTitle(title)}`}>
+    <section className={styles.card} aria-label={`${ask.session_title}: ${plainTitle(title)}`}>
       <SourceLine
+        className={stale ? styles.old : undefined}
         lead={<StatusLamp state={stale ? "exited" : "needs"} size="sm" flat />}
         name={ask.session_title}
         href={linked ? sessionHref(ask.session_id, serverRef) : undefined}

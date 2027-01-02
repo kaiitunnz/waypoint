@@ -20,8 +20,9 @@
   background: var(--plane-raised);
 }
 
-/* A row of a server not heard from. */
-.stale {
+/* A row of a server not heard from: what is old is dimmed, never the way in. */
+.stale .card > :first-child,
+.stale .text {
   opacity: 0.55;
 }
 

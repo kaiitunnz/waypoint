@@ -128,7 +128,21 @@
   flex: none;
 }
 
-/* Under a question, which has no box for the word to stand beside. */
+/* A question that takes no answer has the word on its own line. */
+.review.asked {
+  align-items: center;
+  margin-top: 4px;
+}
+
+.review.asked .headline {
+  margin-top: 0;
+}
+
+.review.asked .signIn {
+  margin-block: -3px;
+}
+
+/* Under an opened ask, which has no box for the word to stand beside. */
 .goneRow {
   display: flex;
   justify-content: flex-end;

@@ -17,9 +17,11 @@ import type { PendingQuestionAsk } from "@waypoint/web-core/types";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { useStaleWord } from "@/components/shell/useStaleWord";
+import { cx } from "@/lib/cx";
 import { usePhoneLayout } from "@/lib/layout";
 
 import { AskCard } from "./AskCard";
+import cardStyles from "./AskCard.module.css";
 import { AskGone } from "./AskGone";
 import { OpenHeadline, OpenLink } from "./AskOpen";
 import { AskStatus } from "./AskStatus";
@@ -76,8 +78,8 @@ export function QuestionAsk({ ask, agent, now, openHref }: QuestionAskProps) {
   if (stale) {
     return (
       <AskCard ask={ask} agent={agent} now={now} linked={openHref === undefined}>
-        <h3 className={styles.headline}>{headline}</h3>
-        <div className={styles.goneRow}>
+        <div className={cx(styles.review, styles.asked)}>
+          <h3 className={cx(styles.headline, cardStyles.old)}>{headline}</h3>
           <AskGone sessionId={ask.session_id} word={stale} />
         </div>
       </AskCard>

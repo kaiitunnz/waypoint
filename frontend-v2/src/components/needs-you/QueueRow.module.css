@@ -123,8 +123,8 @@
   color: var(--faint);
 }
 
-/* A row of a server not heard from. */
-.stale {
+/* A row of a server not heard from. What stands under it, the way out, is never dimmed. */
+.stale .main {
   opacity: 0.55;
 }
 

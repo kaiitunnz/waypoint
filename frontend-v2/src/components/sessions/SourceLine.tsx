@@ -1,6 +1,8 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 
+import { cx } from "@/lib/cx";
+
 import styles from "./SourceLine.module.css";
 
 interface SourceLineProps {
@@ -9,11 +11,12 @@ interface SourceLineProps {
   href?: string;
   kind: ReactNode;
   time?: ReactNode;
+  className?: string;
 }
 
-export function SourceLine({ lead, name, href, kind, time }: SourceLineProps) {
+export function SourceLine({ lead, name, href, kind, time, className }: SourceLineProps) {
   return (
-    <div className={styles.source}>
+    <div className={cx(styles.source, className)}>
       <span className={styles.lead}>{lead}</span>
       <span className={styles.what}>
         {href ? (

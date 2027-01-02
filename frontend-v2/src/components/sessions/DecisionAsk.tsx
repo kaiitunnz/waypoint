@@ -17,6 +17,7 @@ import { useShellData } from "@/lib/shell-data";
 
 import { DecisionButtons, useApprovalReply } from "./ApprovalReply";
 import { AskCard } from "./AskCard";
+import cardStyles from "./AskCard.module.css";
 import { AskGone } from "./AskGone";
 import { OpenHeadline, OpenLink } from "./AskOpen";
 import { AskStatus } from "./AskStatus";
@@ -69,9 +70,9 @@ export function DecisionAsk({ ask, agent, now, openHref }: DecisionAskProps) {
   if (stale) {
     return (
       <AskCard ask={ask} agent={agent} now={now} linked={openHref === undefined}>
-        <h3 className={styles.headline}>{title}</h3>
+        <h3 className={cx(styles.headline, cardStyles.old)}>{title}</h3>
         <div className={cx(styles.review, path && !gist && styles.lone)}>
-          <div>
+          <div className={cardStyles.old}>
             {command}
             {path}
             {gist}

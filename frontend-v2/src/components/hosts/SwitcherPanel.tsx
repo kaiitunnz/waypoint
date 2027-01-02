@@ -112,10 +112,11 @@ export function SwitcherPanel({ onDone, onAsk, lists, page, of, onSwitched }: Sw
     const server = savedServer(pressed.key) ?? pressed;
     if (!server.token) {
       signIn(server);
-    } else if (server.key === saved.key && sameOrigin(server.url, of?.url ?? host)) {
+    } else if (!of && server.key === saved.key && sameOrigin(server.url, host)) {
       stay();
     } else {
-      // Also the server on screen, once another tab has signed in to it at a new address.
+      // Also the server on screen, once another tab has signed in to it at a new address, and a tab
+      // with no sign-in of its own.
       switchServer(server.key);
       onDone();
       onSwitched?.(server);

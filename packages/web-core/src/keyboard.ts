@@ -53,8 +53,8 @@ export function isSwitcherShortcut(
   );
 }
 
-// What stands open over the page: a dialog, sheet, drawer, menu or popover. Unlike the switcher's
-// shortcut, which still answers over a side drawer, the message box's leaves every one alone.
+// Unlike the switcher's shortcut, which still answers over a side drawer, this one leaves every
+// dialog (sheet, drawer, popover) and menu alone.
 export const OVERLAY_SELECTOR = '[role="dialog"], [role="menu"]';
 
 type FocusComposerKeyEvent = KeyboardEventLike &
@@ -62,10 +62,8 @@ type FocusComposerKeyEvent = KeyboardEventLike &
     keyCode?: number;
   };
 
-export interface ComposerFocusConditions {
-  // A dialog, sheet, drawer, menu or popover is open.
+interface ComposerFocusConditions {
   overlayOpen: boolean;
-  // The message box is disabled.
   boxDisabled: boolean;
 }
 
@@ -81,8 +79,7 @@ function isTypingTarget(target: EventTarget | null): boolean {
   });
 }
 
-// A bare `/` moves the focus to the session's message box. Shift is allowed, since `/` is Shift+7
-// on some layouts, so only the key is read and never the code.
+// Shift is allowed, since `/` is Shift+7 on some layouts: only the key is read, never the code.
 export function isFocusComposerShortcut(
   event: FocusComposerKeyEvent,
   target: EventTarget | null,

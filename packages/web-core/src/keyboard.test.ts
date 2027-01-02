@@ -11,6 +11,7 @@ import {
   isSwitcherShortcut,
   ownsShortcutKeys,
   isUnmodifiedEnterKey,
+  OVERLAY_SELECTOR,
   trapTabFocus,
 } from "./keyboard";
 
@@ -239,43 +240,47 @@ describe("isFocusComposerShortcut", () => {
   // `owned` is true inside a `.xterm` or an editable region, which owns its keys.
   const target = (tagName: string, extra: Record<string, unknown> = {}, owned = false) =>
     ({ tagName, closest: () => (owned ? {} : null), ...extra }) as unknown as EventTarget;
-  const open = { overlayOpen: false, boxDisabled: false };
+  const clear = { overlayOpen: false, boxDisabled: false };
 
   it("is a bare slash with the focus anywhere that does not take typing", () => {
-    expect(isFocusComposerShortcut(slash(), target("BODY"), open)).toBe(true);
-    expect(isFocusComposerShortcut(slash(), null, open)).toBe(true);
-    expect(isFocusComposerShortcut(slash(), target("BUTTON"), open)).toBe(true);
-    expect(isFocusComposerShortcut(slash(), target("A"), open)).toBe(true);
-    expect(isFocusComposerShortcut(slash(), target("DIV", { role: "tab" }), open)).toBe(true);
-    expect(isFocusComposerShortcut(slash(), target("INPUT", { type: "checkbox" }), open)).toBe(true);
+    expect(isFocusComposerShortcut(slash(), target("BODY"), clear)).toBe(true);
+    expect(isFocusComposerShortcut(slash(), null, clear)).toBe(true);
+    expect(isFocusComposerShortcut(slash(), target("BUTTON"), clear)).toBe(true);
+    expect(isFocusComposerShortcut(slash(), target("A"), clear)).toBe(true);
+    expect(isFocusComposerShortcut(slash(), target("DIV", { role: "tab" }), clear)).toBe(true);
+    expect(isFocusComposerShortcut(slash(), target("INPUT", { type: "checkbox" }), clear)).toBe(true);
   });
 
   it("allows Shift, for layouts where the slash is Shift+7", () => {
-    expect(isFocusComposerShortcut(slash({ key: "/", shiftKey: true }), target("BODY"), open)).toBe(true);
+    expect(isFocusComposerShortcut(slash({ shiftKey: true }), target("BODY"), clear)).toBe(true);
   });
 
   it("reads the key, never the code", () => {
-    expect(isFocusComposerShortcut(slash({ key: "k", code: "Slash" }), target("BODY"), open)).toBe(false);
-    expect(isFocusComposerShortcut(slash({ key: "/", code: "KeyX" }), target("BODY"), open)).toBe(true);
+    expect(isFocusComposerShortcut(slash({ key: "k", code: "Slash" }), target("BODY"), clear)).toBe(false);
+    expect(isFocusComposerShortcut(slash({ code: "KeyX" }), target("BODY"), clear)).toBe(true);
   });
 
   it("leaves the key alone with Ctrl, Cmd or Alt held", () => {
     for (const modifier of ["ctrlKey", "metaKey", "altKey"] as const) {
-      expect(isFocusComposerShortcut(slash({ [modifier]: true }), target("BODY"), open)).toBe(false);
+      expect(isFocusComposerShortcut(slash({ [modifier]: true }), target("BODY"), clear)).toBe(false);
     }
   });
 
   it("leaves a repeated, default-prevented or composing key alone", () => {
-    expect(isFocusComposerShortcut(slash({ repeat: true }), target("BODY"), open)).toBe(false);
-    expect(isFocusComposerShortcut(slash({ defaultPrevented: true }), target("BODY"), open)).toBe(false);
-    expect(isFocusComposerShortcut(slash({ isComposing: true }), target("BODY"), open)).toBe(false);
-    expect(isFocusComposerShortcut(slash({ nativeEvent: { isComposing: true } }), target("BODY"), open)).toBe(false);
-    expect(isFocusComposerShortcut(slash({ keyCode: 229 }), target("BODY"), open)).toBe(false);
+    expect(isFocusComposerShortcut(slash({ repeat: true }), target("BODY"), clear)).toBe(false);
+    expect(isFocusComposerShortcut(slash({ defaultPrevented: true }), target("BODY"), clear)).toBe(false);
+    expect(isFocusComposerShortcut(slash({ isComposing: true }), target("BODY"), clear)).toBe(false);
+    expect(isFocusComposerShortcut(slash({ nativeEvent: { isComposing: true } }), target("BODY"), clear)).toBe(false);
+    expect(isFocusComposerShortcut(slash({ keyCode: 229 }), target("BODY"), clear)).toBe(false);
   });
 
   it("leaves the key alone while an overlay is open or the message box is disabled", () => {
-    expect(isFocusComposerShortcut(slash(), target("BODY"), { ...open, overlayOpen: true })).toBe(false);
-    expect(isFocusComposerShortcut(slash(), target("BODY"), { ...open, boxDisabled: true })).toBe(false);
+    expect(isFocusComposerShortcut(slash(), target("BODY"), { ...clear, overlayOpen: true })).toBe(false);
+    expect(isFocusComposerShortcut(slash(), target("BODY"), { ...clear, boxDisabled: true })).toBe(false);
+  });
+
+  it("treats dialogs (sheets, drawers, popovers) and menus as open over the page", () => {
+    expect(OVERLAY_SELECTOR).toBe('[role="dialog"], [role="menu"]');
   });
 
   it("leaves the key to anything that takes typing or the terminal", () => {
@@ -290,12 +295,12 @@ describe("isFocusComposerShortcut", () => {
       target("SPAN", {}, true),
       target("TEXTAREA", {}, true),
     ]) {
-      expect(isFocusComposerShortcut(slash(), field, open)).toBe(false);
+      expect(isFocusComposerShortcut(slash(), field, clear)).toBe(false);
     }
   });
 
   it("ignores a target that is not an element", () => {
-    expect(isFocusComposerShortcut(slash(), {} as EventTarget, open)).toBe(true);
+    expect(isFocusComposerShortcut(slash(), {} as EventTarget, clear)).toBe(true);
   });
 });
 

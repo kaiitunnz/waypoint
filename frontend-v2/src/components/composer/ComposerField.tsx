@@ -117,17 +117,16 @@ export function useComposerField({
   // Where the highlight is while a menu is open: the keys act on it from the field.
   const highlighted = mentions.open ? mentions.activeIndex : completions.suggestionsOpen ? completions.activeIndex : null;
 
-  // `/` moves the focus to the box from anywhere on the session page that is not typing and has
-  // nothing open over it; a folded box unfolds first.
   useEffect(() => {
     function onKeyDown(event: globalThis.KeyboardEvent) {
       const node = field.current;
-      if (!node) return;
+      if (!node || event.key !== "/") return;
       const overlayOpen = document.querySelector(OVERLAY_SELECTOR) !== null;
       if (!isFocusComposerShortcut(event, event.target, { overlayOpen, boxDisabled: node.disabled })) return;
       event.preventDefault();
       if (folded) {
         unfold?.();
+        // The folded box renders visible on the next frame.
         requestAnimationFrame(() => field.current?.focus({ preventScroll: true }));
       } else {
         node.focus({ preventScroll: true });

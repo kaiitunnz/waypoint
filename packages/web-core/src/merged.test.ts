@@ -1,0 +1,175 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  AWAY_AFTER_MS,
+  askSessionKeys,
+  mergeAsks,
+  mergeExited,
+  mergeQueues,
+  mergeSections,
+  rankRows,
+  rowKey,
+  searchRows,
+  serverStanding,
+  sessionRow,
+  standingStale,
+  sumCounts,
+  type ServerTag,
+  type StandingInput,
+} from "./merged";
+import type { QueueEntry } from "./needsYou";
+import { buildSections } from "./sessionSections";
+import type { PendingAsk, SessionRecord } from "./types";
+
+const HOUR = 3_600_000;
+const NOON = Date.parse("2026-12-01T12:00:00Z");
+
+const server = (key: string, offset = 0): ServerTag => ({ key, ref: `id-${key}`, name: key, host: `http://${key}:1`, offset });
+// `b`'s clock is five hours behind `a`'s.
+const A = server("a");
+const B = server("b", -5 * HOUR);
+
+// A session whose server wrote `minutes` past noon by its own clock.
+const session = (id: string, minutes: number, extra: Partial<SessionRecord> = {}) =>
+  ({
+    id,
+    title: id,
+    status: "running",
+    last_event_at: new Date(NOON + minutes * 60_000).toISOString(),
+    pinned_at: null,
+    cwd: "/work",
+    backend: "codex",
+    ...extra,
+  }) as SessionRecord;
+
+// One written by `server` at `minutes` past noon of this client's clock.
+const written = (from: ServerTag, id: string, minutes: number, extra: Partial<SessionRecord> = {}) =>
+  sessionRow(from, session(id, minutes + from.offset / 60_000, extra));
+
+const names = (rows: { server: ServerTag; session: SessionRecord }[]) => rows.map((row) => `${row.server.key}:${row.session.id}`);
+
+describe("merged sessions", () => {
+  it("orders by this client's clock, whatever each server's says", () => {
+    const rows = [written(A, "older", -10), written(B, "newest", 5), written(A, "newer", 1), written(B, "oldest", -20)];
+
+    expect(names(mergeSections(rows, new Set()).live)).toEqual(["b:newest", "a:newer", "a:older", "b:oldest"]);
+  });
+
+  it("keeps two servers' sessions of one id apart, asks and all", () => {
+    const rows = [written(A, "same", 2), written(B, "same", 1)];
+
+    const sections = mergeSections(rows, new Set([rowKey("a", "same")]));
+
+    expect(names(sections.live)).toEqual(["b:same"]);
+    expect(names(searchRows(rows, "same").rest)).toEqual(["a:same", "b:same"]);
+    const ranked = rankRows(rows, new Set([rowKey("b", "same")]), "same or nothing");
+    expect(ranked.map((entry) => `${entry.section}:${entry.item.server.key}`)).toEqual(["needs:b", "live:a"]);
+  });
+
+  it("splits one server's sessions as its own list does", () => {
+    const list = [
+      session("pinned", 1, { pinned_at: new Date(NOON).toISOString() }),
+      session("gone", 2, { status: "exited" }),
+      session("live", 3),
+      session("later", 4),
+      session("held", 5, { status: "exited", pinned_at: new Date(NOON).toISOString() }),
+    ];
+
+    const merged = mergeSections(list.map((item) => sessionRow(A, item)), new Set());
+    const alone = buildSections(list, new Set());
+
+    for (const section of ["pinned", "live", "pinnedExited", "exited"] as const) {
+      expect(merged[section].map((row) => row.session.id)).toEqual(alone[section].map((item) => item.id));
+    }
+  });
+});
+
+const exited = (from: ServerTag, id: string, minutes: number, extra: Partial<SessionRecord> = {}) =>
+  written(from, id, minutes, { status: "exited", ...extra });
+
+describe("merged exited sessions", () => {
+  it("shows the newest of every server, pinned first, and sums the totals", () => {
+    const merged = mergeExited(
+      [
+        { rows: [exited(A, "a1", -1), exited(A, "a2", -30)], total: 12 },
+        { rows: [exited(B, "kept", -99, { pinned_at: new Date(NOON).toISOString() }), exited(B, "b1", -10)], total: 3 },
+      ],
+      3,
+    );
+
+    expect(names(merged.rows)).toEqual(["b:kept", "a:a1", "b:b1"]);
+    expect(merged.total).toBe(15);
+  });
+
+  it("holds nothing back for a server not yet read", () => {
+    const merged = mergeExited([{ rows: [exited(A, "a1", -1)], total: 1 }, { rows: [], total: 0 }], 10);
+
+    expect(names(merged.rows)).toEqual(["a:a1"]);
+  });
+});
+
+const ask = (sessionId: string, minutes: number, sequence = 1) =>
+  ({ id: `approval:${sessionId}:1`, session_id: sessionId, sequence, created_at: new Date(NOON + minutes * 60_000).toISOString() }) as PendingAsk;
+
+describe("merged asks and queue", () => {
+  it("lists asks oldest first across clocks, named by server", () => {
+    const merged = mergeAsks([
+      { server: A, asks: [ask("s", -1), ask("t", 10)] },
+      { server: B, asks: [ask("s", -295)] },
+    ]);
+
+    // B's ask was written at 12:05 by this client's clock.
+    expect(merged.map((row) => `${row.server.key}:${row.ask.session_id}`)).toEqual(["a:s", "b:s", "a:t"]);
+    expect(askSessionKeys(merged)).toEqual(new Set(["a/s", "b/s", "a/t"]));
+  });
+
+  it("orders the queue newest first, the answered last", () => {
+    const entry = (key: string, minutes: number) =>
+      ({ source: "inbox", key, routeId: key, time: new Date(NOON + minutes * 60_000).toISOString(), item: {} }) as QueueEntry;
+    const answered = { ...entry("gate", 60), source: "board", answered: true, gate: {} } as unknown as QueueEntry;
+
+    const merged = mergeQueues([
+      { server: A, entries: [entry("same", -1), answered] },
+      { server: B, entries: [entry("same", -298)] },
+    ]);
+
+    expect(merged.map((row) => row.key)).toEqual(["b/same", "a/same", "a/gate"]);
+  });
+
+  it("sums what waits on the human", () => {
+    expect(
+      sumCounts([
+        { all: 3, sessions: 1, inbox: 2, board: 0 },
+        { all: 2, sessions: 0, inbox: 1, board: 1 },
+      ]),
+    ).toEqual({ all: 5, sessions: 1, inbox: 3, board: 1 });
+  });
+});
+
+const standing = (extra: Partial<StandingInput>) =>
+  serverStanding({ signedIn: true, open: false, reached: false, downMs: 0, url: "http://build-box:1", pageProtocol: "http", ...extra });
+
+describe("a server's standing", () => {
+  it("is loading until reached, and away once its socket stays closed", () => {
+    expect(standing({})).toBe("loading");
+    expect(standing({ downMs: AWAY_AFTER_MS })).toBe("away");
+    expect(standing({ reached: true, downMs: 1_000 })).toBe("online");
+    expect(standing({ reached: true, downMs: AWAY_AFTER_MS })).toBe("away");
+    expect(standing({ open: true, reached: true })).toBe("online");
+  });
+
+  it("says why a browser cannot call it, and when its sign-in has run out", () => {
+    expect(standing({ downMs: AWAY_AFTER_MS, pageProtocol: "https" })).toBe("needs-https");
+    expect(standing({ signedIn: false, open: true })).toBe("signed-out");
+  });
+
+  it("calls only a server that has stopped answering stale", () => {
+    expect(["online", "loading", "away", "needs-https", "signed-out"].map((value) => standingStale(value as never))).toEqual([
+      false,
+      false,
+      true,
+      true,
+      true,
+    ]);
+  });
+});

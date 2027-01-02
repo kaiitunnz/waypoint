@@ -31,6 +31,7 @@
     "./layoutRules": "./src/layoutRules.ts",
     "./markdown": "./src/markdown.ts",
     "./markdownCode": "./src/markdownCode.ts",
+    "./merged": "./src/merged.ts",
     "./modelDisplay": "./src/modelDisplay.ts",
     "./needsYou": "./src/needsYou.ts",
     "./paneResize": "./src/paneResize.ts",

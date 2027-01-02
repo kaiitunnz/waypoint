@@ -1,0 +1,183 @@
+// The lists of several servers as one. A row is a server and one of its items, and rows sort by
+// their time on this client's clock, so that a server whose clock is off takes its place among the
+// others. Records stay as their server wrote them.
+
+import { needsHttps, type BackendProtocol } from "./backendAddress";
+import type { NeedsCounts, QueueEntry } from "./needsYou";
+import { searchItems, sectionItems, type ItemRules } from "./sessionSections";
+import { rankForSwitcher, type RankedEntry, type RankRules } from "./switcher";
+import type { PendingAsk, SessionRecord } from "./types";
+
+// A server as lists name it.
+export interface ServerTag {
+  // The device's key of the entry.
+  key: string;
+  // What links name it by.
+  ref: string;
+  name: string;
+  // The address this tab reaches it at.
+  host: string;
+  // Its clock minus this client's, in ms.
+  offset: number;
+}
+
+// Names one item among all servers': two servers can hold the same id.
+export const rowKey = (serverKey: string, id: string): string => `${serverKey}/${id}`;
+
+// A time a server wrote, on this client's clock.
+export const clientTime = (server: ServerTag, iso: string): number => Date.parse(iso) - server.offset;
+
+export interface SessionRow {
+  server: ServerTag;
+  session: SessionRecord;
+  at: number;
+  pinnedAt: number;
+}
+
+export const sessionRow = (server: ServerTag, session: SessionRecord): SessionRow => ({
+  server,
+  session,
+  at: clientTime(server, session.last_event_at),
+  pinnedAt: session.pinned_at ? clientTime(server, session.pinned_at) : 0,
+});
+
+export const sessionRowKey = (row: SessionRow): string => rowKey(row.server.key, row.session.id);
+
+// Newest first. One server's own rows order as that server's list does: the written time breaks
+// a tie within a millisecond.
+export function rowsByRecency(a: SessionRow, b: SessionRow): number {
+  return (
+    b.at - a.at ||
+    a.server.key.localeCompare(b.server.key) ||
+    b.session.last_event_at.localeCompare(a.session.last_event_at) ||
+    b.session.id.localeCompare(a.session.id)
+  );
+}
+
+export function rowsByPin(a: SessionRow, b: SessionRow): number {
+  return b.pinnedAt - a.pinnedAt || a.server.key.localeCompare(b.server.key);
+}
+
+// `asks` holds the row keys of the sessions a pending ask shows under Needs you.
+export function rowRules(asks: ReadonlySet<string>): RankRules<SessionRow> {
+  const rules: ItemRules<SessionRow> = {
+    session: (row) => row.session,
+    needs: (row) => asks.has(sessionRowKey(row)),
+    recency: rowsByRecency,
+    pin: rowsByPin,
+  };
+  return { ...rules, key: sessionRowKey };
+}
+
+export const mergeSections = (rows: readonly SessionRow[], asks: ReadonlySet<string>) => sectionItems(rows, rowRules(asks));
+
+export const searchRows = (rows: readonly SessionRow[], query: string) => searchItems(rows, rowRules(new Set()), query);
+
+export const rankRows = (rows: readonly SessionRow[], asks: ReadonlySet<string>, query: string): RankedEntry<SessionRow>[] =>
+  rankForSwitcher(rows, rowRules(asks), query);
+
+// ─── Asks ───
+
+export interface AskRowOf {
+  server: ServerTag;
+  ask: PendingAsk;
+  at: number;
+}
+
+// Oldest first, as one server lists its own (docs/pending_asks.md).
+export function mergeAsks(lists: readonly { server: ServerTag; asks: readonly PendingAsk[] }[]): AskRowOf[] {
+  return lists
+    .flatMap(({ server, asks }) => asks.map((ask) => ({ server, ask, at: clientTime(server, ask.created_at) })))
+    .sort(
+      (a, b) =>
+        a.at - b.at ||
+        a.server.key.localeCompare(b.server.key) ||
+        a.ask.session_id.localeCompare(b.ask.session_id) ||
+        a.ask.sequence - b.ask.sequence,
+    );
+}
+
+export const askSessionKeys = (asks: readonly AskRowOf[]): Set<string> =>
+  new Set(asks.map(({ server, ask }) => rowKey(server.key, ask.session_id)));
+
+// ─── Exited ───
+
+export interface ExitedPart {
+  // The server's exited rows as its own list shows them: pinned first, newest first after.
+  rows: SessionRow[];
+  total: number;
+}
+
+// The newest `limit` of every server's exited sessions, pinned ones first. Each part holds at least
+// `limit` rows, or all its server has, so these are the newest of all; a server not yet read holds
+// nothing back.
+export function mergeExited(parts: readonly ExitedPart[], limit: number): { rows: SessionRow[]; total: number } {
+  const all = parts.flatMap((part) => part.rows);
+  const pinned = all.filter((row) => row.session.pinned_at).sort(rowsByPin);
+  const rest = all.filter((row) => !row.session.pinned_at).sort(rowsByRecency);
+  return { rows: [...pinned, ...rest].slice(0, limit), total: parts.reduce((sum, part) => sum + part.total, 0) };
+}
+
+// ─── Needs you ───
+
+export interface MergedEntry {
+  server: ServerTag;
+  entry: QueueEntry;
+  // Names the entry among all servers'.
+  key: string;
+}
+
+// Each server's queue is already ordered; across servers the newest leads, with what the human has
+// answered after the rest.
+export function mergeQueues(parts: readonly { server: ServerTag; entries: readonly QueueEntry[] }[]): MergedEntry[] {
+  const answered = ({ entry }: MergedEntry) => (entry.source === "board" && entry.answered ? 1 : 0);
+  return parts
+    .flatMap(({ server, entries }) => entries.map((entry) => ({ server, entry, key: rowKey(server.key, entry.key) })))
+    .sort(
+      (a, b) =>
+        answered(a) - answered(b) ||
+        clientTime(b.server, b.entry.time) - clientTime(a.server, a.entry.time) ||
+        a.key.localeCompare(b.key),
+    );
+}
+
+export function sumCounts(counts: readonly NeedsCounts[]): NeedsCounts {
+  return counts.reduce(
+    (sum, next) => ({
+      all: sum.all + next.all,
+      sessions: sum.sessions + next.sessions,
+      inbox: sum.inbox + next.inbox,
+      board: sum.board + next.board,
+    }),
+    { all: 0, sessions: 0, inbox: 0, board: 0 },
+  );
+}
+
+// ─── Standing ───
+
+// How long a server may leave its socket closed before its rows read as old.
+export const AWAY_AFTER_MS = 5_000;
+
+export type ServerStanding = "online" | "loading" | "away" | "needs-https" | "signed-out";
+
+export interface StandingInput {
+  signedIn: boolean;
+  // The socket is open.
+  open: boolean;
+  // The socket has opened, or a list has arrived, at least once.
+  reached: boolean;
+  // How long the socket has been closed.
+  downMs: number;
+  url: string;
+  pageProtocol: BackendProtocol;
+}
+
+export function serverStanding({ signedIn, open, reached, downMs, url, pageProtocol }: StandingInput): ServerStanding {
+  if (!signedIn) return "signed-out";
+  if (open) return "online";
+  if (downMs >= AWAY_AFTER_MS) return needsHttps(url, pageProtocol) ? "needs-https" : "away";
+  return reached ? "online" : "loading";
+}
+
+// Whether a server's rows are old: shown dimmed, with a line that says why.
+export const standingStale = (standing: ServerStanding): boolean => standing !== "online" && standing !== "loading";

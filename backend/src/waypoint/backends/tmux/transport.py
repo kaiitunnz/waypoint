@@ -37,9 +37,11 @@ from waypoint.schemas import (
 )
 from waypoint.transports.base import (
     NOT_SUBMITTED,
+    STILL_HELD,
     CompactionTransport,
     InputBlockedError,
     InputNotSubmittedError,
+    InputOccupiedError,
     Leftover,
     TransportAdapter,
 )
@@ -56,15 +58,16 @@ _FLUSH_SETTLE_TIMEOUT_SECONDS = 8.0
 _FLUSH_SETTLE_POLL_SECONDS = 0.3
 _FLUSH_SETTLE_STABLE_TICKS = 2
 
-# How often, and how many times, a pane whose input box is not up is read before
-# it counts as showing a dialog. A dialog draws several lines, so a few looks at
-# those settle it; an agent still launching shows a line at most, and gets longer.
+# Between reads of a pane whose input box is not up.
 _BOX_POLL_SECONDS = 0.3
+# Reads in a row that take a drawn screen with a hidden cursor for a dialog.
 _DIALOG_LOOKS = 4
+# Reads before giving up on the box, long enough for an agent still launching.
 _LAUNCH_LOOKS = 50
 
 
-def _past_launch(view: PaneView) -> bool:
+def _is_drawn(view: PaneView) -> bool:
+    """Whether the screen shows more than an agent still launching does."""
     return sum(bool(strip_ansi(row).strip()) for row in view.rows) > 1
 
 
@@ -78,6 +81,8 @@ class TmuxTransport(TransportAdapter):
         self._runtime = runtime
         # One write at a time per pane: concurrent sends garble it.
         self._input_locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
+        # What a send typed into an input box and may not have submitted.
+        self._left_in_box: dict[str, str] = {}
 
     @property
     def adapter(self):
@@ -144,7 +149,9 @@ class TmuxTransport(TransportAdapter):
         box_reader = self._box_reader(session)
         try:
             if box_reader is not None:
-                await self._send_into_box(target, box_reader, payload, deliver)
+                await self._send_into_box(
+                    session.id, target, box_reader, payload, deliver
+                )
                 return
             if confirmer is None:
                 await deliver(True)
@@ -165,13 +172,16 @@ class TmuxTransport(TransportAdapter):
         self, target: str, box_reader: PaneInputBoxReading
     ) -> InputBox | None:
         """The pane's input box once it shows one, or None where it shows a
-        dialog."""
+        dialog, or no box in time."""
         dialog_looks = 0
         for _ in range(_LAUNCH_LOOKS):
             view = await self.adapter.pane_view(target)
             if (box := box_reader.pane_input_box(view)) is not None:
                 return box
-            dialog_looks = dialog_looks + 1 if _past_launch(view) else 0
+            # A dialog of choices hides the cursor. A screen that shows it may be
+            # a launching agent's, and is waited out.
+            hidden = not view.cursor_visible and _is_drawn(view)
+            dialog_looks = dialog_looks + 1 if hidden else 0
             if dialog_looks == _DIALOG_LOOKS:
                 break
             await asyncio.sleep(_BOX_POLL_SECONDS)
@@ -179,6 +189,7 @@ class TmuxTransport(TransportAdapter):
 
     async def _send_into_box(
         self,
+        session_id: str,
         target: str,
         box_reader: PaneInputBoxReading,
         payload: str,
@@ -186,12 +197,34 @@ class TmuxTransport(TransportAdapter):
     ) -> None:
         if await self._find_box(target, box_reader) is not InputBox.MESSAGE:
             raise InputBlockedError()
+        if (left := self._left_in_box.get(session_id)) is not None:
+            if not await self._forget_if_gone(session_id, target, box_reader):
+                # Typing now would send both as one message.
+                if left == payload:
+                    raise InputNotSubmittedError(STILL_HELD, Leftover.ALREADY_THERE)
+                raise InputOccupiedError(STILL_HELD)
+        # Recorded until an Enter goes in, so any other way out leaves the box
+        # known to hold the text.
+        self._left_in_box[session_id] = payload
         await deliver(False)
         if not await self._submit_confirmed(target, box_reader, payload):
             raise InputNotSubmittedError(
                 f"{NOT_SUBMITTED}; a dialog opened first, so check the Terminal view",
                 Leftover.LEFT,
             )
+        self._left_in_box.pop(session_id, None)
+
+    async def _forget_if_gone(
+        self, session_id: str, target: str, box_reader: PaneInputBoxReading
+    ) -> bool:
+        """Whether the text a send left in the box is gone from it, which forgets
+        it."""
+        snapshot = await self.adapter.capture_snapshot(target)
+        left = self._left_in_box[session_id]
+        if not box_reader.confirm_pane_submit(snapshot, left):
+            return False
+        del self._left_in_box[session_id]
+        return True
 
     async def _may_enter(
         self,
@@ -200,15 +233,18 @@ class TmuxTransport(TransportAdapter):
         sent_text: str,
     ) -> bool:
         """Whether an Enter now submits ``sent_text``, and answers no dialog."""
-        if isinstance(confirmer, PaneInputBoxReading):
-            box = await self._find_box(target, confirmer)
-            # Typing a leading ``!`` is what turns the box to shell mode.
-            return box is InputBox.MESSAGE or (
-                box is InputBox.SHELL and sent_text.lstrip().startswith("!")
+        if not isinstance(confirmer, PaneInputBoxReading):
+            return not confirmer.pane_shows_blocking_dialog(
+                await self.adapter.capture_snapshot(target)
             )
-        return not confirmer.pane_shows_blocking_dialog(
-            await self.adapter.capture_snapshot(target)
-        )
+        match await self._find_box(target, confirmer):
+            case InputBox.MESSAGE:
+                return True
+            case InputBox.SHELL:
+                # Typing a leading ``!`` is what turns the box to shell mode.
+                return sent_text.lstrip().startswith("!")
+            case None:
+                return False
 
     async def _type_and_submit(
         self,
@@ -397,6 +433,7 @@ class TmuxTransport(TransportAdapter):
 
     async def terminate(self, session: SessionRecord) -> None:
         target = self._target(session)
+        self._left_in_box.pop(session.id, None)
         with suppress(TmuxError):
             await self.adapter.stop_pipe(target)
         tmux_session = session.transport_state.get("tmux_session")
@@ -434,6 +471,13 @@ class TmuxTransport(TransportAdapter):
         target = self._target(session)
         try:
             if box_reader is not None:
+                view = await self.adapter.pane_view(target)
+                match box_reader.pane_input_box(view):
+                    case InputBox.MESSAGE:
+                        return False
+                    case None if not _is_drawn(view):
+                        # Still launching: the send waits for the box.
+                        return False
                 box = await self._find_box(target, box_reader)
                 return box is not InputBox.MESSAGE
             if confirmer is None:
@@ -442,3 +486,29 @@ class TmuxTransport(TransportAdapter):
         except TmuxError:
             return False
         return confirmer.pane_shows_blocking_dialog(snapshot)
+
+    async def ready_for_input(self, session: SessionRecord) -> bool:
+        if (box_reader := self._box_reader(session)) is None:
+            return True
+        try:
+            view = await self.adapter.pane_view(self._target(session))
+        except TmuxError:
+            return False
+        return box_reader.pane_input_box(view) is InputBox.MESSAGE
+
+    async def holds_unsubmitted_input(self, session: SessionRecord) -> bool:
+        if (box_reader := self._box_reader(session)) is None:
+            return False
+        # Under the lock: a send still typing has not shown its text.
+        async with self._input_lock(session):
+            if session.id not in self._left_in_box:
+                return False
+            target = self._target(session)
+            try:
+                view = await self.adapter.pane_view(target)
+                # Without the box there is no telling whether it has gone.
+                if box_reader.pane_input_box(view) is not InputBox.MESSAGE:
+                    return True
+                return not await self._forget_if_gone(session.id, target, box_reader)
+            except TmuxError:
+                return False

@@ -17,6 +17,7 @@ from waypoint.schemas import (
 )
 from waypoint.settings import Settings
 from waypoint.storage import Storage
+from waypoint.transports import InputBlockedError
 
 
 def make_runtime(tmp_path) -> SessionRuntime:
@@ -174,6 +175,42 @@ async def test_fire_due_schedules_creates_session_and_sends_prompt(
     assert refreshed.status == ScheduleStatus.LAUNCHED
     assert refreshed.session_id == created_session.id
     assert inputs == [(created_session.id, "ship it")]
+
+
+@pytest.mark.asyncio
+async def test_a_launch_whose_prompt_meets_a_dialog_names_its_session(
+    tmp_path, monkeypatch
+) -> None:
+    runtime = make_runtime(tmp_path)
+    schedule = runtime.scheduler.create_schedule(
+        ScheduleCreateRequest(
+            backend="codex",
+            cwd="/tmp/project",
+            initial_prompt="ship it",
+            delay_seconds=0,
+        )
+    )
+    runtime.storage.update_schedule(
+        schedule.id, scheduled_at=datetime.now(UTC) - timedelta(seconds=1)
+    )
+    created_session = make_session(runtime.settings, "codex-aaaaaaaa")
+    runtime.storage.create_session(created_session)
+
+    async def fake_create_session(_request, **_kwargs) -> SessionRecord:
+        return created_session
+
+    async def fake_handle_input(_session_id: str, _request) -> SessionRecord:
+        raise InputBlockedError()
+
+    monkeypatch.setattr(runtime, "create_session", fake_create_session)
+    monkeypatch.setattr(runtime, "handle_input", fake_handle_input)
+
+    await runtime.scheduler._fire_due_schedules()
+
+    refreshed = runtime.storage.get_schedule(schedule.id)
+    assert refreshed is not None
+    assert refreshed.status == ScheduleStatus.FAILED
+    assert created_session.id in (refreshed.failure_reason or "")
 
 
 @pytest.mark.asyncio

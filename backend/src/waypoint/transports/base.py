@@ -52,6 +52,10 @@ class Leftover(Enum):
 
 
 NOT_SUBMITTED = "the message was typed into the session's input but not submitted"
+STILL_HELD = (
+    "the session's input still holds an earlier send's text; "
+    "send or clear it in the Terminal view"
+)
 
 
 class InputNotSubmittedError(HTTPException):

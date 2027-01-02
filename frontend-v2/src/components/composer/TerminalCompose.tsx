@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useId, useRef, useState, type KeyboardEvent } from "react";
 
 import { isAuthError } from "@waypoint/web-core/api";
 import { supportsAttachments, type BackendCatalog } from "@waypoint/web-core/backends";
@@ -66,6 +66,7 @@ export function TerminalCompose({
   const pointer = usePointerUI();
   // Folded, unless the box it replaces had the focus or the person's own clear or switch asks for it.
   const [open, setOpen] = useState(() => handoff?.wants(sessionId) ?? false);
+  const unfold = useCallback(() => setOpen(true), []);
   const [sending, setSending] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const regionId = useId();
@@ -83,6 +84,8 @@ export function TerminalCompose({
     controlCommands: chrome.controlCommands,
     draftName: chrome.draftName,
     handoff,
+    folded: !open,
+    unfold,
   });
   const { draft, setDraft, holdDraft, releaseDraft, field, attachments, completions, reportError } = composerField;
   useComposerSizing(root, field, composerField.text, pointer);

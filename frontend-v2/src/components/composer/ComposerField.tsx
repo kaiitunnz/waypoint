@@ -9,6 +9,7 @@ import { useFileMentions } from "@waypoint/web-core/hooks/use-file-mentions";
 import { useAttachments } from "@waypoint/web-core/hooks/useAttachments";
 import { useFileDragVisible } from "@waypoint/web-core/hooks/useFileDragVisible";
 import { useSessionDraft } from "@waypoint/web-core/hooks/useSessionDraft";
+import { isFocusComposerShortcut, OVERLAY_SELECTOR } from "@waypoint/web-core/keyboard";
 import type { ComposerHandoff } from "@waypoint/web-core/session/composerHandoff";
 import {
   shellCommandOf,
@@ -48,6 +49,9 @@ interface FieldOptions {
   draftName: string | null;
   // Where the screen behind the field can be replaced: what it hands to the next field.
   handoff?: ComposerHandoff;
+  // The box is folded; `unfold` opens it. The `/` shortcut unfolds it before taking the focus.
+  folded?: boolean;
+  unfold?: () => void;
 }
 
 // A composer's text field with its attachments, completions and mentions. It opens with the
@@ -62,6 +66,8 @@ export function useComposerField({
   controlCommands,
   draftName,
   handoff,
+  folded = false,
+  unfold,
 }: FieldOptions) {
   const { host, token } = useShellData();
   const { toast } = useToast();
@@ -110,6 +116,25 @@ export function useComposerField({
 
   // Where the highlight is while a menu is open: the keys act on it from the field.
   const highlighted = mentions.open ? mentions.activeIndex : completions.suggestionsOpen ? completions.activeIndex : null;
+
+  useEffect(() => {
+    function onKeyDown(event: globalThis.KeyboardEvent) {
+      const node = field.current;
+      if (!node || event.key !== "/") return;
+      const overlayOpen = document.querySelector(OVERLAY_SELECTOR) !== null;
+      if (!isFocusComposerShortcut(event, event.target, { overlayOpen, boxDisabled: node.disabled })) return;
+      event.preventDefault();
+      if (folded) {
+        unfold?.();
+        // The folded box renders visible on the next frame.
+        requestAnimationFrame(() => field.current?.focus({ preventScroll: true }));
+      } else {
+        node.focus({ preventScroll: true });
+      }
+    }
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [field, folded, unfold]);
 
   return {
     sessionId,

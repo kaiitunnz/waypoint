@@ -62,8 +62,6 @@ function QuestionDetail({ ask }: { ask: PendingQuestionAsk }) {
     events: NO_EVENTS,
     canReattach: false,
     reattach: noop,
-    // With `onFailure` given, only a refused sign-in gets here, and the API client has reported it.
-    onRequestError: noop,
     onFailure,
   });
   // The row's notice shares the form's key, so a changed answer drops that too.

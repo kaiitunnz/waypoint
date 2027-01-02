@@ -316,7 +316,6 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
     events,
     canReattach: reconnectable,
     reattach: reconnectByHand,
-    onRequestError: reportFailure,
     onFailure: onReplyFailure,
   });
   const askController = useMemo(() => withReplyNotices(questionController), [withReplyNotices, questionController]);

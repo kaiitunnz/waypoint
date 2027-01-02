@@ -2,18 +2,14 @@
 
 import { useEffect, useState } from "react";
 
-import { connectSessionsSocket, fetchInboxUnresolvedCount, isAuthError } from "../api";
+import { connectSessionsSocket, fetchInboxUnresolvedCount } from "../api";
 import type { SessionEnvelope } from "../types";
 
 // Shared unresolved-inbox count for the nav count and the floater badge. Seeds
 // from the REST count, then tracks the absolute `unresolved_count` on every
 // `inbox_update` over a dedicated session socket, re-fetching on (re)connect to
-// close the reconnect gap. `onAuthFailure` must be stable (it restarts the socket).
-export function useInboxCount(
-  host: string,
-  token: string,
-  onAuthFailure?: () => void,
-): number {
+// close the reconnect gap.
+export function useInboxCount(host: string, token: string): number {
   const [count, setCount] = useState(0);
 
   useEffect(() => {
@@ -31,9 +27,7 @@ export function useInboxCount(
         .then((value) => {
           if (active) setCount(value);
         })
-        .catch((error) => {
-          if (active && isAuthError(error)) onAuthFailure?.();
-        });
+        .catch(() => undefined);
     };
     refresh();
 
@@ -42,18 +36,12 @@ export function useInboxCount(
         host,
         token,
         (message: SessionEnvelope) => {
-          if (message.type === "auth_revoked") {
-            if (active) onAuthFailure?.();
-            return;
-          }
           if (message.type !== "inbox_update") return;
           const value = message.payload.unresolved_count;
           if (typeof value === "number") setCount(value);
         },
         () => {
-          if (!active) return;
-          setCount(0);
-          onAuthFailure?.();
+          if (active) setCount(0);
         },
         {
           onOpen: () => {
@@ -76,7 +64,7 @@ export function useInboxCount(
       if (reconnectTimer !== null) clearTimeout(reconnectTimer);
       socket?.close();
     };
-  }, [host, token, onAuthFailure]);
+  }, [host, token]);
 
   return count;
 }

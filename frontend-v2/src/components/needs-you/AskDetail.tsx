@@ -147,14 +147,14 @@ function RequestDetail({ ask, session, agent }: RequestDetailProps) {
 }
 
 function AskView({ ask }: { ask: PendingAsk }) {
-  const { catalog } = useShellData();
+  const { catalog, serverRef } = useShellData();
   const now = useServerNow(30_000);
   const pointer = usePointerUI();
   const agent = humaniseBackend(ask.session_backend, catalog);
   const askSession = useAskSessions();
   const session = askSession(ask.session_id);
   const terminal = ask.kind !== "question" && needsTerminal(ask, session.fromScreen);
-  const href = terminal ? sessionTerminalHref(ask.session_id) : sessionHref(ask.session_id);
+  const href = terminal ? sessionTerminalHref(ask.session_id, serverRef) : sessionHref(ask.session_id, serverRef);
   const source = (
     <SourceLine
       lead={<StatusLamp state="needs" size="sm" flat />}

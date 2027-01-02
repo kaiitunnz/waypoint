@@ -13,6 +13,7 @@ import { ActionChip } from "@/components/ui/ActionChip";
 import { Icon } from "@/components/ui/Icon";
 import { cx } from "@/lib/cx";
 import { useSessionsData } from "@/lib/shell-data";
+import { useShellData } from "@/lib/shell-data";
 
 import { CardHeading } from "./CardHeading";
 import styles from "./AccountSessions.module.css";
@@ -26,6 +27,7 @@ interface AccountSessionsProps {
 
 export function AccountSessions({ sessions, now, afterWindows }: AccountSessionsProps) {
   const { askSessionIds } = useSessionsData();
+  const { serverRef } = useShellData();
   const [expanded, setExpanded] = useState(false);
   const listId = useId();
   const { shown, foldable } = foldedSessions(sessions, expanded);
@@ -46,7 +48,7 @@ export function AccountSessions({ sessions, now, afterWindows }: AccountSessions
               className={styles.row}
               timeClassName={styles.time}
               render={({ className, children }) => (
-                <Link href={sessionHref(session.id)} className={className}>
+                <Link href={sessionHref(session.id, serverRef)} className={className}>
                   {children}
                   <span className={styles.model}>{shortModelLabel(session)}</span>
                   <span className={styles.chevron}>

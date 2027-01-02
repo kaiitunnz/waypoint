@@ -10,6 +10,7 @@ import { Icon } from "@/components/ui/Icon";
 import { IconButton } from "@/components/ui/IconButton";
 import { cx } from "@/lib/cx";
 import { usePointerUI } from "@/lib/layout";
+import { useShellData } from "@/lib/shell-data";
 
 import type { EntryView } from "./entryView";
 import styles from "./QueueItemShell.module.css";
@@ -48,6 +49,7 @@ export function QueueItemShell({
   footer,
 }: QueueItemShellProps) {
   const pointer = usePointerUI();
+  const { serverRef } = useShellData();
   const deletable = entry.source === "inbox";
   const swipe = useSwipeAction({
     disabled: selecting || !deletable,
@@ -80,7 +82,7 @@ export function QueueItemShell({
         ) : (
           <Link
             {...link}
-            href={needsHref(entry.routeId)}
+            href={needsHref(entry.routeId, serverRef)}
             draggable={false}
             className={classes.target}
             onClick={(event) => {

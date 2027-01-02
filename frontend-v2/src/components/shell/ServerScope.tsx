@@ -1,50 +1,20 @@
 "use client";
 
-import { usePathname, useRouter } from "next/navigation";
-import { Fragment, useCallback, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 
-import { selectServerClock } from "@waypoint/web-core/serverClock";
-import { hrefAfterSwitch } from "@waypoint/web-core/shellNav";
+import { useServerData } from "@/lib/server-connections";
+import { ShellScope } from "@/lib/shell-data";
 
-import { useAuth } from "@/lib/auth";
-import { ScopeAliveContext } from "@/lib/server-router";
-import { useMountedRef } from "@/lib/useMountedRef";
+import { Splash } from "./Splash";
 
-import { Splash } from "./AuthGate";
-
-// Everything under here belongs to one server: a switch mounts it all afresh, so no list, count,
-// clock, dialog or toast of a server left behind stays. State kept outside React is keyed by the
-// server's address.
-export function ServerScope({ children }: { children: ReactNode }) {
-  const { host, current } = useAuth();
-  const pathname = usePathname();
-  const router = useRouter();
-  const key = current?.key ?? null;
-  // The server shown last, whose pages the path may still name.
-  const [shown, setShown] = useState<string | null>(null);
-  // Switched from a page of one server's: the new one is shown once the path has left it.
-  const away = hrefAfterSwitch(pathname);
-  const leaving = key !== null && shown !== null && key !== shown && away !== pathname;
-  if (key !== null && key !== shown && !leaving) setShown(key);
-
-  useEffect(() => {
-    if (leaving) router.replace(away);
-  }, [leaving, away, router]);
-
-  useLayoutEffect(() => {
-    selectServerClock(host || null);
-  }, [host]);
-
-  if (leaving) return <Splash />;
+// Says which server the components under it mean: they read it through `useShellData` and
+// `useSessionsData`. The splash shows until that server's connection has published.
+export function ServerScope({ server, children }: { server: string; children: ReactNode }) {
+  const data = useServerData(server);
+  if (!data) return <Splash />;
   return (
-    <Fragment key={`${key ?? ""} ${host}`}>
-      <Alive>{children}</Alive>
-    </Fragment>
+    <ShellScope shell={data.shell} sessions={data.sessions}>
+      {children}
+    </ShellScope>
   );
-}
-
-function Alive({ children }: { children: ReactNode }) {
-  const mountedRef = useMountedRef();
-  const alive = useCallback(() => mountedRef.current, [mountedRef]);
-  return <ScopeAliveContext.Provider value={alive}>{children}</ScopeAliveContext.Provider>;
 }

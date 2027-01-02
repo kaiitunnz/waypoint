@@ -116,7 +116,7 @@ function LaunchSurface({
   returnFocus,
   fill,
 }: Omit<LaunchDialogProps, "request"> & { request: LaunchRequest }) {
-  const { host, token, launchTargets } = useShellData();
+  const { host, token, launchTargets, serverRef } = useShellData();
   const router = useServerRouter();
   const { toast } = useToast();
   const pointer = usePointerUI();
@@ -209,7 +209,7 @@ function LaunchSurface({
   const mounted = useMountedRef();
   function leave(sessionId: string) {
     if (mounted.current) onClose();
-    router.push(sessionHref(sessionId));
+    router.push(sessionHref(sessionId, serverRef));
   }
   function open(sessionId: string) {
     if (mounted.current) leave(sessionId);

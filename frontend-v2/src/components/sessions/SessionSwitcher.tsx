@@ -33,7 +33,7 @@ import { EXITED_PAGE_SIZE } from "./useExitedSessions";
 export function SessionSwitcher({ onClose }: { onClose: () => void }) {
   const router = useServerRouter();
   const pointer = usePointerUI();
-  const { host, token } = useShellData();
+  const { host, token, serverRef } = useShellData();
   const feed = useSessionsData();
   const now = useServerNow();
   const [query, setQuery] = useState("");
@@ -80,7 +80,7 @@ export function SessionSwitcher({ onClose }: { onClose: () => void }) {
 
   function open(session: SessionRecord) {
     onClose();
-    router.push(sessionHref(session.id));
+    router.push(sessionHref(session.id, serverRef));
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {

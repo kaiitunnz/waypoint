@@ -117,7 +117,7 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
   const panels = useSessionPanels(railFolded, chrome.rail);
   const [measureConversation, narrowHeader] = useElementWidth(isNarrowHeader, false);
   const router = useServerRouter();
-  const { host, token } = useShellData();
+  const { host, token, serverRef } = useShellData();
   const feed = useSessionsData();
   const switcher = useSwitcher();
   const { toast, dismiss } = useToast();
@@ -217,7 +217,7 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
 
   useSessionNotices({ host, token, session, modelNotice: stream.modelNotice, clipboard: stream.clipboard });
 
-  const redirect = assistant ? null : assistantRedirect(session ?? feed.sessions?.find((item) => item.id === id) ?? null, initialView);
+  const redirect = assistant ? null : assistantRedirect(session ?? feed.sessions?.find((item) => item.id === id) ?? null, initialView, serverRef);
   useEffect(() => {
     if (redirect) router.replace(redirect);
   }, [redirect, router]);

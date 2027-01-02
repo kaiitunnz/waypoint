@@ -7,6 +7,7 @@ import { QuestionAsk } from "@/components/sessions/QuestionAsk";
 import { SourceLine } from "@/components/sessions/SourceLine";
 import { Icon } from "@/components/ui/Icon";
 import { cx } from "@/lib/cx";
+import { useShellData } from "@/lib/shell-data";
 
 import { CheckMark } from "./CheckMark";
 import { QueueItemShell, type QueueItemProps } from "./QueueItemShell";
@@ -15,9 +16,10 @@ import styles from "./QueueCard.module.css";
 
 export function QueueCard({ now, ...props }: QueueItemProps & { now: number }) {
   const { entry, view, time, selecting, checked } = props;
+  const { serverRef } = useShellData();
 
   if (entry.source === "sessions") {
-    const href = needsHref(entry.routeId);
+    const href = needsHref(entry.routeId, serverRef);
     return (
       <li className={cx(selecting && shell.inert)} inert={selecting}>
         {entry.ask.kind === "question" ? (

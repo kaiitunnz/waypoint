@@ -14,6 +14,7 @@ import { useAskSessions } from "@/components/sessions/useAskSessions";
 import { TextInput } from "@/components/ui/Field";
 import { Icon } from "@/components/ui/Icon";
 import { IconButton } from "@/components/ui/IconButton";
+import { useShellData } from "@/lib/shell-data";
 
 import styles from "./AskRowActions.module.css";
 
@@ -65,6 +66,7 @@ function ApprovalActions({ ask }: { ask: PendingApprovalAsk }) {
 
 // A row takes the reply to a request it shows whole. Another approval offers Review.
 export function AskRowActions({ ask }: { ask: PendingAsk }) {
+  const { serverRef } = useShellData();
   const askSession = useAskSessions();
   const { answers } = askRow(ask, askSession(ask.session_id));
   if (ask.kind === "question") {
@@ -80,7 +82,7 @@ export function AskRowActions({ ask }: { ask: PendingAsk }) {
         <ApprovalActions ask={ask} />
       ) : (
         <div className={styles.buttons}>
-          <OpenLink href={needsHref(ask.id)} label="Review" replace />
+          <OpenLink href={needsHref(ask.id, serverRef)} label="Review" replace />
         </div>
       )}
     </div>

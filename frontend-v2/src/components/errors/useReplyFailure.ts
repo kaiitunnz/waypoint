@@ -6,10 +6,12 @@ import { sessionHref, sessionTerminalHref } from "@waypoint/web-core/shellNav";
 
 import { useToast } from "@/components/ui/Toast";
 import { useServerRouter } from "@/lib/server-router";
+import { useShellData } from "@/lib/shell-data";
 
 import { useSayFailure } from "./useSayFailure";
 
-const toastKey = (ask: string) => `reply:${ask}`;
+// Two servers can hold asks of the same id.
+const toastKey = (server: string, ask: string) => `reply:${server}:${ask}`;
 
 export interface ReplyFailureOptions {
   sessionId: string;
@@ -27,6 +29,7 @@ export function useReplyFailure() {
   const { dismiss } = useToast();
   const sayFailure = useSayFailure();
   const router = useServerRouter();
+  const { key: server, serverRef } = useShellData();
   const report = useCallback(
     (error: unknown, ask: string, { sessionId, retry, openTerminal, again }: ReplyFailureOptions) => {
       sayFailure(error, {
@@ -41,15 +44,15 @@ export function useReplyFailure() {
               : undefined
             : openTerminal === null
               ? undefined
-              : { label: "Open session", onSelect: () => router.push(terminal ? sessionTerminalHref(sessionId) : sessionHref(sessionId)) };
+              : { label: "Open session", onSelect: () => router.push(terminal ? sessionTerminalHref(sessionId, serverRef) : sessionHref(sessionId, serverRef)) };
           return { title: terminal ? "Answer it in the terminal" : "Reply not sent", action };
         },
-        key: toastKey(ask),
+        key: toastKey(server, ask),
         message: (detail) => `${detail} Reply not sent.`,
         retry,
       });
     },
-    [sayFailure, router],
+    [sayFailure, router, server, serverRef],
   );
-  return useMemo(() => ({ report, dismiss: (ask: string) => dismiss(toastKey(ask)) }), [report, dismiss]);
+  return useMemo(() => ({ report, dismiss: (ask: string) => dismiss(toastKey(server, ask)) }), [report, dismiss, server]);
 }

@@ -11,6 +11,7 @@ import { Icon } from "@/components/ui/Icon";
 import { MenuButton } from "@/components/ui/MenuButton";
 import { cx } from "@/lib/cx";
 import { usePointerUI } from "@/lib/layout";
+import { useShellData } from "@/lib/shell-data";
 
 import { useNeedsYou } from "./NeedsYouContext";
 import styles from "./DetailFrame.module.css";
@@ -38,6 +39,7 @@ function Back() {
 export function DetailFrame({ source, sessionId, terminal, onDelete, children }: DetailFrameProps) {
   const { columns } = useNeedsYou();
   const pointer = usePointerUI();
+  const { serverRef } = useShellData();
 
   return (
     <article className={styles.frame}>
@@ -46,7 +48,7 @@ export function DetailFrame({ source, sessionId, terminal, onDelete, children }:
         {pointer && source ? <div className={styles.source}>{source}</div> : null}
         <span className={styles.grow} />
         {sessionId ? (
-          <Link className={styles.action} href={terminal ? sessionTerminalHref(sessionId) : sessionHref(sessionId)}>
+          <Link className={styles.action} href={terminal ? sessionTerminalHref(sessionId, serverRef) : sessionHref(sessionId, serverRef)}>
             Open session
           </Link>
         ) : null}

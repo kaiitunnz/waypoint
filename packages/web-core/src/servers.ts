@@ -130,7 +130,7 @@ const singleSignIn: SingleSignIn = {
 const empty = (): State => ({ v: 1, servers: [], last: null, filtered: false, mirrored: "" });
 
 // The server used last of those signed in.
-const lastUsed = (servers: readonly SavedServer[]): SavedServer | null =>
+export const lastSignedIn = (servers: readonly SavedServer[]): SavedServer | null =>
   servers.filter((server) => server.token).sort((a, b) => b.lastUsedAt - a.lastUsedAt)[0] ?? null;
 
 function parseServer(raw: unknown): SavedServer | null {
@@ -283,7 +283,7 @@ export function createServerStore({
     let current = state.servers.find((server) => server.key === tab?.key) ?? null;
     // A tab whose server has left the list takes the one used last of those signed in.
     if (tab && !current) {
-      current = lastUsed(state.servers);
+      current = lastSignedIn(state.servers);
       if (current) {
         tab = { key: current.key, url: current.url, token: current.token, filtered: false };
         writeTab(tab);
@@ -495,7 +495,7 @@ export function createServerStore({
       if (!server) return null;
       const wasLast = state.last === key;
       state.servers = state.servers.filter((entry) => entry !== server);
-      if (wasLast) state.last = lastUsed(state.servers)?.key ?? null;
+      if (wasLast) state.last = lastSignedIn(state.servers)?.key ?? null;
       if (wasLast || state.servers.length < 2) state.filtered = false;
       return { server, wasLast };
     });

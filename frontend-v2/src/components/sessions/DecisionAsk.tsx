@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/Button";
 import { TextInput } from "@/components/ui/Field";
 import { TitleText } from "@/components/ui/SummaryText";
 import { cx } from "@/lib/cx";
+import { useShellData } from "@/lib/shell-data";
 
 import { DecisionButtons, useApprovalReply } from "./ApprovalReply";
 import { AskCard } from "./AskCard";
@@ -29,6 +30,7 @@ interface DecisionAskProps {
 
 // A tool approval or a plan approval.
 export function DecisionAsk({ ask, agent, now, openHref }: DecisionAskProps) {
+  const { serverRef } = useShellData();
   const { planBody } = decisionView(ask);
   const reply = useApprovalReply(ask);
   const askSession = useAskSessions();
@@ -71,7 +73,7 @@ export function DecisionAsk({ ask, agent, now, openHref }: DecisionAskProps) {
             {path}
             {gist}
           </div>
-          <OpenLink href={openHref ?? needsHref(ask.id)} label="Review" />
+          <OpenLink href={openHref ?? needsHref(ask.id, serverRef)} label="Review" />
         </div>
         {status}
       </AskCard>

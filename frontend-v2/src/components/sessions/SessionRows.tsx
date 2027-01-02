@@ -19,6 +19,7 @@ import { ActivityLine } from "./ActivityLine";
 import { SessionTime } from "./SessionTime";
 import styles from "./SessionRows.module.css";
 import { cx } from "@/lib/cx";
+import { useShellData } from "@/lib/shell-data";
 
 interface RowProps {
   session: SessionRecord;
@@ -35,7 +36,6 @@ interface LiveTileProps extends RowProps {
   activity: SessionActivity | null | undefined;
 }
 
-const href = (session: SessionRecord) => sessionHref(session.id);
 const time = (session: SessionRecord, now: number) => formatSessionTime(session.last_event_at, now);
 
 // A result or exited row's time, marking a pin no heading names.
@@ -52,10 +52,11 @@ export function CompactRow({
   menu,
   detailed,
 }: RowProps & { detailed: boolean }) {
+  const { serverRef } = useShellData();
   const when = <RowTime session={session} now={now} />;
   return (
     <ListRow
-      href={href(session)}
+      href={sessionHref(session.id, serverRef)}
       lamp={lamp}
       lampLabel={word}
       title={session.title}
@@ -86,10 +87,11 @@ export function LiveTile({
   previews,
   activity,
 }: LiveTileProps) {
+  const { serverRef } = useShellData();
   const unread = showsUnread(session);
   return (
     <li className={styles.tileItem}>
-      <Link href={href(session)} className={cx(styles.tile, unread && styles.unread)}>
+      <Link href={sessionHref(session.id, serverRef)} className={cx(styles.tile, unread && styles.unread)}>
         <span className={styles.head}>
           <span className={styles.name}>{session.title}</span>
           <span className={styles.time}>
@@ -117,11 +119,12 @@ export function LiveTile({
 }
 
 export function ResultRow({ session, lamp, word, now, agent, menu }: RowProps) {
+  const { serverRef } = useShellData();
   const where = [agent, session.repo_name, session.branch].filter(Boolean).join(", ");
   const unread = showsUnread(session);
   return (
     <ListRow
-      href={href(session)}
+      href={sessionHref(session.id, serverRef)}
       lamp={lamp}
       lampLabel={spokenStatus(word, unread)}
       title={session.title}

@@ -9,7 +9,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Icon } from "@/components/ui/Icon";
 import { Logo } from "@/components/ui/Logo";
 import { cx } from "@/lib/cx";
-import { useShellData } from "@/lib/shell-data";
+import { useWaitingEverywhere } from "@/lib/server-connections";
 
 import { NavIcon } from "./NavIcon";
 import { ThemeToggle } from "./ThemeToggle";
@@ -19,7 +19,7 @@ export function NavRail() {
   const pathname = usePathname();
   const active = activeNavKey(pathname);
   const settings = isSettingsPath(pathname);
-  const { waiting } = useShellData();
+  const waiting = useWaitingEverywhere();
   return (
     <nav className={styles.rail} aria-label="Main">
       <Link href="/" className={styles.logo} aria-label="Waypoint">

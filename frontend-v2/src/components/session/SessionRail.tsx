@@ -62,6 +62,7 @@ function RailRow({
   onNavigate,
 }: RailRowProps) {
   const pointer = usePointerUI();
+  const { serverRef } = useShellData();
   const press = useLongPress(() => onMenuOpen(true));
   const onContextMenu = (event: MouseEvent) => {
     press.onContextMenu(event);
@@ -86,7 +87,7 @@ function RailRow({
             {...row}
             onContextMenu={onContextMenu}
             draggable={pointer ? undefined : false}
-            href={sessionHref(session.id)}
+            href={sessionHref(session.id, serverRef)}
             onNavigate={onNavigate}
             aria-current={current ? "page" : undefined}
           />

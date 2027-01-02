@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { NAV_DESTINATIONS, activeNavKey, formatBadgeCount, hrefAfterSwitch, isSettingsPath, sessionFilesHref, sessionHref, sessionTerminalHref, settingsSectionHref, settingsSectionOf, showsTabBar } from "./shellNav";
+import { NAV_DESTINATIONS, activeNavKey, formatBadgeCount, isSettingsPath, sessionFilesHref, sessionHref, sessionTerminalHref, settingsSectionHref, settingsSectionOf, showsTabBar } from "./shellNav";
 
 describe("activeNavKey", () => {
   it("maps each route to its destination", () => {
@@ -99,15 +99,5 @@ describe("settings paths", () => {
   it("keeps the page outside the navigation and the tab bar", () => {
     expect(activeNavKey("/settings")).toBeNull();
     expect(showsTabBar("/settings", false)).toBe(false);
-  });
-});
-
-describe("hrefAfterSwitch", () => {
-  it.each(["/session/claude_code-1", "/session/claude_code-1/files", "/session/claude_code-1/", "/inbox/ibx-1"])("leaves %s, a page of one server's, for the home", (path) => {
-    expect(hrefAfterSwitch(path)).toBe("/");
-  });
-
-  it.each(["/", "/inbox", "/board", "/telemetry", "/assistant", "/settings", "/settings/general"])("stays on %s", (path) => {
-    expect(hrefAfterSwitch(path)).toBe(path);
   });
 });

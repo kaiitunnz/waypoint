@@ -6,32 +6,35 @@ import { ErrorDialogsProvider } from "@/components/errors/ErrorDialogs";
 import { LoginScreen } from "@/components/login/LoginScreen";
 import { SwitcherProvider } from "@/components/sessions/SwitcherProvider";
 import { useAuth } from "@/lib/auth";
-import { ShellDataProvider } from "@/lib/shell-data";
+import { ServerClock, ServerConnections, useDefaultServer } from "@/lib/server-connections";
 
 import { AppShell } from "./AppShell";
-import styles from "./AuthGate.module.css";
+import { ScopeAlive } from "./ScopeAlive";
+import { ServerScope } from "./ServerScope";
+import { Splash } from "./Splash";
 
-export function Splash() {
-  return <div className={styles.splash} />;
-}
-
-// Shows the sign-in screen in place of the requested route until there is a token,
+// Shows the sign-in screen in place of the requested route until a server is signed in to,
 // so a deep link survives signing in.
 export function AuthGate({ children }: { children: ReactNode }) {
-  const auth = useAuth();
-  if (!auth.ready) {
+  const { ready } = useAuth();
+  const server = useDefaultServer();
+  if (!ready) {
     return <Splash />;
   }
-  if (!auth.token || !auth.current) {
+  if (!server) {
     return <LoginScreen />;
   }
   return (
-    <ShellDataProvider host={auth.host} token={auth.token} saved={auth.current}>
-      <ErrorDialogsProvider>
-        <SwitcherProvider>
-          <AppShell>{children}</AppShell>
-        </SwitcherProvider>
-      </ErrorDialogsProvider>
-    </ShellDataProvider>
+    <ScopeAlive>
+      <ServerConnections />
+      <ServerClock host={server.url} />
+      <ServerScope server={server.key}>
+        <ErrorDialogsProvider>
+          <SwitcherProvider>
+            <AppShell>{children}</AppShell>
+          </SwitcherProvider>
+        </ErrorDialogsProvider>
+      </ServerScope>
+    </ScopeAlive>
   );
 }

@@ -1,8 +1,8 @@
 "use client";
 
 // The servers saved on this device, each with its own sign-in. The list is shared by every tab;
-// which one a tab shows, at what address and with which sign-in there, and whether its lists hold
-// that one alone, is the tab's own.
+// which one a tab shows, at what address and with which sign-in there, and which servers its lists
+// leave out, is the tab's own.
 
 import { sameOrigin } from "./backendAddress";
 import { describeHost } from "./hostPicker";
@@ -32,9 +32,9 @@ interface State {
   v: 1;
   // In the order added.
   servers: SavedServer[];
-  // The one a new tab opens on, and whether it lists that one alone.
+  // The one a new tab opens on, and the ones its lists leave out.
   last: string | null;
-  filtered: boolean;
+  hidden: string[];
   // The token last written to or taken from `waypoint.token`, which is never taken in again.
   mirrored: string;
 }
@@ -44,7 +44,7 @@ interface Tab {
   url: string;
   // The sign-in at `url`: the server's own while it is at that address.
   token: string;
-  filtered: boolean;
+  hidden: string[];
 }
 
 export interface ServersSnapshot {
@@ -56,8 +56,8 @@ export interface ServersSnapshot {
   token: string;
   // The server this tab showed has left the list, and no other is signed in.
   gone: boolean;
-  // The tab's lists hold the current server's items alone.
-  filtered: boolean;
+  // The entries the tab's lists leave out, never every one of them. One added since is listed.
+  hidden: readonly string[];
 }
 
 // The keys of a single sign-in: `waypoint.host` and `waypoint.token`.
@@ -127,7 +127,15 @@ const singleSignIn: SingleSignIn = {
   },
 };
 
-const empty = (): State => ({ v: 1, servers: [], last: null, filtered: false, mirrored: "" });
+const empty = (): State => ({ v: 1, servers: [], last: null, hidden: [], mirrored: "" });
+
+const parseKeys = (value: unknown): string[] => (Array.isArray(value) ? value.filter((key) => typeof key === "string") : []);
+
+// The hidden entries that still count: those listed, unless they would leave no server shown.
+function stillHidden(hidden: readonly string[], servers: readonly SavedServer[]): string[] {
+  const listed = hidden.filter((key) => servers.some((server) => server.key === key));
+  return listed.length < servers.length ? listed : [];
+}
 
 // The server used last of those signed in.
 export const lastSignedIn = (servers: readonly SavedServer[]): SavedServer | null =>
@@ -152,13 +160,13 @@ function parseState(raw: string | null): State {
   try {
     const value: unknown = JSON.parse(raw);
     if (typeof value !== "object" || value === null) return empty();
-    const { servers, last, filtered, mirrored } = value as Record<string, unknown>;
+    const { servers, last, hidden, mirrored } = value as Record<string, unknown>;
     const parsed = (Array.isArray(servers) ? servers : []).map(parseServer).filter((server) => server !== null);
     return {
       v: 1,
       servers: parsed.filter((server, index) => parsed.findIndex((other) => other.key === server.key) === index),
       last: typeof last === "string" ? last : null,
-      filtered: filtered === true,
+      hidden: parseKeys(hidden),
       mirrored: typeof mirrored === "string" ? mirrored : "",
     };
   } catch {
@@ -171,9 +179,9 @@ function parseTab(raw: string | null): Tab | null {
   try {
     const value: unknown = JSON.parse(raw);
     if (typeof value !== "object" || value === null) return null;
-    const { key, url, token, filtered } = value as Record<string, unknown>;
+    const { key, url, token, hidden } = value as Record<string, unknown>;
     if (typeof key !== "string" || typeof url !== "string") return null;
-    return { key, url, token: typeof token === "string" ? token : "", filtered: filtered === true };
+    return { key, url, token: typeof token === "string" ? token : "", hidden: parseKeys(hidden) };
   } catch {
     return null;
   }
@@ -276,7 +284,7 @@ export function createServerStore({
     if (!tab) {
       const last = state.servers.find((server) => server.key === state.last);
       if (last) {
-        tab = { key: last.key, url: last.url, token: last.token, filtered: state.filtered };
+        tab = { key: last.key, url: last.url, token: last.token, hidden: state.hidden };
         writeTab(tab);
       }
     }
@@ -285,14 +293,9 @@ export function createServerStore({
     if (tab && !current) {
       current = lastSignedIn(state.servers);
       if (current) {
-        tab = { key: current.key, url: current.url, token: current.token, filtered: false };
+        tab = { key: current.key, url: current.url, token: current.token, hidden: tab.hidden };
         writeTab(tab);
       }
-    }
-    // One server is all of them.
-    if (tab?.filtered && state.servers.length < 2) {
-      tab = { ...tab, filtered: false };
-      writeTab(tab);
     }
     // A tab left on an address its server has moved from keeps the sign-in it had there: one made
     // at the new address never goes to the old.
@@ -316,7 +319,7 @@ export function createServerStore({
       host: tab?.url ?? "",
       token: tab && current ? tab.token : "",
       gone: tab !== null && current === null,
-      filtered: Boolean(current && tab?.filtered),
+      hidden: stillHidden(tab?.hidden ?? [], state.servers),
     };
     cached = { signature, snapshot };
     return snapshot;
@@ -331,14 +334,16 @@ export function createServerStore({
     };
   }
 
-  function show(key: string, filtered: boolean): void {
+  // Shows `key` in this tab, with `hidden` giving what its lists then leave out.
+  function show(key: string, hidden: (state: State, before: string[]) => string[]): void {
+    const before = readTab()?.hidden ?? [];
     const shown = update((state) => {
       const server = state.servers.find((entry) => entry.key === key);
       if (!server) return null;
       server.lastUsedAt = now();
       state.last = key;
-      state.filtered = filtered;
-      return { key, url: server.url, token: server.token, filtered };
+      state.hidden = stillHidden(hidden(state, before), state.servers);
+      return { key, url: server.url, token: server.token, hidden: state.hidden };
     });
     if (!shown) return;
     writeTab(shown);
@@ -348,23 +353,36 @@ export function createServerStore({
 
   function switchTo(key: string): void {
     adopt();
-    show(key, readTab()?.filtered ?? false);
+    show(key, (_, before) => before);
   }
 
-  // Lists one server's items alone, showing it in this tab; null lists every server's again.
-  function filterTo(key: string | null): void {
+  // Lists one server alone, and shows it in this tab.
+  function showOnly(key: string): void {
     adopt();
-    if (key !== null) {
-      show(key, true);
-      return;
-    }
-    update((state) => {
-      state.filtered = false;
-    });
+    show(key, (state) => state.servers.filter((server) => server.key !== key).map((server) => server.key));
+  }
+
+  function hide(next: (servers: readonly SavedServer[], before: string[]) => string[]): void {
+    adopt();
     const tab = readTab();
-    if (tab) writeTab({ ...tab, filtered: false });
+    const hidden = update((state) => {
+      const before = stillHidden(tab?.hidden ?? state.hidden, state.servers);
+      state.hidden = next(state.servers, before);
+      return state.hidden;
+    });
+    if (tab) writeTab({ ...tab, hidden });
     emit();
   }
+
+  // Lists a server or leaves it out. The last one listed stays.
+  function setListed(key: string, listed: boolean): void {
+    hide((servers, before) => {
+      const rest = before.filter((entry) => entry !== key);
+      return listed || rest.length + 1 >= servers.length ? rest : [...rest, key];
+    });
+  }
+
+  const listAll = (): void => hide(() => []);
 
   // Records a sign-in and shows the server in this tab. One server id is one entry, and an address
   // belongs to the server last signed in to there. `name` names a server too old to say its own;
@@ -386,7 +404,7 @@ export function createServerStore({
     // `typed` is given to the server after the sign-in; one too old to keep a name takes it on this
     // device only.
     if (typed && typed !== info?.name) renames.set(token, typed);
-    const { server, stayed, filtered } = update((state) => {
+    const { server, stayed, hidden } = update((state) => {
       const known =
         (info ? state.servers.find((server) => server.id === info.id) : undefined) ??
         state.servers.find((server) => sameOrigin(server.url, url) && (!info || !server.id || server.id === info.id));
@@ -406,12 +424,12 @@ export function createServerStore({
       kept.splice(place < 0 ? kept.length : place, 0, server);
       state.servers = kept;
       state.last = server.key;
-      state.filtered = readTab()?.filtered ?? state.filtered;
-      return { server, stayed: known !== undefined && sameOrigin(known.url, url), filtered: state.filtered };
+      state.hidden = stillHidden((readTab()?.hidden ?? state.hidden).filter((key) => key !== server.key), state.servers);
+      return { server, stayed: known !== undefined && sameOrigin(known.url, url), hidden: state.hidden };
     });
     if (!stayed) forget(url);
     remember({ url, name: server.name });
-    writeTab({ key: server.key, url, token, filtered });
+    writeTab({ key: server.key, url, token, hidden });
     mirror();
     emit();
     return server;
@@ -442,7 +460,7 @@ export function createServerStore({
     // A tab showing the server, or the entry it replaced, follows it.
     const follows = tab !== null && (tab.key === key || moved.replaced.includes(tab.key));
     const held = typed !== "" && follows && (tab.key !== key || tab.url !== url);
-    if (follows) writeTab({ key, url, token, filtered: tab.filtered });
+    if (follows) writeTab({ key, url, token, hidden: tab.hidden });
     if (held) renames.set(token, typed);
     mirror();
     emit();
@@ -496,7 +514,7 @@ export function createServerStore({
       const wasLast = state.last === key;
       state.servers = state.servers.filter((entry) => entry !== server);
       if (wasLast) state.last = lastSignedIn(state.servers)?.key ?? null;
-      if (wasLast || state.servers.length < 2) state.filtered = false;
+      state.hidden = stillHidden(state.hidden, state.servers);
       return { server, wasLast };
     });
     if (!signedOut) return null;
@@ -527,7 +545,7 @@ export function createServerStore({
     emit();
   }
 
-  return { getSnapshot, subscribe, switchTo, filterTo, signedIn, move, renameLocally, takeRename, identify, signOut, refused };
+  return { getSnapshot, subscribe, switchTo, showOnly, setListed, listAll, signedIn, move, renameLocally, takeRename, identify, signOut, refused };
 }
 
 export type ServerStore = ReturnType<typeof createServerStore>;

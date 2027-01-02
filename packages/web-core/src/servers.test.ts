@@ -390,64 +390,87 @@ describe("signing out", () => {
   });
 });
 
-describe("listing one server alone", () => {
-  function two() {
+describe("which servers a tab lists", () => {
+  function three() {
     const held = device();
     const store = held.tab();
     const a = signIn(store, A, "ta", info("a"));
     const b = signIn(store, B, "tb", info("b"));
-    return { ...held, store, a, b };
+    const c = signIn(store, C, "tc", info("c"));
+    return { ...held, store, a, b, c };
   }
 
-  it("shows that server in this tab until every server is listed again", () => {
-    const { store, a } = two();
+  it("leaves out any of them, and shows every one again", () => {
+    const { store, a, b } = three();
 
-    store.filterTo(a.key);
-    expect(store.getSnapshot()).toMatchObject({ host: A, filtered: true });
-    // A switch moves the filter with the tab.
+    store.setListed(a.key, false);
+    store.setListed(b.key, false);
+    expect(store.getSnapshot()).toMatchObject({ host: C, hidden: [a.key, b.key] });
+    store.setListed(a.key, true);
+    expect(store.getSnapshot().hidden).toEqual([b.key]);
+
+    store.listAll();
+    expect(store.getSnapshot().hidden).toEqual([]);
+  });
+
+  it("keeps one listed", () => {
+    const { store, a, b, c } = three();
+    store.setListed(a.key, false);
+    store.setListed(b.key, false);
+
+    store.setListed(c.key, false);
+
+    expect(store.getSnapshot().hidden).toEqual([a.key, b.key]);
+  });
+
+  it("lists one alone, and shows it", () => {
+    const { store, a, b, c } = three();
+
+    store.showOnly(b.key);
+
+    expect(store.getSnapshot()).toMatchObject({ host: B, hidden: [a.key, c.key] });
+    // A switch leaves the lists as they are.
     store.switchTo(a.key);
-    expect(store.getSnapshot().filtered).toBe(true);
-
-    store.filterTo(null);
-    expect(store.getSnapshot()).toMatchObject({ host: A, filtered: false });
+    expect(store.getSnapshot()).toMatchObject({ host: A, hidden: [a.key, c.key] });
   });
 
   it("is each tab's own, and a new tab opens as the last choice left it", () => {
-    const { store, a, b, tab } = two();
+    const { store, a, b, c, tab } = three();
     const other = tab();
     other.getSnapshot();
 
-    store.filterTo(a.key);
+    store.showOnly(a.key);
 
-    expect(other.getSnapshot()).toMatchObject({ host: B, filtered: false });
-    expect(tab().getSnapshot()).toMatchObject({ host: A, filtered: true });
-    other.switchTo(b.key);
-    expect(tab().getSnapshot()).toMatchObject({ host: B, filtered: false });
+    expect(other.getSnapshot()).toMatchObject({ host: C, hidden: [] });
+    expect(tab().getSnapshot()).toMatchObject({ host: A, hidden: [b.key, c.key] });
   });
 
-  it("holds through a sign-in, which shows the server signed in to", () => {
-    const { store, a } = two();
-    store.filterTo(a.key);
+  it("lists a server signed in to, new or again", () => {
+    const { store, a, b, c } = three();
+    store.showOnly(a.key);
 
-    signIn(store, C, "tc", info("c"));
+    signIn(store, B, "tb2", info("b"));
 
-    expect(store.getSnapshot()).toMatchObject({ host: C, filtered: true });
+    expect(store.getSnapshot()).toMatchObject({ host: B, hidden: [c.key] });
+    const d = "http://100.9.9.9:8787";
+    signIn(store, d, "td", info("d"));
+    expect(store.getSnapshot().hidden).toEqual([c.key]);
+    expect(b.key).not.toBe(a.key);
   });
 
-  it("ends with its server, and where one server is left", () => {
-    const { store, a, b, tab } = two();
-    signIn(store, C, "tc", info("c"));
-    store.filterTo(a.key);
+  it("hides nothing once only the hidden ones, or one server, would be left", () => {
+    const { store, a, b, c, tab } = three();
+    store.showOnly(a.key);
+    const other = tab();
+    other.getSnapshot();
 
     store.signOut(a.key);
-    expect(store.getSnapshot()).toMatchObject({ host: C, filtered: false });
-    expect(tab().getSnapshot().filtered).toBe(false);
 
-    store.filterTo(b.key);
-    store.signOut(store.getSnapshot().servers.find((server) => server.id === "c")!.key);
-    expect(store.getSnapshot()).toMatchObject({ host: B, filtered: false });
-    signIn(store, C, "tc2", info("c"));
-    expect(store.getSnapshot().filtered).toBe(false);
+    expect(store.getSnapshot().hidden).toEqual([]);
+    expect(other.getSnapshot().hidden).toEqual([]);
+    store.setListed(b.key, false);
+    store.signOut(c.key);
+    expect(store.getSnapshot()).toMatchObject({ hidden: [], servers: [{ key: b.key }] });
   });
 });
 

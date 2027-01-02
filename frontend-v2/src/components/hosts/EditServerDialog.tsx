@@ -52,6 +52,8 @@ export function EditServerDialog({ server, focus = "address", onClose }: EditSer
   const [busy, setBusy] = useState(false);
   const attempt = useRef<AbortController | null>(null);
   useEffect(() => () => attempt.current?.abort(), []);
+  // The notice's Retry sends this form's input, so it leaves with the form.
+  useEffect(() => () => dismiss("edit-server"), [dismiss]);
 
   function sayUnanswered(at: string) {
     const moving = !sameOrigin(at, opened.url);

@@ -178,6 +178,12 @@ A session gets the backend's environment without Waypoint's own secrets: `WAYPOI
 
 A session's own launch environment can still set any of these. A tmux pane that was already running keeps the variables it was started with until it is relaunched. This stops inheritance only: an agent runs as the same user, so it can still read `.env`, `waypoint.yaml`, the token file and the backend's initial environment.
 
+## Linked servers
+
+Link two Waypoint servers in the app (Settings → Linked servers) and the agents on one can list the other's sessions, read their conversations and send them messages. Reading can be switched off. A link can do nothing else: no starting, ending or configuring sessions, no approvals, shell commands or files.
+
+A link does not protect against agents that run as your user: they can read the key their server stores, and a message from a linked server is input to your agent. Over http both cross the network in the clear. See [`docs/links.md`](docs/links.md).
+
 ## Local stack supervisor
 
 `waypointctl` is the canonical way to run the local stack. It's an installable

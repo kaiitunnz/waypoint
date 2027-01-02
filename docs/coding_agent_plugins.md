@@ -1100,6 +1100,13 @@ kept with `hold_reason: "unsent"` until the human releases it; a later automatic
 wake also revives an unsent wake. Held messages and wakes wait while
 `holds_unsubmitted_input` reports true.
 
+A message from a [linked server](links.md) is sent only while
+`input_reaches_agent` reports true, and is held until then; messages behind it go
+past it. A pane takes keys for whatever is in front, which may be a shell once
+the agent has gone, so `TmuxTransport` asks for a program other than a shell in
+the pane's foreground process group and for the agent's input box on screen. A
+channel that reaches the agent alone keeps the default.
+
 `claude_tty` presses `Enter` once the typed text shows in the composer, and
 confirms the submit when the composer is then empty (ghost text aside) or a dialog
 or panel has taken its place. Otherwise the send fails. It deletes what it typed

@@ -1757,6 +1757,14 @@ class SessionAttachRequest(BaseModel):
     spawner_session_id: str | None = Field(default=None, min_length=1)
 
 
+class TokenKind(StrEnum):
+    """Who a sign-in token is for."""
+
+    APP = "app"
+    # The same-host ``waypoint`` CLI, which agents use.
+    CLI = "cli"
+
+
 class SessionInputRequest(BaseModel):
     text: str
     submit: bool = True

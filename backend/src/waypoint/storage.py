@@ -74,6 +74,7 @@ from waypoint.schemas import (
     SessionRecord,
     SessionStatus,
     SessionTokenUsage,
+    TokenKind,
     TokenUsageInit,
     TokenUsageRecord,
     WakeSubscription,
@@ -596,7 +597,8 @@ class Storage:
             CREATE TABLE IF NOT EXISTS auth_tokens (
                 token TEXT PRIMARY KEY,
                 expires_at TEXT NOT NULL,
-                created_at TEXT NOT NULL
+                created_at TEXT NOT NULL,
+                kind TEXT NOT NULL DEFAULT 'app'
             );
 
             CREATE TABLE IF NOT EXISTS scheduled_sessions (
@@ -784,6 +786,7 @@ class Storage:
             "INSERT OR IGNORE INTO board_channels (channel, created_at) "
             "SELECT channel, MIN(created_at) FROM board_entries GROUP BY channel"
         )
+        self._ensure_column("auth_tokens", "kind", "TEXT NOT NULL DEFAULT 'app'")
         self._ensure_column("board_entries", "edited_at", "TEXT")
         self._ensure_column("board_entries", "author_label", "TEXT")
         self._ensure_column("scheduled_sessions", "permission_mode", "TEXT")
@@ -3562,11 +3565,29 @@ class Storage:
         return [self._event_from_row(row) for row in rows]
 
     @_synchronized
-    def insert_token(self, token: str, expires_at: datetime) -> None:
+    def insert_token(
+        self, token: str, expires_at: datetime, kind: TokenKind = TokenKind.APP
+    ) -> None:
         now = datetime.now(UTC)
         self.connection.execute(
-            "INSERT OR REPLACE INTO auth_tokens (token, expires_at, created_at) VALUES (?, ?, ?)",
-            (token, expires_at.isoformat(), now.isoformat()),
+            "INSERT OR REPLACE INTO auth_tokens (token, expires_at, created_at, kind) "
+            "VALUES (?, ?, ?, ?)",
+            (token, expires_at.isoformat(), now.isoformat(), kind),
+        )
+        self.connection.commit()
+
+    @_synchronized
+    def get_token_kind(self, token: str) -> TokenKind | None:
+        row = self.connection.execute(
+            "SELECT kind FROM auth_tokens WHERE token = ?", (token,)
+        ).fetchone()
+        return None if row is None else TokenKind(row["kind"])
+
+    @_synchronized
+    def mark_cli_token(self, token: str) -> None:
+        self.connection.execute(
+            "UPDATE auth_tokens SET kind = ? WHERE token = ? AND kind != ?",
+            (TokenKind.CLI, token, TokenKind.CLI),
         )
         self.connection.commit()
 

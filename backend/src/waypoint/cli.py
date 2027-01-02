@@ -27,13 +27,14 @@ from websockets.exceptions import WebSocketException
 
 from waypoint.api import create_app
 from waypoint.attachments import AttachmentStore
+from waypoint.auth import renew_cli_token
 from waypoint.backends.account_profiles import (
     account_profile_static_checks,
     backend_hosts_account_profiles,
     resolve_account_profiles,
 )
 from waypoint.backends.registry import get_registry
-from waypoint.cli_token import cli_environment, write_cli_token
+from waypoint.cli_token import cli_environment
 from waypoint.client import (
     _UNSET,
     WaypointClient,
@@ -306,8 +307,7 @@ def serve(
     # Issue a local token the same-host `waypoint sessions` CLI (and the
     # personal assistant shelling out to it) can read without the password.
     # 0600 in the data dir; treat it as a secret.
-    token = context.tokens.issue().token
-    token_path = write_cli_token(context.settings, token)
+    token_path = renew_cli_token(context.settings, context.tokens)
     typer.echo(f"wrote CLI token to {token_path}")
     bind_host = host or context.settings.host
     bind_port = port or context.settings.port

@@ -2,12 +2,13 @@ import asyncio
 import logging
 import secrets
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Annotated
 
 from fastapi import Header, HTTPException, status
 
 from waypoint.cli_token import cli_token_path, write_cli_token
-from waypoint.schemas import LoginResponse
+from waypoint.schemas import LoginResponse, TokenKind
 from waypoint.settings import Settings
 from waypoint.storage import Storage
 
@@ -23,12 +24,12 @@ class TokenStore:
         self.storage = storage
         self.storage.purge_expired_tokens(datetime.now(UTC))
 
-    def issue(self) -> LoginResponse:
+    def issue(self, kind: TokenKind = TokenKind.APP) -> LoginResponse:
         expires_at = datetime.now(UTC) + timedelta(
             seconds=self.settings.token_ttl_seconds
         )
         token = secrets.token_urlsafe(32)
-        self.storage.insert_token(token, expires_at)
+        self.storage.insert_token(token, expires_at, kind)
         return LoginResponse(token=token, expires_at=expires_at)
 
     def revoke(self, token: str) -> None:
@@ -55,12 +56,24 @@ def ensure_cli_token(settings: Settings, tokens: TokenStore) -> None:
     """Write a new token file where the one there is missing or invalid. The
     ``waypoint`` CLI inside a session signs in with it, as a session does not
     inherit the password."""
+    if not tokens.validate(_retire_cli_file_token(settings, tokens)):
+        write_cli_token(settings, tokens.issue(TokenKind.CLI).token)
+
+
+def renew_cli_token(settings: Settings, tokens: TokenStore) -> Path:
+    """Write a new token file, whatever the one there holds."""
+    _retire_cli_file_token(settings, tokens)
+    return write_cli_token(settings, tokens.issue(TokenKind.CLI).token)
+
+
+def _retire_cli_file_token(settings: Settings, tokens: TokenStore) -> str:
+    """The token in the CLI's file, marked as the CLI's whoever issued it."""
     try:
         current = cli_token_path(settings).read_text(encoding="utf-8").strip()
     except FileNotFoundError:
-        current = ""
-    if not tokens.validate(current):
-        write_cli_token(settings, tokens.issue().token)
+        return ""
+    tokens.storage.mark_cli_token(current)
+    return current
 
 
 async def keep_cli_token(settings: Settings, tokens: TokenStore) -> None:
@@ -93,4 +106,14 @@ def require_token(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid token"
         )
+    return token
+
+
+def require_app_token(
+    authorization: str | None, token_store: TokenStore, refusal: str
+) -> str:
+    """A sign-in from the app: the CLI's token is refused with ``refusal``."""
+    token = require_token(authorization, token_store)
+    if token_store.storage.get_token_kind(token) is not TokenKind.APP:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=refusal)
     return token
